@@ -137,10 +137,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
                         (library_id, rel_path),
                     ).fetchone()
                     pickcode = artifact["pickcode"] if artifact else ""
-                    account = conn.execute(
-                        "SELECT cookies FROM p115_account WHERE id = 1"
-                    ).fetchone()
-                    p115_cookies = account["cookies"] if account else ""
+                    p115_cookies = self.server.service.p115_cookies()
                 else:
                     pickcode = ""
                     p115_cookies = ""

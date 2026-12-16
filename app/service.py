@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import p115_auth
+from . import p115_auth, p115_store
 from .cloud import SourceError, list_source_entries, validate_source_settings
 from .config import Config
 from .db import connect, init_db, parse_utc, utc_in, utc_now
@@ -88,6 +88,7 @@ class AppService:
         ):
             directory.mkdir(parents=True, exist_ok=True)
         init_db(config.db_path)
+        self._migrate_legacy_p115_account()
         self.run_lock = threading.Lock()
         self._state_lock = threading.Lock()
         self._login_lock = threading.Lock()
@@ -390,56 +391,103 @@ class AppService:
 
     # ------------------------------------------------------------------ 115 account
 
-    @staticmethod
-    def _p115_cookies_from_conn(conn: sqlite3.Connection) -> str:
-        row = conn.execute("SELECT cookies FROM p115_account WHERE id = 1").fetchone()
-        return str(row["cookies"]) if row and row["cookies"] else ""
+    def _migrate_legacy_p115_account(self) -> None:
+        with self.db() as conn:
+            table = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'p115_account'"
+            ).fetchone()
+            if not table:
+                return
+            row = conn.execute("SELECT * FROM p115_account WHERE id = 1").fetchone()
+            if row and not self._load_p115_record():
+                profile: dict = {}
+                try:
+                    saved = json.loads(row["profile_json"] or "{}")
+                    if isinstance(saved, dict):
+                        profile.update(saved)
+                except (TypeError, json.JSONDecodeError):
+                    pass
+                for key in ("user_id", "user_name", "avatar", "vip_name"):
+                    if row[key]:
+                        profile[key] = row[key]
+                for key in (
+                    "vip_level",
+                    "vip_expire",
+                    "total_size",
+                    "used_size",
+                    "remaining_size",
+                ):
+                    profile[key] = int(row[key] or 0)
+                profile["vip_forever"] = bool(row["vip_forever"])
+                profile["is_vip"] = bool(
+                    profile["vip_level"] > 0 or profile["vip_forever"]
+                )
+                try:
+                    p115_store.save_account(
+                        self.config.config_dir,
+                        {
+                            "version": 1,
+                            "cookies": str(row["cookies"]),
+                            "app": row["app"] or p115_auth.DEFAULT_APP,
+                            "profile": p115_auth.finalize_profile(profile),
+                            "created_at": row["created_at"] or utc_now(),
+                            "updated_at": row["updated_at"] or utc_now(),
+                        },
+                    )
+                except OSError:
+                    logger.exception("迁移旧 115 账号数据失败")
+                    return
+            conn.execute("DROP TABLE p115_account")
+
+    def _load_p115_record(self) -> dict | None:
+        return p115_store.load_account(self.config.config_dir)
 
     def _p115_account_exists(self) -> bool:
-        with self.db() as conn:
-            return (
-                conn.execute("SELECT 1 FROM p115_account WHERE id = 1").fetchone()
-                is not None
-            )
+        record = self._load_p115_record()
+        return bool(record and record.get("cookies"))
 
     def p115_cookies(self) -> str:
-        with self.db() as conn:
-            return self._p115_cookies_from_conn(conn)
+        record = self._load_p115_record()
+        return str(record.get("cookies") or "") if record else ""
 
     def p115_account_state(self) -> dict:
         with self.db() as conn:
-            row = conn.execute("SELECT * FROM p115_account WHERE id = 1").fetchone()
             default_key = _meta(conn).get("p115_login_app") or p115_auth.DEFAULT_APP
         devices = p115_auth.available_devices()
         device_keys = {device["key"] for device in devices}
         default_app = default_key if default_key in device_keys else p115_auth.DEFAULT_APP
-        if not row:
+        record = self._load_p115_record()
+        if not record:
             return {"logged_in": False, "devices": devices, "default_app": default_app}
-        app = row["app"] if row["app"] in device_keys else default_app
-        total = max(0, int(row["total_size"] or 0))
-        used = max(0, int(row["used_size"] or 0))
-        remaining = max(0, int(row["remaining_size"] or 0))
+        profile = p115_auth.finalize_profile(record.get("profile") or {})
+        app = str(record.get("app") or default_app)
+        if app not in device_keys:
+            app = default_app
+        total = max(0, int(profile.get("total_size") or 0))
+        used = max(0, int(profile.get("used_size") or 0))
+        remaining = max(0, int(profile.get("remaining_size") or 0))
         percent = round(used * 100 / total, 1) if total else 0.0
-        vip_level = max(0, int(row["vip_level"] or 0))
-        vip_forever = bool(row["vip_forever"])
+        vip_level = max(0, int(profile.get("vip_level") or 0))
+        vip_forever = bool(profile.get("vip_forever"))
+        vip_expire = max(0, int(profile.get("vip_expire") or 0))
         return {
             "logged_in": True,
             "devices": devices,
             "default_app": app,
             "app": app,
             "device_label": p115_auth.device_label(app),
-            "user_id": row["user_id"] or "",
-            "user_name": row["user_name"] or "115 用户",
-            "avatar": row["avatar"] or "",
+            "user_id": profile.get("user_id") or "",
+            "user_name": profile.get("user_name") or "115 用户",
+            "avatar": profile.get("avatar") or "",
             "vip": {
                 "level": vip_level,
-                "name": row["vip_name"]
+                "name": profile.get("vip_name")
                 or p115_auth.vip_name(vip_level, vip_forever),
                 "is_vip": bool(vip_level > 0 or vip_forever),
                 "forever": vip_forever,
-                "expire": max(0, int(row["vip_expire"] or 0)),
+                "expire": vip_expire,
                 "expire_text": p115_auth.vip_expire_text(
-                    int(row["vip_expire"] or 0), vip_forever
+                    vip_expire, vip_forever
                 ),
             },
             "capacity": {
@@ -451,48 +499,25 @@ class AppService:
                 "used_text": p115_auth.format_bytes(used),
                 "remaining_text": p115_auth.format_bytes(remaining),
             },
-            "created_at": row["created_at"],
-            "updated_at": row["updated_at"],
+            "created_at": record.get("created_at") or "",
+            "updated_at": record.get("updated_at") or "",
         }
 
     def _save_p115_account(self, cookies: str, app: str, profile: dict) -> dict:
         normalized = p115_auth.finalize_profile(profile)
         now = utc_now()
+        existing = self._load_p115_record() or {}
+        created_at = str(existing.get("created_at") or now)
+        record = {
+            "version": 1,
+            "cookies": " ".join(str(cookies or "").split()),
+            "app": app or p115_auth.DEFAULT_APP,
+            "profile": normalized,
+            "created_at": created_at,
+            "updated_at": now,
+        }
+        p115_store.save_account(self.config.config_dir, record)
         with self.db() as conn:
-            existing = conn.execute(
-                "SELECT created_at FROM p115_account WHERE id = 1"
-            ).fetchone()
-            created_at = existing["created_at"] if existing else now
-            conn.execute(
-                "INSERT INTO p115_account (id, cookies, app, user_id, user_name, avatar, "
-                "vip_level, vip_name, vip_expire, vip_forever, total_size, used_size, "
-                "remaining_size, profile_json, created_at, updated_at) "
-                "VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
-                "ON CONFLICT(id) DO UPDATE SET cookies = excluded.cookies, app = excluded.app, "
-                "user_id = excluded.user_id, user_name = excluded.user_name, "
-                "avatar = excluded.avatar, vip_level = excluded.vip_level, "
-                "vip_name = excluded.vip_name, vip_expire = excluded.vip_expire, "
-                "vip_forever = excluded.vip_forever, total_size = excluded.total_size, "
-                "used_size = excluded.used_size, remaining_size = excluded.remaining_size, "
-                "profile_json = excluded.profile_json, updated_at = excluded.updated_at",
-                (
-                    cookies,
-                    app or p115_auth.DEFAULT_APP,
-                    normalized.get("user_id", ""),
-                    normalized.get("user_name", ""),
-                    normalized.get("avatar", ""),
-                    normalized.get("vip_level", 0),
-                    normalized.get("vip_name", ""),
-                    normalized.get("vip_expire", 0),
-                    int(bool(normalized.get("vip_forever"))),
-                    normalized.get("total_size", 0),
-                    normalized.get("used_size", 0),
-                    normalized.get("remaining_size", 0),
-                    json.dumps(normalized, ensure_ascii=False),
-                    created_at,
-                    now,
-                ),
-            )
             _set_meta(conn, "p115_login_app", app or p115_auth.DEFAULT_APP)
         return self.p115_account_state()
 
@@ -593,22 +618,20 @@ class AppService:
         return {"status": "logged_in", "message": "115 账号登录成功", "account": account}
 
     def refresh_p115_account(self) -> dict:
-        with self.db() as conn:
-            row = conn.execute("SELECT * FROM p115_account WHERE id = 1").fetchone()
-        if not row:
+        record = self._load_p115_record()
+        if not record:
             raise ServiceError("请先登录 115 账号", 409, "p115_not_logged_in")
+        cookies = str(record.get("cookies") or "")
+        if not cookies:
+            raise ServiceError("请先登录 115 账号", 409, "p115_not_logged_in")
+        saved_profile = record.get("profile")
+        fallback = saved_profile if isinstance(saved_profile, dict) else {}
         try:
-            fallback = json.loads(row["profile_json"] or "{}")
-            if not isinstance(fallback, dict):
-                fallback = {}
-        except (TypeError, json.JSONDecodeError):
-            fallback = {}
-        try:
-            if not p115_auth.check_login(row["cookies"]):
+            if not p115_auth.check_login(cookies):
                 raise ServiceError(
                     "115 登录状态已失效，请重新扫码登录", 409, "p115_session_expired"
                 )
-            profile = p115_auth.fetch_profile(row["cookies"], fallback=fallback)
+            profile = p115_auth.fetch_profile(cookies, fallback=fallback)
         except ServiceError:
             raise
         except p115_auth.P115AuthError as exc:
@@ -621,14 +644,14 @@ class AppService:
                 "p115_refresh_failed",
             ) from exc
         return self._save_p115_account(
-            row["cookies"], row["app"] or p115_auth.DEFAULT_APP, profile
+            cookies, str(record.get("app") or p115_auth.DEFAULT_APP), profile
         )
 
     def logout_p115_account(self) -> dict:
         with self._p115_qr_lock:
             self._p115_qr_sessions.clear()
+        p115_store.delete_account(self.config.config_dir)
         with self.db() as conn:
-            conn.execute("DELETE FROM p115_account WHERE id = 1")
             conn.execute(
                 "UPDATE libraries SET source_password = '' WHERE source_type = 'p115'"
             )
@@ -1076,7 +1099,7 @@ class AppService:
                 ]
                 gateway_public_url = _meta(conn).get("gateway_public_url", "")
                 p115_cookies = (
-                    self._p115_cookies_from_conn(conn)
+                    self.p115_cookies()
                     if library["source_type"] == "p115"
                     else ""
                 )

@@ -1385,7 +1385,7 @@
         <li><span class="p115-step-num">2</span><div><strong>生成二维码</strong><p>点击按钮后，在手机上打开 115 App 的扫一扫。</p></div></li>
         <li><span class="p115-step-num">3</span><div><strong>确认登录</strong><p>手机上确认后，页面会自动获取头像、会员和容量信息。</p></div></li>
       </ol>
-      <div class="inline-note spaced">${icon("shield", 15)}<span>登录凭据只保存在本地 <code>config/strmbank.db</code>，接口不会把 Cookies 返回给浏览器。</span></div>
+      <div class="inline-note spaced">${icon("shield", 15)}<span>115 登录凭据单独保存在本地 <code>config/p115_account.json</code>，与管理员账号密码分开；接口不会把 Cookies 返回给浏览器。</span></div>
     </section>`;
   }
 

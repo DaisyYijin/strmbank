@@ -40,7 +40,7 @@
 ```text
 浏览器 ───────▶ 6060  管理后台 / API
                         │
-                        ├─ 读取数据库 /app/config/strmbank.db
+                        ├─ 读取数据库 /app/config/strmbank.db 与 115 凭据 config/p115_account.json
                         ├─ 调用 OpenList API、WebDAV PROPFIND 或 p115client 列目录
                         └─ 写入 /app/media/**/*.strm
                                   │
@@ -208,7 +208,8 @@ docker logs -f strmbank
 说明：
 
 - 115 下载链接带有效期，重新生成 STRM 不会延长链接寿命；真正的换链发生在播放请求到达 6086 时。
-- 登录凭据保存在 `config/strmbank.db` 的 `p115_account` 表，接口不会返回 Cookies。所有 115 媒体库自动使用当前账号；需要切换账号时，在「账号登陆」中退出后重新扫码。
+- 115 登录凭据单独保存在 `config/p115_account.json`，与管理员账号密码所在的 `config/strmbank.db` 分开；后者只保存管理员账号、密码哈希与媒体库配置。接口不会返回 Cookies。所有 115 媒体库自动使用当前账号；需要切换账号时，在「账号登陆」中退出后重新扫码。
+- 凭据文件使用仅当前运行用户可读写的权限（`0600`）。旧版本保存在数据库 `p115_account` 表中的数据会在启动时自动迁移到该文件，随后从数据库中删除。
 - 退出 115 账号会同时清空已保存的 115 凭据和媒体库中旧的 Cookies，重新扫码登录即可恢复扫描与播放。
 - 登录状态失效后，扫描任务会失败并给出原因，播放网关会返回 `502`；请到「账号登陆」重新扫码登录。
 - 二维码会话保存在内存中，有效期约 5 分钟；容器重启或二维码过期后需要重新生成。
@@ -295,10 +296,10 @@ Location: http://192.168.1.10:5244/d/aliyun/Movies/...?sign=movies
 - **并发**：全局同一时间只运行一个生成/试运行任务；忙碌时手动触发返回提示，定时触发会跳过并在下一轮重试。
 - **定时任务**：调度器每 15 秒检查一次；间隔单位为分钟。只有在「启用」且周期大于 0 时才会自动运行。
 - **任务记录**：保留最近 500 条。
-- **来源凭据**：保存在 `config/strmbank.db` 中，后台接口不会返回明文密码；编辑媒体库时留空表示保持已保存的凭据。
+- **来源凭据**：OpenList / WebDAV 来源凭据保存在 `config/strmbank.db` 的媒体库记录中；115 登录凭据单独保存在 `config/p115_account.json`，与管理员账号密码分开。后台接口不会返回明文密码；编辑媒体库时留空表示保持已保存的凭据。
 - **115 换链**：115 来源的 `.strm` 始终指向 6086 网关；请保留 6086 对播放器可达。网关地址默认根据后台访问地址自动识别，反向代理或特殊网络环境可用 `STRMBANK_GATEWAY_PUBLIC_URL` 覆盖。
 - **扫描范围**：OpenList 路径密码未处理；如果目标目录需要额外密码，请在 OpenList 中开放该路径访问或改用 WebDAV。两步验证账号建议直接填写 API Token。
-- **密码找回**：请妥善保存管理员密码；配置数据库文件位于 `config/strmbank.db`。
+- **密码找回**：请妥善保存管理员密码；管理员账号、密码哈希与媒体库配置位于 `config/strmbank.db`，115 登录凭据位于 `config/p115_account.json`。
 
 ## 环境变量
 
@@ -320,7 +321,7 @@ Location: http://192.168.1.10:5244/d/aliyun/Movies/...?sign=movies
 | `STRMBANK_LOGO_DIR` | `/app/logo` | Logo 文件目录。 |
 | `STRMBANK_LOG_LEVEL` | `INFO` | 日志级别，可选 `DEBUG`、`INFO`、`WARNING`。 |
 
-> 所有配置与生成记录都保存在 `config/strmbank.db`。如需自行留存，停止容器后直接复制该文件即可。
+> 管理员账号、媒体库配置与生成记录保存在 `config/strmbank.db`；115 登录凭据单独保存在 `config/p115_account.json`，两个文件都位于 `config` 目录。如需自行留存，停止容器后复制这两个文件即可。
 
 ## 反向代理与 HTTPS
 
@@ -394,7 +395,7 @@ python -m unittest discover -s tests -v
 - 生成器单元测试：编码、增量更新、试运行、重名冲突、清单清理保护、路径越界防护、pickcode 写入清单。
 - 云盘适配测试：OpenList 登录/Token/分页/错误处理，WebDAV Basic Auth/PROPFIND 递归/错误处理，115 目录扫描与换链参数。
 - 真实服务集成测试：环境变量初始化、首次向导、CSRF、媒体库增删改、OpenList 来源扫描、试运行、正式生成、网关 302 与路径穿越校验、Logo 上传、密码修改与会话失效。
-- 115 账号测试：登录设备校验、二维码与状态轮询、登录凭据收集、头像/会员/容量归一化、账号信息接口、刷新与退出、媒体库自动使用登录账号。
+- 115 账号测试：登录设备校验、二维码与状态轮询、登录凭据收集、头像/会员/容量归一化、账号信息接口、刷新与退出、媒体库自动使用登录账号、独立凭据文件与旧数据库数据迁移。
 - 115 网关测试：强制播放网关、凭据隐藏、pickcode 查找、实时换链 302、账号凭据优先、Cookies 失效 502、停用媒体库 404。
 
 ### 项目结构
@@ -406,6 +407,7 @@ python -m unittest discover -s tests -v
 │   ├── db.py            # SQLite 结构与连接
 │   ├── security.py      # PBKDF2、会话令牌、输入校验
 │   ├── p115_auth.py     # 115 扫码登录、账号资料与容量解析
+│   ├── p115_store.py    # 115 独立凭据文件（config/p115_account.json）
 │   ├── cloud.py         # OpenList / WebDAV / 115 网盘扫描与换链
 │   ├── generator.py     # URL 构建、原子写入、清单清理保护
 │   ├── service.py       # 管理员、媒体库、任务与调度器

@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from app import p115_store
 from app.cloud import SourceError
 from app.config import load_config
 from app.gateway import GatewayHandler, GatewayServer
@@ -121,12 +122,17 @@ class P115GatewayTests(unittest.TestCase):
 
     def test_gateway_prefers_logged_in_115_account_cookie(self) -> None:
         self._insert_artifact("电影/一号.mp4", "pc-001")
-        with self.service.db() as conn:
-            conn.execute(
-                "INSERT INTO p115_account (id, cookies, created_at, updated_at) "
-                "VALUES (1, ?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
-                ("UID=99; CID=account; SEID=account; KID=account",),
-            )
+        p115_store.save_account(
+            self.config.config_dir,
+            {
+                "version": 1,
+                "cookies": "UID=99; CID=account; SEID=account; KID=account",
+                "app": "android",
+                "profile": {"user_id": "99", "user_name": "账号"},
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-01T00:00:00Z",
+            },
+        )
         calls = []
 
         def fake_resolve(library, pickcode, user_agent):

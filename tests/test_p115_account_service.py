@@ -6,7 +6,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from app import p115_store
 from app.config import load_config
+from app.db import init_db
 from app.service import AppService, ServiceError
 
 
@@ -101,6 +103,12 @@ class P115AccountServiceTests(unittest.TestCase):
         self.assertEqual(account["capacity"]["used_text"], "1.00 GB")
         self.assertNotIn("cookies", account)
         self.assertNotIn("UID=1_A1", json.dumps(account))
+        credential_file = p115_store.account_path(self.config.config_dir)
+        self.assertTrue(credential_file.is_file())
+        self.assertEqual(
+            p115_store.load_account(self.config.config_dir)["cookies"],
+            "UID=1_A1; CID=cid; SEID=seid; KID=kid",
+        )
 
         self.assertEqual(
             self.service.p115_cookies(), "UID=1_A1; CID=cid; SEID=seid; KID=kid"
@@ -130,6 +138,7 @@ class P115AccountServiceTests(unittest.TestCase):
         logged_out = self.service.logout_p115_account()
         self.assertFalse(logged_out["logged_in"])
         self.assertEqual(self.service.p115_cookies(), "")
+        self.assertFalse(credential_file.exists())
         with self.service.db() as conn:
             row = conn.execute(
                 "SELECT source_password FROM libraries WHERE id = ?", (library["id"],)
@@ -167,6 +176,59 @@ class P115AccountServiceTests(unittest.TestCase):
                 self.service.start_p115_qr("android")
         self.assertEqual(context.exception.status, 502)
         self.assertIn("cache home is not writable", context.exception.message)
+
+    def test_legacy_database_account_is_migrated_out_of_admin_database(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="strmbank-legacy-p115-") as tmp:
+            root = Path(tmp)
+            config = load_config(
+                {
+                    "STRMBANK_CONFIG_DIR": str(root / "config"),
+                    "STRMBANK_MEDIA_ROOT": str(root / "media"),
+                    "STRMBANK_LOGO_DIR": str(root / "logo"),
+                }
+            )
+            init_db(config.db_path)
+            import sqlite3
+
+            conn = sqlite3.connect(config.db_path)
+            conn.execute(
+                "CREATE TABLE p115_account (id INTEGER PRIMARY KEY CHECK (id = 1), "
+                "cookies TEXT NOT NULL, app TEXT NOT NULL DEFAULT '', "
+                "user_id TEXT NOT NULL DEFAULT '', user_name TEXT NOT NULL DEFAULT '', "
+                "avatar TEXT NOT NULL DEFAULT '', vip_level INTEGER NOT NULL DEFAULT 0, "
+                "vip_name TEXT NOT NULL DEFAULT '', vip_expire INTEGER NOT NULL DEFAULT 0, "
+                "vip_forever INTEGER NOT NULL DEFAULT 0, total_size INTEGER NOT NULL DEFAULT 0, "
+                "used_size INTEGER NOT NULL DEFAULT 0, remaining_size INTEGER NOT NULL DEFAULT 0, "
+                "profile_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, "
+                "updated_at TEXT NOT NULL)"
+            )
+            conn.execute(
+                "INSERT INTO p115_account (id, cookies, app, user_id, user_name, avatar, "
+                "vip_level, vip_name, vip_expire, vip_forever, total_size, used_size, "
+                "remaining_size, profile_json, created_at, updated_at) "
+                "VALUES (1, ?, 'android', '7', '旧账号', 'https://cdn.115.test/old.jpg', 1, "
+                "'VIP', 0, 0, 100, 40, 60, '{}', '2026-01-01T00:00:00Z', "
+                "'2026-01-01T00:00:00Z')",
+                ("UID=7_A1; CID=old; SEID=old; KID=old",),
+            )
+            conn.commit()
+            conn.close()
+
+            service = AppService(config)
+            try:
+                state = service.p115_account_state()
+                self.assertTrue(state["logged_in"])
+                self.assertEqual(state["user_name"], "旧账号")
+                self.assertEqual(state["capacity"]["total"], 100)
+                self.assertTrue(p115_store.account_path(config.config_dir).is_file())
+                with service.db() as db:
+                    leftover = db.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type = 'table' "
+                        "AND name = 'p115_account'"
+                    ).fetchone()
+                self.assertIsNone(leftover)
+            finally:
+                service.close()
 
 
 if __name__ == "__main__":
