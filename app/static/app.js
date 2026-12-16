@@ -2681,7 +2681,7 @@
             <div class="field">
               <label for="organizer-strm-enabled">整理后生成 STRM</label>
               <select id="organizer-strm-enabled" name="strm_enabled">${boolOptions(dirs.strm_enabled !== false)}</select>
-              <span class="help">正式整理成功后，为入库、替换或并存的视频生成对应 STRM；试运行只预览，不改动媒体文件或 STRM。</span>
+              <span class="help">正式整理成功后，为入库、替换或并存的视频生成对应 STRM；试运行只预览，媒体文件或 STRM 保持原样。</span>
             </div>
             <div class="field">
               <label for="organizer-strm-output-dir">STRM 输出目录</label>
