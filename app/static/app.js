@@ -2360,81 +2360,179 @@
     </div>`;
   }
 
-  const ORGANIZER_SAMPLE = {
-    title: "Iron Man",
+﻿  const ORGANIZER_SAMPLE = {
+    title: "钢铁侠",
+    en_title: "",
     year: 2008,
     season: 1,
     episode: 1,
-    resolution: "1080",
+    season_num: 1,
+    season_episode: "S01E01",
+    resolution: "2160",
+    resource_pix: "2160p",
     source: "bluray",
-    codec: "x264",
+    resource_type: "BluRay",
+    codec: "H265",
+    video_encode: "H265",
+    audio_encode: "TrueHD.7.1",
+    resource_effect: "DV HDR",
+    resource_version: "IMAX",
+    resource_source: "TnT",
+    fps: "60FPS",
     group: "TnT",
     tmdb_id: "1726",
-    original_name: "Iron.Man.2008.1080p.BluRay.x264-TnT",
+    original_name: "钢铁侠.Iron.Man.2008.BluRay.DV.HDR.2160p.H265.10bit.TrueHD.7.1.mkv",
     ext: ".mkv",
   };
 
+  const ORGANIZER_RENAME_DEFAULTS = {
+    "organizer-movie-folder": "{title}.{year}<.[[tmdbid={tmdb_id}]]>",
+    "organizer-movie-file": "{title}<.{en_title.replace('.', ' ')}>.{year}<.{resource_type}><.{resource_effect.replace('.', ' ')}><.{resource_pix}><.{video_encode}><.{audio_encode}>{ext}",
+    "organizer-tv-folder": "{title}.{year}<.[[tmdbid={tmdb_id}]]>/Season {season_num}",
+    "organizer-tv-file": "{title}<.{en_title.replace('.', ' ')}>.{season_episode}<.{resource_pix}><.{fps}><.{resource_version}><.{resource_source}><.{resource_type}><.{resource_effect}><.{video_encode}><.{audio_encode}>{ext}",
+  };
+
   const ORGANIZER_RENAME_TOKENS = [
-    ["{title}", "片名", "Iron Man"],
-    ["{year}", "年份", "2008"],
+    ["{title}", "片名", "钢铁侠"],
+    ["{en_title}", "英文片名", "Iron Man"],
+    ["{year}", "上映年份", "2008"],
     ["{season:02d}", "两位季号", "01"],
     ["{episode:02d}", "两位集号", "01"],
-    ["{resolution}", "分辨率", "1080"],
-    ["{source}", "片源", "bluray"],
-    ["{codec}", "编码", "x264"],
-    ["{group}", "发布组", "TnT"],
+    ["{season_episode}", "季集 SxxExx", "S01E01"],
+    ["{season_num}", "季号", "1"],
     ["{tmdb_id}", "TMDB ID", "1726"],
-    ["{original_name}", "原文件名", "Iron.Man.2008.1080p.BluRay.x264-TnT"],
+    ["{resolution}", "分辨率", "2160"],
+    ["{resource_pix}", "带 p 分辨率", "2160p"],
+    ["{source}", "片源", "bluray"],
+    ["{resource_type}", "规范片源", "BluRay"],
+    ["{resource_effect}", "特效", "DV HDR"],
+    ["{resource_version}", "资源版本", "IMAX"],
+    ["{codec}", "视频编码", "H265"],
+    ["{video_encode}", "规范视频编码", "H265"],
+    ["{audio_encode}", "音频编码", "TrueHD.7.1"],
+    ["{group}", "发布组", "TnT"],
+    ["{resource_source}", "资源来源", "TnT"],
+    ["{fps}", "帧率", "60FPS"],
+    ["{original_name}", "原文件名", "钢铁侠.Iron.Man.2008.1080p.BluRay.x264-TnT"],
     ["{ext}", "扩展名", ".mkv"],
     ["{title.upper()}", "转大写", "IRON MAN"],
     ["{title.lower()}", "转小写", "iron man"],
     ["{title.replace(' ', '.')}", "替换字符", "Iron.Man"],
-    ["{original_name.replace('.', ' ')}", "把点换成空格", "Iron Man 2008 1080p BluRay x264-TnT"],
   ];
 
-  function organizerPreviewTemplate(template, values) {
+  function organizerRenderTemplateText(text, values) {
+    let missing = false;
     const callPattern = /\.(upper|lower)\(\)|\.replace\(\s*(['"])(.*?)\2\s*,\s*(['"])(.*?)\4\s*\)/g;
-    let rendered = String(template || "").replace(/\{([^{}]+)\}/g, (whole, raw) => {
+    const rendered = String(text || "").replace(/\{([^{}]+)\}/g, (whole, raw) => {
       const match = /^([a-zA-Z_][a-zA-Z0-9_]*)(?::0(\d)d)?([\s\S]*)$/.exec(raw.trim());
-      if (!match) return whole;
-      let value = values[match[1]] ?? "";
+      if (!match) {
+        missing = true;
+        return whole;
+      }
+      const name = match[1];
+      if (!Object.prototype.hasOwnProperty.call(values, name) || values[name] === null || values[name] === undefined || String(values[name]) === "") {
+        missing = true;
+      }
+      let value = values[name] ?? "";
       const calls = match[3] || "";
       let consumed = 0;
       let call;
       callPattern.lastIndex = 0;
       while ((call = callPattern.exec(calls)) !== null) {
-        if (call.index !== consumed) return whole;
+        if (call.index !== consumed) {
+          missing = true;
+          return whole;
+        }
         consumed = callPattern.lastIndex;
         if (call[1] === "upper") value = String(value).toUpperCase();
         else if (call[1] === "lower") value = String(value).toLowerCase();
         else value = String(value).replace(call[3], call[5]);
       }
-      if (calls && consumed !== calls.length) return whole;
+      if (calls && consumed !== calls.length) {
+        missing = true;
+        return whole;
+      }
       if (match[2] && /^\d+$/.test(String(value))) {
         value = String(value).padStart(Number(match[2]), "0");
       }
       return String(value);
     });
-    rendered = rendered
-      .replace(/\(\s*\)|\[\s*\]/g, "")
-      .replace(/\s*\/\s*/g, "/")
-      .replace(/[ \t]+/g, " ")
-      .replace(/^[ ._-]+|[ ._-]+$/g, "");
+    return { rendered, missing };
+  }
+
+  function organizerPreviewTemplate(template, values) {
+    let source = String(template || "");
+    while (true) {
+      const block = /<([^<>]*)>/.exec(source);
+      if (!block) break;
+      const inner = block[1];
+      const result = organizerRenderTemplateText(inner, values);
+      const keep = inner.includes("{") && !result.missing && !result.rendered.includes("{");
+      source = source.slice(0, block.index) + (keep ? result.rendered : "") + source.slice(block.index + block[0].length);
+    }
+    let rendered = organizerRenderTemplateText(source, values).rendered;
+    rendered = rendered.replace(/\[\[/g, "{").replace(/\]\]/g, "}");
+    rendered = rendered.replace(/\(\s*\)|\[\s*\]/g, "").replace(/\s*\/\s*/g, "/").replace(/[ \t]+/g, " ");
+    while (rendered.includes("..")) rendered = rendered.replace(/\.\./g, ".");
+    while (rendered.includes("--")) rendered = rendered.replace(/--/g, "-");
+    rendered = rendered.split("/").map((part) => part.trim().replace(/^[ ._-]+|[ ._-]+$/g, "")).filter(Boolean).join("/");
     return rendered;
   }
 
-  function organizerRenamePreview(template, isTv, isFile) {
-    const values = {
-      ...ORGANIZER_SAMPLE,
-      title: isTv ? "Breaking Bad" : ORGANIZER_SAMPLE.title,
-      original_name: isTv
-        ? "Breaking.Bad.S01E01.1080p.WEB-DL"
-        : ORGANIZER_SAMPLE.original_name,
-    };
-    let rendered = organizerPreviewTemplate(template, values);
-    if (isFile && rendered && !rendered.toLowerCase().endsWith(".mkv")) {
-      rendered += ".mkv";
+  function organizerRenameSample(isTv, missing) {
+    const values = isTv
+      ? {
+          ...ORGANIZER_SAMPLE,
+          title: "绝命毒师",
+          year: 2008,
+          season: 1,
+          episode: 1,
+          season_num: 1,
+          season_episode: "S01E01",
+          tmdb_id: "1396",
+          resolution: "1080",
+          resource_pix: "1080p",
+          source: "web-dl",
+          resource_type: "WEB-DL",
+          codec: "x264",
+          video_encode: "x264",
+          audio_encode: "AAC",
+          resource_effect: "",
+          resource_version: "",
+          fps: "",
+          resource_source: "TnT",
+          group: "TnT",
+          original_name: "绝命毒师.S01E01.1080p.WEB-DL.mkv",
+        }
+      : { ...ORGANIZER_SAMPLE };
+    if (missing) {
+      for (const key of [
+        "en_title",
+        "year",
+        "tmdb_id",
+        "resolution",
+        "resource_pix",
+        "source",
+        "resource_type",
+        "resource_effect",
+        "resource_version",
+        "codec",
+        "video_encode",
+        "audio_encode",
+        "group",
+        "resource_source",
+        "fps",
+        "original_name",
+      ]) {
+        values[key] = "";
+      }
     }
+    return values;
+  }
+
+  function organizerRenamePreview(template, isTv, isFile, missing = false) {
+    let rendered = organizerPreviewTemplate(template, organizerRenameSample(isTv, missing));
+    if (isFile && rendered && !rendered.toLowerCase().endsWith(".mkv")) rendered += ".mkv";
     return rendered || "(空)";
   }
 
@@ -2453,14 +2551,21 @@
   }
 
   function organizerRenameFieldHtml({ id, label, value, isTv, isFile, help }) {
-    return `<div class="field">
+    const complete = organizerRenamePreview(value, isTv, isFile, false);
+    const missing = organizerRenamePreview(value, isTv, isFile, true);
+    return `<div class="field rename-field">
       <div class="rename-label-line">
-        <label for="${id}">${esc(label)}</label>
-        ${organizerTokenMenu(id)}
+        <span class="rename-label-left"><label for="${id}">${esc(label)}</label><span class="rename-help-icon" title="${esc(help)}">?</span></span>
       </div>
-      <input id="${id}" name="${id.replace("organizer-", "").replace(/-/g, "_")}" type="text" value="${esc(value || "")}" spellcheck="false" autocomplete="off">
-      <span class="rename-example" data-preview-for="${id}">示例：<code>${esc(organizerRenamePreview(value, isTv, isFile))}</code></span>
-      <span class="help">${help}</span>
+      <input id="${id}" class="rename-template-input" name="${id.replace("organizer-", "").replace(/-/g, "_")}" type="text" value="${esc(value || "")}" spellcheck="false" autocomplete="off">
+      <div class="rename-toolbar">
+        ${organizerTokenMenu(id)}
+        <button class="rename-reset" type="button" data-action="reset-rename-template" data-target="${id}">恢复默认</button>
+      </div>
+      <div class="rename-preview-list" data-preview-for="${id}">
+        <div class="rename-preview complete"><span class="rename-preview-label">信息齐全</span><code>${esc(complete)}</code></div>
+        <div class="rename-preview missing"><span class="rename-preview-label">信息缺失</span><code>${esc(missing)}</code></div>
+      </div>
     </div>`;
   }
 
@@ -2473,12 +2578,21 @@
     ];
     for (const [id, isTv, isFile] of fields) {
       const input = document.getElementById(id);
-      const preview = document.querySelector(`[data-preview-for="${id}"] code`);
-      if (input && preview) {
-        preview.textContent = organizerRenamePreview(input.value, isTv, isFile);
-      }
+      const complete = document.querySelector(`[data-preview-for="${id}"] .complete code`);
+      const missing = document.querySelector(`[data-preview-for="${id}"] .missing code`);
+      if (input && complete) complete.textContent = organizerRenamePreview(input.value, isTv, isFile, false);
+      if (input && missing) missing.textContent = organizerRenamePreview(input.value, isTv, isFile, true);
     }
   }
+
+  function resetOrganizerRenameTemplate(button) {
+    const target = document.getElementById(button.dataset.target || "");
+    if (!target) return;
+    target.value = ORGANIZER_RENAME_DEFAULTS[target.id] || "";
+    target.focus();
+    target.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
 
   function organizerRulesModalHtml(modal) {
     const rule = modal.rule || "category";
@@ -2487,13 +2601,14 @@
     let body = "";
     if (rule === "rename") {
       title = "重命名规则说明";
-      subtitle = "变量、格式化函数与示例";
+      subtitle = "变量、可选块、格式化函数与示例";
       body = `<div class="rule-doc">
         <section><h3>变量写法</h3><p>在模板中输入 <code>{变量名}</code>，整理时会替换成识别结果。季号和集号可以写成 <code>{season:02d}</code>、<code>{episode:02d}</code> 保留两位数字。</p>
         <div class="rule-token-table">${ORGANIZER_RENAME_TOKENS.map(([token, label, example]) => `<div><code>${esc(token)}</code><span>${esc(label)}</span><em>${esc(example)}</em></div>`).join("")}</div></section>
+        <section><h3>可选块与字面花括号</h3><ul><li><code>&lt;...&gt;</code> 是可选块：块内变量全部有值时保留，任一变量缺失时整块省略。</li><li>例如 <code>{title}.{year}&lt;.[[tmdbid={tmdb_id}]]&gt;</code>：信息齐全时输出 <code>钢铁侠.2008.{tmdbid=1726}</code>；年份或 TMDB ID 缺失时输出 <code>钢铁侠</code>。</li><li><code>[[</code> 和 <code>]]</code> 用于在最终名称中保留字面花括号，必须包在可选块里使用也可以直接书写。</li></ul></section>
         <section><h3>函数写法</h3><p>函数可以直接接在变量后面，也可以连续使用多个函数，例如 <code>{title.lower().replace(' ', '.')}</code>。</p>
         <ul><li><code>.upper()</code>：转成大写。</li><li><code>.lower()</code>：转成小写。</li><li><code>.replace('旧', '新')</code>：替换字符，例如把空格换成点。</li></ul></section>
-        <section><h3>规则与示例</h3><ul><li>电影和剧集分别有文件夹模板与文件模板；文件扩展名会自动补上，不需要重复写扩展名也可以。</li><li>模板会清理缺失年份留下的空括号，例如 <code>{title} ({year})</code> 在年份缺失时输出片名。</li><li>文件夹模板可以用 <code>/</code> 创建子目录，文件模板只填写文件名。</li><li>示例：<code>{title} ({year})</code> → <code>Iron Man (2008)</code>；<code>{title.upper()} - S{season:02d}E{episode:02d}</code> → <code>BREAKING BAD - S01E01</code>。</li></ul></section>
+        <section><h3>规则与示例</h3><ul><li>电影和剧集分别有文件夹规则与文件规则；文件扩展名由 <code>{ext}</code> 输出。</li><li>模板会清理缺失变量留下的重复点、空括号和首尾分隔符，例如 <code>{title}.{year}</code> 在年份缺失时输出片名。</li><li>文件夹模板可以用 <code>/</code> 创建子目录；文件模板只填写文件名。</li><li>示例：<code>{title}.{year}</code> → <code>钢铁侠.2008</code>；<code>{season_episode}</code> → <code>S01E01</code>。</li></ul></section>
       </div>`;
     } else if (rule === "wash") {
       title = "洗版策略规则说明";
@@ -2680,68 +2795,67 @@
         </form>
       </section>`;
 
-    } else if (tab === "rename") {
+﻿    } else if (tab === "rename") {
       content = `<section class="panel settings-card settings-card-wide">
         <div class="card-title-row">
           <div class="card-title">
             <span class="card-title-icon">${icon("pencil", 19)}</span>
-            <div><h2>重命名规则</h2><p>设置整理后的文件夹与文件名模板；支持电影和剧集分开配置，点击「插入变量」可直接写入输入框。</p></div>
+            <div><h2>重命名规则</h2><p>按电影和剧集分别设置文件夹与文件命名规则，实时预览信息齐全和信息缺失时的结果。</p></div>
           </div>
         </div>
         <form id="organizer-rename-form" class="form-stack" novalidate>
-          <div class="form-grid two">
-            ${organizerRenameFieldHtml({
-              id: "organizer-movie-folder",
-              label: "电影文件夹模板",
-              value: rename.movie_folder,
-              isTv: false,
-              isFile: false,
-              help: "例如 <code>{title} ({year})</code>，整理为电影文件夹名。",
-            })}
-            ${organizerRenameFieldHtml({
-              id: "organizer-movie-file",
-              label: "电影文件模板",
-              value: rename.movie_file,
-              isTv: false,
-              isFile: true,
-              help: "扩展名会自动补上，模板里也可以写 <code>{ext}</code>。",
-            })}
+          <div class="rename-media-group">
+            <div class="rename-media-head">
+              <span class="rename-media-tag">${icon("film", 14)}电影</span>
+              <code>钢铁侠.Iron.Man.2008.BluRay.DV.HDR.2160p.H265.10bit.TrueHD.7.1.mkv</code>
+            </div>
+            <div class="form-grid two">
+              ${organizerRenameFieldHtml({
+                id: "organizer-movie-folder",
+                label: "文件夹命名规则",
+                value: rename.movie_folder || ORGANIZER_RENAME_DEFAULTS["organizer-movie-folder"],
+                isTv: false,
+                isFile: false,
+                help: "整理后的电影文件夹名。尖括号块内的变量缺失时整块省略。",
+              })}
+              ${organizerRenameFieldHtml({
+                id: "organizer-movie-file",
+                label: "文件命名规则",
+                value: rename.movie_file || ORGANIZER_RENAME_DEFAULTS["organizer-movie-file"],
+                isTv: false,
+                isFile: true,
+                help: "整理后的电影文件名，扩展名由模板里的 {ext} 输出。",
+              })}
+            </div>
           </div>
-          <div class="form-grid two">
-            ${organizerRenameFieldHtml({
-              id: "organizer-tv-folder",
-              label: "剧集文件夹模板",
-              value: rename.tv_folder,
-              isTv: true,
-              isFile: false,
-              help: "可包含子目录，例如 <code>{title} ({year})/Season {season:02d}</code>。",
-            })}
-            ${organizerRenameFieldHtml({
-              id: "organizer-tv-file",
-              label: "剧集文件模板",
-              value: rename.tv_file,
-              isTv: true,
-              isFile: true,
-              help: "例如 <code>{title} - S{season:02d}E{episode:02d}</code>。",
-            })}
+          <div class="rename-media-group">
+            <div class="rename-media-head">
+              <span class="rename-media-tag">${icon("play", 14)}剧集</span>
+              <code>绝命毒师.S01E01.1080p.BluRay.x264-TnT.mkv</code>
+            </div>
+            <div class="form-grid two">
+              ${organizerRenameFieldHtml({
+                id: "organizer-tv-folder",
+                label: "文件夹命名规则",
+                value: rename.tv_folder || ORGANIZER_RENAME_DEFAULTS["organizer-tv-folder"],
+                isTv: true,
+                isFile: false,
+                help: "整理后的剧集文件夹名，可包含 Season 子目录。",
+              })}
+              ${organizerRenameFieldHtml({
+                id: "organizer-tv-file",
+                label: "文件命名规则",
+                value: rename.tv_file || ORGANIZER_RENAME_DEFAULTS["organizer-tv-file"],
+                isTv: true,
+                isFile: true,
+                help: "整理后的剧集文件名，季集可用 season_episode 或 season、episode。",
+              })}
+            </div>
           </div>
           <div class="organizer-variable-box">
-            <strong>变量与函数示例</strong>
-            <div class="organizer-variable-list">
-              <span><code>{title}</code> 片名 · Iron Man</span>
-              <span><code>{year}</code> 年份 · 2008</span>
-              <span><code>{season:02d}</code> 两位季号 · 01</span>
-              <span><code>{episode:02d}</code> 两位集号 · 01</span>
-              <span><code>{resolution}</code> 分辨率 · 1080</span>
-              <span><code>{source}</code> 片源 · bluray</span>
-              <span><code>{codec}</code> 编码 · x264</span>
-              <span><code>{group}</code> 发布组 · TnT</span>
-              <span><code>{ext}</code> 扩展名 · .mkv</span>
-              <span><code>{title.upper()}</code> 转大写 · IRON MAN</span>
-              <span><code>{title.lower()}</code> 转小写 · iron man</span>
-              <span><code>{title.replace(' ', '.')}</code> 替换字符 · Iron.Man</span>
-            </div>
-            <p>每个输入框上方都有「插入变量」，点击变量或函数即可插入到光标位置；输入时会实时显示示例结果。</p>
+            <strong>模板说明</strong>
+            <p><code>&lt;...&gt;</code> 是可选块：块内所有变量都有值时保留，任一变量缺失时整块省略；<code>[[...]]</code> 用于保留需要显示的字面花括号。</p>
+            <p>每个规则下方点击「插入变量」可直接把变量或函数插入输入框光标位置，点击「恢复默认」恢复内置规则；输入时实时显示信息齐全与信息缺失示例。</p>
           </div>
           <div class="form-error" id="organizer-rename-error" role="alert" hidden></div>
           <div class="form-actions">
@@ -2750,6 +2864,7 @@
           </div>
         </form>
       </section>`;
+
     } else if (tab === "category") {
       content = `<section class="panel settings-card settings-card-wide">
         <div class="card-title-row">
@@ -4797,6 +4912,9 @@
         break;
       case "insert-rename-token":
         insertRenameToken(actionEl);
+        break;
+      case "reset-rename-template":
+        resetOrganizerRenameTemplate(actionEl);
         break;
       case "show-logs":
         await openLogs(actionEl);

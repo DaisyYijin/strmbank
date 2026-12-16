@@ -142,6 +142,28 @@ class OrganizerModuleTests(unittest.TestCase):
         self.assertEqual(metadata["original_language"], "en")
         self.assertEqual(metadata["genres"], ["动作", "科幻"])
 
+    def test_optional_rename_blocks_and_default_templates(self) -> None:
+        parsed = organizer.parse_media_filename(
+            "钢铁侠.2008.BluRay.DV.HDR.2160p.H265.10bit.TrueHD.7.1.mkv"
+        )
+        values = organizer._rename_values(parsed)
+        values["tmdb_id"] = "1726"
+        folder_template = organizer.DEFAULT_ORGANIZER_CONFIG["rename"]["movie_folder"]
+        file_template = organizer.DEFAULT_ORGANIZER_CONFIG["rename"]["movie_file"]
+        self.assertEqual(
+            organizer._render_template(folder_template, values),
+            "钢铁侠.2008.{tmdbid=1726}",
+        )
+        self.assertEqual(
+            organizer._render_template(file_template, values),
+            "钢铁侠.2008.BluRay.DV HDR.2160p.H265.TrueHD.7.1.mkv",
+        )
+        values["year"] = ""
+        values["tmdb_id"] = ""
+        self.assertEqual(
+            organizer._render_template(folder_template, values), "钢铁侠"
+        )
+
     def test_ai_response_parsing(self) -> None:
         parsed = organizer.parse_media_filename("Unknown.Movie.mkv")
         response = {
@@ -221,15 +243,15 @@ class OrganizerRunTests(unittest.TestCase):
         self.assertEqual(actual["strm_failed"], 0)
         self.assertFalse(movie.exists())
         self.assertFalse(episode.exists())
-        self.assertTrue((self.target / "电影" / "未分类" / "钢铁侠 (2008)" / "钢铁侠 (2008).mkv").exists())
-        self.assertTrue((self.target / "电影" / "未分类" / "钢铁侠 (2008)" / "钢铁侠 (2008).srt").exists())
-        self.assertTrue((self.target / "电视剧" / "未分类" / "绝命毒师" / "Season 01" / "绝命毒师 - S01E01.mkv").exists())
+        self.assertTrue((self.target / "电影" / "未分类" / "钢铁侠.2008" / "钢铁侠.2008.BluRay.1080p.x264.mkv").exists())
+        self.assertTrue((self.target / "电影" / "未分类" / "钢铁侠.2008" / "钢铁侠.2008.BluRay.1080p.x264.srt").exists())
+        self.assertTrue((self.target / "电视剧" / "未分类" / "绝命毒师" / "Season 1" / "绝命毒师.S01E01.1080p.WEB-DL.mkv").exists())
         self.assertTrue((self.redundant / "S01E01.mkv").exists())
         movie_target = (
-            self.target / "电影" / "未分类" / "钢铁侠 (2008)" / "钢铁侠 (2008).mkv"
+            self.target / "电影" / "未分类" / "钢铁侠.2008" / "钢铁侠.2008.BluRay.1080p.x264.mkv"
         )
         movie_strm = (
-            self.strm / "电影" / "未分类" / "钢铁侠 (2008)" / "钢铁侠 (2008).strm"
+            self.strm / "电影" / "未分类" / "钢铁侠.2008" / "钢铁侠.2008.BluRay.1080p.x264.strm"
         )
         self.assertTrue(movie_strm.exists())
         self.assertEqual(
@@ -242,8 +264,8 @@ class OrganizerRunTests(unittest.TestCase):
                 / "电视剧"
                 / "未分类"
                 / "绝命毒师"
-                / "Season 01"
-                / "绝命毒师 - S01E01.strm"
+                / "Season 1"
+                / "绝命毒师.S01E01.1080p.WEB-DL.strm"
             ).exists()
         )
 
@@ -252,7 +274,7 @@ class OrganizerRunTests(unittest.TestCase):
             self.target
             / "电影"
             / "未分类"
-            / "测试电影 (2020)"
+            / "测试电影.2020"
             / "测试电影 (2020) 1080p BluRay.mkv"
         )
         old.parent.mkdir(parents=True)
@@ -269,8 +291,8 @@ class OrganizerRunTests(unittest.TestCase):
                 self.target
                 / "电影"
                 / "未分类"
-                / "测试电影 (2020)"
-                / "测试电影 (2020).mkv"
+                / "测试电影.2020"
+                / "测试电影.2020.BluRay.2160p.mkv"
             ).exists()
         )
         self.assertTrue(
@@ -278,8 +300,8 @@ class OrganizerRunTests(unittest.TestCase):
                 self.strm
                 / "电影"
                 / "未分类"
-                / "测试电影 (2020)"
-                / "测试电影 (2020).strm"
+                / "测试电影.2020"
+                / "测试电影.2020.BluRay.2160p.strm"
             ).exists()
         )
         self.assertTrue(
@@ -287,8 +309,8 @@ class OrganizerRunTests(unittest.TestCase):
                 self.existing
                 / "电影"
                 / "未分类"
-                / "测试电影 (2020)"
-                / "测试电影 (2020).mkv"
+                / "测试电影.2020"
+                / "测试电影.2020.BluRay.2160p.mkv"
             ).exists()
         )
 
@@ -541,15 +563,15 @@ class P115OrganizerTests(unittest.TestCase):
         self.assertEqual(result["failed"], 0)
         self.assertEqual(
             backend.files["1"]["path"],
-            "/library/电影/未分类/新电影 (2024)/新电影 (2024).mkv",
+            "/library/电影/未分类/新电影.2024/新电影.2024.BluRay.1080p.mkv",
         )
         self.assertEqual(
             backend.files["2"]["path"],
-            "/library/电影/未分类/新电影 (2024)/新电影 (2024).srt",
+            "/library/电影/未分类/新电影.2024/新电影.2024.BluRay.1080p.srt",
         )
         self.assertEqual(
             backend.files["3"]["path"],
-            "/existing/电影/未分类/旧电影 (2020)/旧电影 (2020).mkv",
+            "/existing/电影/未分类/旧电影.2020/旧电影.2020.WEB-DL.1080p.mkv",
         )
         self.assertEqual(
             backend.files["10"]["path"],
@@ -606,7 +628,7 @@ class P115OrganizerTests(unittest.TestCase):
         self.assertEqual(result["replaced"], 1)
         self.assertEqual(
             backend.files["1"]["path"],
-            "/library/电影/未分类/测试电影 (2020)/测试电影 (2020).mkv",
+            "/library/电影/未分类/测试电影.2020/测试电影.2020.BluRay.2160p.mkv",
         )
         self.assertEqual(
             backend.files["10"]["path"],

@@ -36,10 +36,10 @@ DEFAULT_ORGANIZER_CONFIG = {
         "recursive": True,
     },
     "rename": {
-        "movie_folder": "{title} ({year})",
-        "movie_file": "{title} ({year})",
-        "tv_folder": "{title} ({year})/Season {season:02d}",
-        "tv_file": "{title} - S{season:02d}E{episode:02d}",
+        "movie_folder": "{title}.{year}<.[[tmdbid={tmdb_id}]]>",
+        "movie_file": "{title}<.{en_title.replace('.', ' ')}>.{year}<.{resource_type}><.{resource_effect.replace('.', ' ')}><.{resource_pix}><.{video_encode}><.{audio_encode}>{ext}",
+        "tv_folder": "{title}.{year}<.[[tmdbid={tmdb_id}]]>/Season {season_num}",
+        "tv_file": "{title}<.{en_title.replace('.', ' ')}>.{season_episode}<.{resource_pix}><.{fps}><.{resource_version}><.{resource_source}><.{resource_type}><.{resource_effect}><.{video_encode}><.{audio_encode}>{ext}",
     },
     "category": {
         "rules": (
@@ -346,39 +346,72 @@ def _render_template(template: str, values: dict[str, Any]) -> str:
         r"\.(upper|lower)\(\)|\.replace\(\s*(['\"])(.*?)\2\s*,\s*(['\"])(.*?)\4\s*\)"
     )
 
-    def replace(match: re.Match) -> str:
-        expression = match.group(1).strip()
-        name_match = re.match(r"^([a-zA-Z_][a-zA-Z0-9_]*)(?::0(\d)d)?(.*)$", expression)
-        if not name_match:
-            return match.group(0)
-        name = name_match.group(1)
-        width = name_match.group(2)
-        calls = name_match.group(3) or ""
-        value = values.get(name, "")
-        if value is None:
-            value = ""
-        consumed = 0
-        for call in call_pattern.finditer(calls):
-            if call.start() != consumed:
-                break
-            consumed = call.end()
-            if call.group(1) == "upper":
-                value = str(value).upper()
-            elif call.group(1) == "lower":
-                value = str(value).lower()
-            else:
-                value = str(value).replace(call.group(3), call.group(5))
-        if calls and consumed != len(calls):
-            return match.group(0)
-        if width and str(value).isdigit():
-            return f"{int(value):0{int(width)}d}"
-        return str(value)
+    def render_text(text: str) -> tuple[str, bool]:
+        missing = False
 
-    rendered = pattern.sub(replace, template)
+        def replace(match: re.Match) -> str:
+            nonlocal missing
+            expression = match.group(1).strip()
+            name_match = re.match(
+                r"^([a-zA-Z_][a-zA-Z0-9_]*)(?::0(\d)d)?(.*)$", expression
+            )
+            if not name_match:
+                missing = True
+                return match.group(0)
+            name = name_match.group(1)
+            width = name_match.group(2)
+            calls = name_match.group(3) or ""
+            if name not in values or values.get(name) in (None, ""):
+                missing = True
+            value = values.get(name, "")
+            if value is None:
+                value = ""
+            consumed = 0
+            for call in call_pattern.finditer(calls):
+                if call.start() != consumed:
+                    break
+                consumed = call.end()
+                if call.group(1) == "upper":
+                    value = str(value).upper()
+                elif call.group(1) == "lower":
+                    value = str(value).lower()
+                else:
+                    value = str(value).replace(call.group(3), call.group(5))
+            if calls and consumed != len(calls):
+                missing = True
+                return match.group(0)
+            if width and str(value).isdigit():
+                return f"{int(value):0{int(width)}d}"
+            return str(value)
+
+        return pattern.sub(replace, text), missing
+
+    rendered = str(template or "")
+    # <...> 是可选块：块内任一变量为空时，整块省略。逐层处理最内层块。
+    while True:
+        block_match = re.search(r"<([^<>]*)>", rendered)
+        if not block_match:
+            break
+        block = block_match.group(1)
+        rendered_block, missing = render_text(block)
+        keep = "{" in block and not missing and "{" not in rendered_block
+        rendered = (
+            rendered[: block_match.start()]
+            + (rendered_block if keep else "")
+            + rendered[block_match.end() :]
+        )
+    rendered, _ = render_text(rendered)
+    # [[...]] 用来转义需要在最终文件名中保留的花括号。
+    rendered = rendered.replace("[[", "{").replace("]]", "}")
     rendered = re.sub(r"\(\s*\)|\[\s*\]", "", rendered)
     rendered = re.sub(r"\s*/\s*", "/", rendered)
-    rendered = re.sub(r"[ \t]+", " ", rendered).strip(" ._-")
-    return rendered
+    rendered = re.sub(r"[ \t]+", " ", rendered)
+    while ".." in rendered:
+        rendered = rendered.replace("..", ".")
+    while "--" in rendered:
+        rendered = rendered.replace("--", "-")
+    parts = [part.strip().strip(" ._-") for part in rendered.split("/")]
+    return "/".join(part for part in parts if part)
 
 
 def _safe_target(target_root: Path, category: str, folder: str, filename: str) -> Path:
@@ -433,14 +466,37 @@ def _quality_info(stem: str) -> dict:
             codec = normalized
             break
     dv = bool(re.search(r"(?:^|[ ._-])(?:dv|dovi|dolby[ ._-]?vision)(?:[ ._-]|$)", lowered))
+    hdr = bool(re.search(r"(?:^|[ ._-])(?:hdr10?|hdr)(?:[ ._-]|$)", lowered))
+    audio = ""
+    for pattern, label in (
+        (r"(?i)truehd(?:[ ._-]?7[ ._-]?1)?", "TrueHD.7.1"),
+        (r"(?i)dts[ ._-]?hd(?:[ ._-]?ma)?(?:[ ._-]?7[ ._-]?1)?", "DTS-HD.MA.7.1"),
+        (r"(?i)dts(?:[ ._-]?5[ ._-]?1)?", "DTS"),
+        (r"(?i)eac3", "EAC3"),
+        (r"(?i)ac3", "AC3"),
+        (r"(?i)aac", "AAC"),
+    ):
+        if re.search(pattern, stem):
+            audio = label
+            break
+    fps_match = re.search(r"(?i)(\d{2,3})\s*fps", stem)
+    fps = f"{fps_match.group(1)}FPS" if fps_match else ""
     group_match = re.search(r"-([a-z0-9]+)$", stem.strip(), flags=re.I)
-    group = group_match.group(1) if group_match else ""
+    group = ""
+    if group_match:
+        before_group = stem[: group_match.start()].lower()
+        if not before_group.endswith(("web", "blu", "dts", "truehd", "ddp")):
+            group = group_match.group(1)
     return {
         "resolution": resolution,
         "source": source,
         "codec": codec,
         "group": group,
         "dv": dv,
+        "hdr": hdr,
+        "audio": audio,
+        "fps": fps,
+        "resource_version": "IMAX" if "imax" in lowered else "",
     }
 
 
@@ -512,12 +568,67 @@ def parse_media_filename(filename: str) -> dict:
         "codec": info["codec"],
         "group": info["group"],
         "dv": info["dv"],
+        "hdr": info["hdr"],
+        "audio": info["audio"],
+        "fps": info["fps"],
+        "resource_version": info["resource_version"],
         "original_name": stem,
         "ext": Path(original_name).suffix,
         "genres": [],
         "original_language": "",
         "origin_country": [],
         "tmdb_id": "",
+    }
+
+
+def _rename_values(metadata: dict) -> dict[str, Any]:
+    resolution = str(metadata.get("resolution") or "")
+    source_key = str(metadata.get("source") or "")
+    source_display = {
+        "bluray": "BluRay",
+        "web-dl": "WEB-DL",
+        "webrip": "WEBRip",
+        "remux": "REMUX",
+        "hdtv": "HDTV",
+        "dvdrip": "DVDRip",
+        "cam": "CAM",
+    }.get(source_key, source_key)
+    effect = " ".join(
+        item
+        for item in (
+            "DV" if metadata.get("dv") else "",
+            "HDR" if metadata.get("hdr") else "",
+        )
+        if item
+    )
+    season = metadata.get("season")
+    episode = metadata.get("episode")
+    season_episode = ""
+    if str(season or "").isdigit() and str(episode or "").isdigit():
+        season_episode = f"S{int(season):02d}E{int(episode):02d}"
+    return {
+        "title": metadata.get("title") or "",
+        "year": metadata.get("year") or "",
+        "season": season or "",
+        "episode": episode or "",
+        "season_num": season or "",
+        "season_episode": season_episode,
+        "resolution": resolution,
+        "resource_pix": f"{resolution}p" if resolution.isdigit() else resolution,
+        "source": source_key,
+        "resource_type": source_display,
+        "codec": metadata.get("codec") or "",
+        "video_encode": metadata.get("codec") or "",
+        "audio_encode": metadata.get("audio") or "",
+        "group": metadata.get("group") or "",
+        "resource_source": metadata.get("group") or "",
+        "resource_effect": effect,
+        "resource_version": metadata.get("resource_version") or "",
+        "fps": metadata.get("fps") or "",
+        "tmdb_id": metadata.get("tmdb_id") or "",
+        "original_name": metadata.get("original_name") or "",
+        "ext": metadata.get("ext") or "",
+        "en_title": metadata.get("en_title") or "",
     }
 
 
@@ -1102,19 +1213,9 @@ def run_organizer(
                     )
                 add_item(video, destination, "unrecognized", metadata, "未能识别片名或集号")
                 continue
-            values = {
-                "title": title,
-                "year": metadata.get("year") or "",
-                "season": metadata.get("season") or 1,
-                "episode": metadata.get("episode") or "",
-                "resolution": metadata.get("resolution") or "",
-                "source": metadata.get("source") or metadata.get("source") or "",
-                "codec": metadata.get("codec") or "",
-                "group": metadata.get("group") or "",
-                "tmdb_id": metadata.get("tmdb_id") or "",
-                "original_name": metadata.get("original_name") or "",
-                "ext": metadata.get("ext") or video.suffix,
-            }
+            values = _rename_values(metadata)
+            if not values["ext"]:
+                values["ext"] = video.suffix
             is_tv = metadata.get("media_type") == "tv"
             folder_template = rename.get("tv_folder" if is_tv else "movie_folder") or ""
             file_template = rename.get("tv_file" if is_tv else "movie_file") or ""
@@ -1734,19 +1835,9 @@ def run_p115_organizer(
                     redundant_used.add(rel)
                     add_item(entry, dest, "unrecognized", metadata, "未能识别片名或集号")
                     continue
-                values = {
-                    "title": title,
-                    "year": metadata.get("year") or "",
-                    "season": metadata.get("season") or 1,
-                    "episode": metadata.get("episode") or "",
-                    "resolution": metadata.get("resolution") or "",
-                    "source": metadata.get("source") or "",
-                    "codec": metadata.get("codec") or "",
-                    "group": metadata.get("group") or "",
-                    "tmdb_id": metadata.get("tmdb_id") or "",
-                    "original_name": metadata.get("original_name") or "",
-                    "ext": metadata.get("ext") or PurePosixPath(entry["name"]).suffix,
-                }
+                values = _rename_values(metadata)
+                if not values["ext"]:
+                    values["ext"] = PurePosixPath(entry["name"]).suffix
                 is_tv = metadata.get("media_type") == "tv"
                 folder_template = rename.get("tv_folder" if is_tv else "movie_folder") or ""
                 file_template = rename.get("tv_file" if is_tv else "movie_file") or ""
