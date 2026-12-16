@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hmac
 import json
 import logging
 import os
@@ -17,7 +18,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import p115_auth, p115_store, p115_sync
+from . import notifications, p115_auth, p115_store, p115_sync
 from .cloud import (
     SourceError,
     browse_p115_directories as browse_p115_directories_in_cloud,
@@ -157,6 +158,7 @@ class AppService:
         self.active_run_id: int | None = None
         self.stop_event = threading.Event()
         self._scheduler_thread: threading.Thread | None = None
+        self._notification_thread: threading.Thread | None = None
         self._recover_interrupted()
         self._auto_initialize()
 
@@ -234,6 +236,8 @@ class AppService:
         self.stop_event.set()
         if self._scheduler_thread and self._scheduler_thread.is_alive():
             self._scheduler_thread.join(timeout=3)
+        if self._notification_thread and self._notification_thread.is_alive():
+            self._notification_thread.join(timeout=2)
 
     # ------------------------------------------------------------------ public bootstrap
     def bootstrap(self) -> dict:
@@ -1229,6 +1233,278 @@ class AppService:
         suffix = f"：{name}" if name else ""
         return {"ok": True, "message": f"Emby 连接成功{suffix}"}
 
+    # ------------------------------------------------------------------ notifications
+    @staticmethod
+    def _notification_paths() -> dict:
+        return {
+            "wecom_callback": "/wecom/callback",
+            "qq_event": "/onebot/event",
+            "emby_webhook": "/api/emby/webhook",
+        }
+
+    def get_notifications(self) -> dict:
+        with self.db() as conn:
+            raw = _meta(conn).get("notifications", "")
+        return {
+            "notifications": notifications.load_notification_config(raw),
+            "paths": self._notification_paths(),
+        }
+
+    def update_notifications(self, payload: dict) -> dict:
+        with self.db() as conn:
+            current = notifications.load_notification_config(
+                _meta(conn).get("notifications", "")
+            )
+        try:
+            config = notifications.merge_notification_config(current, payload)
+        except ValueError as exc:
+            raise ServiceError(str(exc)) from exc
+        with self.db() as conn:
+            _set_meta(
+                conn,
+                "notifications",
+                json.dumps(config, ensure_ascii=False),
+            )
+        return self.get_notifications()
+
+    def _notification_proxy(self) -> str:
+        with self.db() as conn:
+            return str(_meta(conn).get("project_proxy", ""))
+
+    def test_notification(self, channel: object, payload: object) -> dict:
+        if channel not in {"telegram", "wecom", "qq", "emby"}:
+            raise ServiceError("通知通道有误")
+        with self.db() as conn:
+            current = notifications.load_notification_config(
+                _meta(conn).get("notifications", "")
+            )
+        proxy = self._notification_proxy()
+        if channel == "emby":
+            results = notifications.dispatch_notifications(
+                current,
+                "Emby 通知测试",
+                "Emby → Strmbank 通知链路正常",
+                proxy,
+            )
+            if not results:
+                raise ServiceError("请先启用至少一个通知渠道")
+            if not any(item.get("ok") for item in results.values()):
+                detail = "；".join(
+                    str(item.get("message") or "发送失败")
+                    for item in results.values()
+                )
+                raise ServiceError(f"测试通知发送失败：{detail}", 502)
+            return {"ok": True, "message": "Emby 测试通知已发送", "results": results}
+        if not isinstance(payload, dict):
+            raise ServiceError("通知配置格式有误")
+        section = dict(payload)
+        section["enabled"] = True
+        try:
+            config = notifications.merge_notification_config(
+                current, {channel: section}
+            )
+        except ValueError as exc:
+            raise ServiceError(str(exc)) from exc
+        text = "Strmbank 通知测试\n这是一条测试消息，说明通知配置可以正常发送。"
+        try:
+            if channel == "telegram":
+                notifications.send_telegram(
+                    config["telegram"], text, proxy=proxy
+                )
+            elif channel == "wecom":
+                notifications.send_wecom(config["wecom"], text, proxy=proxy)
+            else:
+                notifications.send_qq_onebot(config["qq"], text)
+        except notifications.NotificationError as exc:
+            raise ServiceError(str(exc), 502, "notification_failed") from exc
+        return {"ok": True, "message": "测试通知已发送"}
+
+    def _dispatch_notifications_safely(
+        self, config: dict, title: str, content: str, proxy: str
+    ) -> None:
+        try:
+            results = notifications.dispatch_notifications(
+                config, title, content, proxy
+            )
+            failed = [
+                f"{channel}: {item.get('message')}"
+                for channel, item in results.items()
+                if not item.get("ok")
+            ]
+            if failed:
+                logger.warning("通知发送部分失败：%s", "；".join(failed))
+        except Exception:  # noqa: BLE001
+            logger.exception("通知发送异常")
+
+    def notify_event(self, title: str, content: str) -> None:
+        try:
+            with self.db() as conn:
+                meta = _meta(conn)
+            config = notifications.load_notification_config(
+                meta.get("notifications", "")
+            )
+            if not any(
+                config[channel].get("enabled")
+                for channel in ("telegram", "wecom", "qq")
+            ):
+                return
+            proxy = str(meta.get("project_proxy", ""))
+        except Exception:  # noqa: BLE001
+            logger.exception("读取通知配置异常")
+            return
+        threading.Thread(
+            target=self._dispatch_notifications_safely,
+            args=(config, title, content, proxy),
+            name="strmbank-notify",
+            daemon=True,
+        ).start()
+
+    def notification_command_reply(self, text: str) -> str:
+        command = str(text or "").strip()
+        lowered = command.lower()
+        first, separator, rest = lowered.partition(" ")
+        if first.startswith("/") and "@" in first:
+            lowered = first.split("@", 1)[0] + (separator + rest if separator else "")
+        if lowered in {"帮助", "help", "/help", "菜单", "?"}:
+            return (
+                "Strmbank 可用指令：\n"
+                "帮助 - 查看指令\n"
+                "状态 - 查看 115 登录、媒体库与同步状态\n"
+                "同步 - 立即执行增量同步\n"
+                "全量同步 - 立即执行全量同步"
+            )
+        if lowered in {"状态", "status", "/status"}:
+            with self.db() as conn:
+                libraries = conn.execute(
+                    "SELECT COUNT(*) FROM libraries"
+                ).fetchone()[0]
+                state = conn.execute(
+                    "SELECT full_ok_at FROM media_sync_state WHERE id = 1"
+                ).fetchone()
+            logged_in = bool(self.p115_account_state().get("logged_in"))
+            running = "运行中" if self.run_lock.locked() else "空闲"
+            full_ok = bool(state and state["full_ok_at"])
+            return (
+                "Strmbank 状态\n"
+                f"115 账号：{'已登录' if logged_in else '未登录'}\n"
+                f"媒体库：{libraries} 个\n"
+                f"任务状态：{running}\n"
+                f"全量同步：{'已完成' if full_ok else '未完成'}"
+            )
+        if lowered in {"同步", "sync", "/sync"}:
+            try:
+                self.start_sync("incremental")
+            except ServiceError as exc:
+                return f"增量同步未启动：{exc.message}"
+            return "已开始增量同步。"
+        if lowered in {"全量同步", "full", "fullsync", "/full"}:
+            try:
+                self.start_sync("full")
+            except ServiceError as exc:
+                return f"全量同步未启动：{exc.message}"
+            return "已开始全量同步。"
+        return "未识别的指令，请发送「帮助」查看可用指令。"
+
+    def _send_wecom_reply(self, config: dict, user: str, text: str) -> None:
+        try:
+            notifications.send_wecom(
+                config, text, proxy=self._notification_proxy(), to_user=user
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("企业微信互动回复发送失败")
+
+    def handle_wecom_callback(
+        self, method: str, query: dict[str, str], body: bytes
+    ) -> str:
+        config = self.get_notifications()["notifications"]["wecom"]
+        if not config.get("enabled"):
+            raise ServiceError("企业微信通知未启用", 503, "wecom_disabled")
+        try:
+            if method == "GET":
+                return notifications.wecom_verify_callback(config, query)
+            message = notifications.wecom_parse_message(config, query, body)
+        except notifications.NotificationError as exc:
+            raise ServiceError(str(exc), 400, "wecom_callback_failed") from exc
+        text = str(message.get("content") or "").strip()
+        if not text and message.get("msg_type") == "event" and message.get(
+            "event"
+        ) in {"subscribe", "enter_agent"}:
+            text = "帮助"
+        if text and message.get("from_user"):
+            reply = self.notification_command_reply(text)
+            if reply:
+                threading.Thread(
+                    target=self._send_wecom_reply,
+                    args=(config, str(message["from_user"]), reply),
+                    name="strmbank-wecom-reply",
+                    daemon=True,
+                ).start()
+        return ""
+
+    def _send_qq_reply(
+        self,
+        config: dict,
+        text: str,
+        target_type: str,
+        target: str,
+    ) -> None:
+        try:
+            notifications.send_qq_onebot(
+                config, text, target_type=target_type, target=target
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("QQ OneBot 互动回复发送失败")
+
+    def handle_onebot_event(self, token: object, payload: object) -> dict:
+        config = self.get_notifications()["notifications"]["qq"]
+        if not config.get("enabled"):
+            raise ServiceError("QQ 通知未启用", 404, "qq_disabled")
+        expected = str(config.get("event_token") or "")
+        if not expected or not hmac.compare_digest(str(token or ""), expected):
+            raise ServiceError("QQ 事件回调 Token 无效", 401, "invalid_event_token")
+        message = notifications.parse_onebot_message(payload)
+        if not message:
+            return {"ok": True, "ignored": True}
+        admin = str(config.get("admin") or "").strip()
+        if not admin or str(message.get("user_id") or "") != admin:
+            return {"ok": True, "ignored": True}
+        reply = self.notification_command_reply(str(message.get("text") or ""))
+        if reply:
+            target_type = str(message.get("message_type") or "private")
+            target = (
+                str(message.get("group_id") or "")
+                if target_type == "group"
+                else str(message.get("user_id") or "")
+            )
+            if target:
+                threading.Thread(
+                    target=self._send_qq_reply,
+                    args=(config, reply, target_type, target),
+                    name="strmbank-qq-reply",
+                    daemon=True,
+                ).start()
+        return {"ok": True, "ignored": False}
+
+    def handle_emby_webhook(self, token: object, payload: object) -> dict:
+        config = self.get_notifications()["notifications"]["emby"]
+        if not config.get("enabled"):
+            raise ServiceError("Emby 通知未启用", 404, "emby_notifications_disabled")
+        expected = str(config.get("token") or "")
+        if not expected or not hmac.compare_digest(str(token or ""), expected):
+            raise ServiceError("Emby Webhook Token 无效", 401, "invalid_emby_token")
+        event = notifications.parse_emby_event(payload)
+        if not event:
+            return {"ok": True, "ignored": True}
+        selected = config.get("events") or []
+        if event["category"] != "test" and event["category"] not in selected:
+            return {"ok": True, "ignored": True}
+        self.notify_event(event["title"], event["content"])
+        return {
+            "ok": True,
+            "ignored": False,
+            "category": event["category"],
+        }
+
     def upload_logo(self, data_url: object) -> dict:
         if not isinstance(data_url, str):
             raise ServiceError("请选择图片文件")
@@ -2202,6 +2478,17 @@ class AppService:
                 message,
                 "全量同步" if full else "增量同步",
             )
+            title = (
+                "媒体同步完成"
+                if status == "success"
+                else "媒体同步部分失败"
+                if status == "partial"
+                else "媒体同步失败"
+            )
+            self.notify_event(
+                title,
+                f"{'全量' if full else '增量'}同步：{message}",
+            )
         except Exception as exc:  # noqa: BLE001 - a failed run must be recorded
             if isinstance(exc, ServiceError):
                 detail = exc.message
@@ -2224,6 +2511,7 @@ class AppService:
                     self._store_sync_outcome(conn, mode, "failed", message)
             except sqlite3.Error:
                 logger.exception("同步任务 #%s 的失败状态未能写入", run_id)
+            self.notify_event("媒体同步失败", message)
         finally:
             with self._state_lock:
                 self.active_library_id = None
@@ -2425,6 +2713,17 @@ class AppService:
                 message,
                 "试运行" if dry_run else "正式生成",
             )
+            title = (
+                "生成任务完成"
+                if status == "success"
+                else "生成任务部分失败"
+                if status == "partial"
+                else "生成任务失败"
+            )
+            self.notify_event(
+                f"{title}：{library['name']}",
+                message,
+            )
         except Exception as exc:  # noqa: BLE001 - a failed run must be recorded
             if isinstance(exc, ServiceError):
                 detail = exc.message
@@ -2447,6 +2746,7 @@ class AppService:
                         )
             except sqlite3.Error:
                 logger.exception("任务 #%s 的失败状态未能写入", run_id)
+            self.notify_event("生成任务失败", message)
         finally:
             with self._state_lock:
                 self.active_library_id = None
@@ -2511,6 +2811,67 @@ class AppService:
             target=self._scheduler_loop, name="strmbank-scheduler", daemon=True
         )
         self._scheduler_thread.start()
+        if not (
+            self._notification_thread and self._notification_thread.is_alive()
+        ):
+            self._notification_thread = threading.Thread(
+                target=self._notification_poll_loop,
+                name="strmbank-telegram-poll",
+                daemon=True,
+            )
+            self._notification_thread.start()
+
+    def _notification_poll_loop(self) -> None:
+        offset = 0
+        last_error_at = 0.0
+        while not self.stop_event.wait(2):
+            try:
+                with self.db() as conn:
+                    meta = _meta(conn)
+                config = notifications.load_notification_config(
+                    meta.get("notifications", "")
+                )
+                telegram = config["telegram"]
+                if not (
+                    telegram.get("enabled")
+                    and telegram.get("token")
+                    and telegram.get("chat_id")
+                ):
+                    continue
+                proxy = str(meta.get("project_proxy", ""))
+                updates = notifications.telegram_get_updates(
+                    str(telegram["token"]), offset, proxy=proxy
+                )
+                for update in updates:
+                    if not isinstance(update, dict):
+                        continue
+                    try:
+                        offset = max(offset, int(update.get("update_id", 0)) + 1)
+                    except (TypeError, ValueError):
+                        pass
+                    message = update.get("message") or update.get("edited_message") or {}
+                    if not isinstance(message, dict):
+                        continue
+                    text = str(message.get("text") or "").strip()
+                    chat_id = str(
+                        (message.get("chat") or {}).get("id") or ""
+                    )
+                    if not text or chat_id != str(telegram.get("chat_id") or ""):
+                        continue
+                    reply = self.notification_command_reply(text)
+                    if reply:
+                        notifications.send_telegram(
+                            telegram,
+                            reply,
+                            proxy=proxy,
+                            chat_id=chat_id,
+                        )
+                last_error_at = 0.0
+            except Exception as exc:  # noqa: BLE001
+                now = time.time()
+                if now - last_error_at > 60:
+                    logger.warning("Telegram 互动轮询失败：%s", exc)
+                    last_error_at = now
 
     def _check_scheduled_incremental(
         self, local_now: datetime | None = None

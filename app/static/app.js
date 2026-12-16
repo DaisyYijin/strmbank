@@ -11,12 +11,14 @@
     sync: { title: "媒体同步", subtitle: "依托 115 生活日志同步媒体并生成 STRM" },
     p115: { title: "账号登陆", subtitle: "扫码登录 115 网盘，查看会员与存储容量" },
     runs: { title: "任务记录", subtitle: "每一次正式生成与试运行都有迹可循" },
+    notifications: { title: "消息通知", subtitle: "Telegram、企业微信、QQ、Emby 与通知教程" },
     settings: { title: "设置", subtitle: "TMDB、项目代理、STRM 域名与管理员安全" },
   };
 
   const ICONS = {
     dashboard:
       '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
+    bell: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/>',
     film:
       '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/>',
     pulse: '<path d="M3 12h4l2.5-7 5 14 2.5-7h4"/>',
@@ -89,6 +91,8 @@
     sync: null,
     syncTab: "full",
     settingsTab: "tmdb",
+    notifications: null,
+    notificationsTab: "telegram",
     runs: [],
     librarySearch: "",
     p115: null,
@@ -870,6 +874,7 @@
       ["sync", "refresh", "媒体同步"],
       ["p115", "user", "账号登陆"],
       ["runs", "pulse", "任务记录"],
+      ["notifications", "bell", "消息通知"],
       ["settings", "sliders", "设置"],
     ];
     return items
@@ -946,6 +951,7 @@
     if (state.view === "sync") return syncViewHtml();
     if (state.view === "p115") return p115ViewHtml();
     if (state.view === "runs") return runsViewHtml();
+    if (state.view === "notifications") return notificationsViewHtml();
     if (state.view === "settings") return settingsViewHtml();
     return dashboardViewHtml();
   }
@@ -2346,6 +2352,328 @@
     </div>`;
   }
 
+  function notificationsViewHtml() {
+    const data = state.notifications;
+    if (!data) return loadingPanelHtml("正在加载通知配置…");
+    const config = data.notifications || {};
+    const paths = data.paths || {};
+    const tabs = [
+      ["telegram", "Telegram"],
+      ["wecom", "企业微信"],
+      ["qq", "QQ"],
+      ["emby", "Emby"],
+      ["tutorial", "教程"],
+    ];
+    const tab = tabs.some(([key]) => key === state.notificationsTab)
+      ? state.notificationsTab
+      : "telegram";
+    const tabsHtml = tabs
+      .map(
+        ([key, label]) =>
+          `<button class="sync-tab settings-tab ${tab === key ? "active" : ""}" type="button" role="tab" aria-selected="${tab === key}" data-action="switch-notifications-tab" data-tab="${key}"><span><strong>${esc(label)}</strong></span></button>`
+      )
+      .join("");
+    const enabledOptions = (value) =>
+      `<option value="true" ${value ? "selected" : ""}>启用</option><option value="false" ${!value ? "selected" : ""}>禁用</option>`;
+    const origin = location.origin;
+    const wecomUrl = `${origin}${paths.wecom_callback || "/wecom/callback"}`;
+    const qqUrl = `${origin}${paths.qq_event || "/onebot/event"}`;
+    const embyUrl = `${origin}${paths.emby_webhook || "/api/emby/webhook"}`;
+    let content = "";
+
+    if (tab === "telegram") {
+      const cfg = config.telegram || {};
+      content = `<section class="panel settings-card settings-card-wide">
+        <div class="card-title-row">
+          <div class="card-title">
+            <span class="card-title-icon">${icon("bell", 19)}</span>
+            <div><h2>Telegram 通知</h2><p>通过 Telegram Bot 推送任务完成和 Emby 事件通知。</p></div>
+          </div>
+        </div>
+        <form id="telegram-form" class="form-stack" novalidate>
+          <div class="form-grid two">
+            <div class="field">
+              <label for="telegram-enabled">状态</label>
+              <select id="telegram-enabled" name="enabled">${enabledOptions(cfg.enabled)}</select>
+              <span class="help">启用后开始推送通知。</span>
+            </div>
+            <div class="field">
+              <label for="telegram-chat-id">Chat ID</label>
+              <input id="telegram-chat-id" name="chat_id" type="text" value="${esc(cfg.chat_id || "")}" placeholder="接收消息的 Chat ID" spellcheck="false" autocomplete="off">
+              <span class="help">个人私聊、群组或频道的 Chat ID。</span>
+            </div>
+          </div>
+          <div class="field">
+            <label for="telegram-token">Bot Token</label>
+            <div class="input-wrap">
+              <input id="telegram-token" name="token" type="password" maxlength="512" value="${esc(cfg.token || "")}" autocomplete="off" placeholder="123456:ABC...">
+              <button class="input-affix" type="button" data-action="toggle-password" data-target="telegram-token" aria-label="显示 Telegram Bot Token">${icon("eye", 17)}</button>
+            </div>
+            <span class="help">在 Telegram 找 @BotFather 创建机器人后获得 Token；项目代理会用于 Telegram 请求。</span>
+          </div>
+          <div class="form-error" id="telegram-form-error" role="alert" hidden></div>
+          <div class="form-actions">
+            <button class="btn btn-secondary" type="button" data-action="test-telegram">${icon("pulse", 16)}测试通知</button>
+            <button class="btn btn-primary" type="submit">${icon("save", 16)}保存 Telegram 配置</button>
+          </div>
+        </form>
+      </section>`;
+    } else if (tab === "wecom") {
+      const cfg = config.wecom || {};
+      content = `<section class="panel settings-card settings-card-wide">
+        <div class="card-title-row">
+          <div class="card-title">
+            <span class="card-title-icon">${icon("globe", 19)}</span>
+            <div><h2>企业微信通知与互动</h2><p>使用企业微信自建应用推送消息，并可接收回调指令。</p></div>
+          </div>
+        </div>
+        <form id="wecom-form" class="form-stack" novalidate>
+          <div class="form-grid two">
+            <div class="field">
+              <label for="wecom-enabled">状态</label>
+              <select id="wecom-enabled" name="enabled">${enabledOptions(cfg.enabled)}</select>
+              <span class="help">启用后向接收用户推送消息。</span>
+            </div>
+            <div class="field">
+              <label for="wecom-corp-id">企业 ID（CorpID）</label>
+              <input id="wecom-corp-id" name="corp_id" type="text" value="${esc(cfg.corp_id || "")}" placeholder="ww 开头的企业 ID" spellcheck="false" autocomplete="off">
+            </div>
+          </div>
+          <div class="form-grid two">
+            <div class="field">
+              <label for="wecom-agent-id">应用 Agent ID</label>
+              <input id="wecom-agent-id" name="agent_id" type="text" value="${esc(cfg.agent_id || "")}" placeholder="自建应用的 Agent ID" spellcheck="false" autocomplete="off">
+            </div>
+            <div class="field">
+              <label for="wecom-to-user">接收用户</label>
+              <input id="wecom-to-user" name="to_user" type="text" value="${esc(cfg.to_user || "@all")}" placeholder="@all 或用户 ID" spellcheck="false" autocomplete="off">
+              <span class="help">填写 <code>@all</code> 或用逗号分隔的用户 ID。</span>
+            </div>
+          </div>
+          <div class="field">
+            <label for="wecom-secret">应用 Secret</label>
+            <div class="input-wrap">
+              <input id="wecom-secret" name="secret" type="password" maxlength="512" value="${esc(cfg.secret || "")}" autocomplete="off" placeholder="自建应用的 Secret">
+              <button class="input-affix" type="button" data-action="toggle-password" data-target="wecom-secret" aria-label="显示企业微信应用 Secret">${icon("eye", 17)}</button>
+            </div>
+          </div>
+          <div class="form-grid two">
+            <div class="field">
+              <label for="wecom-api-url">企业微信 API 地址</label>
+              <input id="wecom-api-url" name="api_url" type="url" value="${esc(cfg.api_url || "https://qyapi.weixin.qq.com")}" placeholder="https://qyapi.weixin.qq.com" spellcheck="false" autocomplete="off">
+            </div>
+            <div class="field">
+              <label for="wecom-token">回调 Token</label>
+              <input id="wecom-token" name="token" type="text" maxlength="256" value="${esc(cfg.token || "")}" placeholder="接收消息服务器配置的 Token" spellcheck="false" autocomplete="off">
+              <span class="help">仅配置通知时可留空；互动需要填写。</span>
+            </div>
+          </div>
+          <div class="field">
+            <label for="wecom-aes-key">回调 EncodingAESKey</label>
+            <input id="wecom-aes-key" name="encoding_aes_key" type="text" maxlength="43" value="${esc(cfg.encoding_aes_key || "")}" placeholder="43 位 EncodingAESKey" spellcheck="false" autocomplete="off">
+            <span class="help">与企业微信后台「接收消息服务器配置」保持一致；与回调 Token 同时填写。</span>
+          </div>
+          <div class="field">
+            <label>企业微信回调地址</label>
+            <div class="callback-row">
+              <code id="wecom-callback-url">${esc(wecomUrl)}</code>
+              <button class="btn btn-secondary btn-sm" type="button" data-action="copy-notification-url" data-target="wecom-callback-url">${icon("link", 14)}复制</button>
+            </div>
+            <span class="help">在自建应用的「接收消息」中填写此 URL，并设置同一个 Token 与 EncodingAESKey。服务器需要可从企业微信访问。</span>
+          </div>
+          <div class="form-error" id="wecom-form-error" role="alert" hidden></div>
+          <div class="form-actions">
+            <button class="btn btn-secondary" type="button" data-action="test-wecom">${icon("pulse", 16)}测试通知</button>
+            <button class="btn btn-primary" type="submit">${icon("save", 16)}保存企业微信配置</button>
+          </div>
+        </form>
+      </section>`;
+    } else if (tab === "qq") {
+      const cfg = config.qq || {};
+      const qqCallbackUrl = `${qqUrl}?token=${encodeURIComponent(cfg.event_token || "")}`;
+      content = `<section class="panel settings-card settings-card-wide">
+        <div class="card-title-row">
+          <div class="card-title">
+            <span class="card-title-icon">${icon("bell", 19)}</span>
+            <div><h2>QQ 通知与互动</h2><p>通过 OneBot HTTP 服务向 QQ 群或私聊发送消息，也可以接收指令。</p></div>
+          </div>
+        </div>
+        <form id="qq-form" class="form-stack" novalidate>
+          <div class="form-grid two">
+            <div class="field">
+              <label for="qq-enabled">状态</label>
+              <select id="qq-enabled" name="enabled">${enabledOptions(cfg.enabled)}</select>
+              <span class="help">启用后向目标群或 QQ 号推送消息。</span>
+            </div>
+            <div class="field">
+              <label for="qq-target-type">目标类型</label>
+              <select id="qq-target-type" name="target_type">
+                <option value="group" ${cfg.target_type !== "private" ? "selected" : ""}>群聊</option>
+                <option value="private" ${cfg.target_type === "private" ? "selected" : ""}>私聊</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-grid two">
+            <div class="field">
+              <label for="qq-api-url">OneBot HTTP 服务地址</label>
+              <input id="qq-api-url" name="api_url" type="url" value="${esc(cfg.api_url || "http://127.0.0.1:3000")}" placeholder="http://127.0.0.1:3000" spellcheck="false" autocomplete="off">
+              <span class="help">NapCat / Lagrange / LLOneBot 的 OneBot v11 HTTP 地址，从容器内可访问。</span>
+            </div>
+            <div class="field">
+              <label for="qq-target">目标群号 / QQ 号</label>
+              <input id="qq-target" name="target" type="text" value="${esc(cfg.target || "")}" placeholder="群号或私聊 QQ 号" spellcheck="false" autocomplete="off">
+            </div>
+          </div>
+          <div class="form-grid two">
+            <div class="field">
+              <label for="qq-access-token">OneBot Access Token</label>
+              <div class="input-wrap">
+                <input id="qq-access-token" name="access_token" type="password" maxlength="512" value="${esc(cfg.access_token || "")}" autocomplete="off" placeholder="OneBot HTTP 访问 Token">
+                <button class="input-affix" type="button" data-action="toggle-password" data-target="qq-access-token" aria-label="显示 OneBot Access Token">${icon("eye", 17)}</button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="qq-admin">管理 QQ（互动指令）</label>
+              <input id="qq-admin" name="admin" type="text" value="${esc(cfg.admin || "")}" placeholder="允许操作机器人的 QQ 号" spellcheck="false" autocomplete="off">
+              <span class="help">填写后只有该 QQ 号的私聊或群消息可以执行指令。</span>
+            </div>
+          </div>
+          <div class="form-grid two">
+            <div class="field">
+              <label for="qq-event-token">事件回调 Token</label>
+              <input id="qq-event-token" name="event_token" type="text" maxlength="256" value="${esc(cfg.event_token || "")}" placeholder="保存后自动生成，也可以自行填写" spellcheck="false" autocomplete="off">
+            </div>
+            <div class="field">
+              <label>OneBot 事件回调地址</label>
+              <div class="callback-row">
+                <code id="qq-event-url">${esc(qqCallbackUrl)}</code>
+                <button class="btn btn-secondary btn-sm" type="button" data-action="copy-notification-url" data-target="qq-event-url">${icon("link", 14)}复制</button>
+              </div>
+              <span class="help">事件回调 Token 留空时，保存配置后会自动生成，完整回调地址会同步更新。</span>
+            </div>
+          </div>
+          <div class="form-error" id="qq-form-error" role="alert" hidden></div>
+          <div class="form-actions">
+            <button class="btn btn-secondary" type="button" data-action="test-qq">${icon("pulse", 16)}测试通知</button>
+            <button class="btn btn-primary" type="submit">${icon("save", 16)}保存 QQ 配置</button>
+          </div>
+        </form>
+      </section>`;
+    } else if (tab === "emby") {
+      const cfg = config.emby || {};
+      const embyCallbackUrl = `${embyUrl}?token=${encodeURIComponent(cfg.token || "")}`;
+      const selected = new Set(cfg.events || []);
+      const eventLabels = [
+        ["added", "入库"],
+        ["play", "播放"],
+        ["stop", "暂停/停止"],
+        ["deleted", "删除"],
+      ];
+      const checks = eventLabels
+        .map(
+          ([value, label]) =>
+            `<label class="check-row"><input type="checkbox" name="emby_event" value="${value}" ${selected.has(value) ? "checked" : ""}><span>${label}</span></label>`
+        )
+        .join("");
+      content = `<section class="panel settings-card settings-card-wide">
+        <div class="card-title-row">
+          <div class="card-title">
+            <span class="card-title-icon">${icon("server", 19)}</span>
+            <div><h2>Emby 事件通知</h2><p>接收 Emby Webhooks 事件，并转发到已启用的 Telegram、企业微信和 QQ 通知渠道。</p></div>
+          </div>
+        </div>
+        <div class="inline-note">${icon("info", 15)}<span>Emby 服务器地址和 API Key 请在「设置 → Emby」中填写；这里配置的是 Emby Webhook 通知。</span></div>
+        <form id="emby-notify-form" class="form-stack" novalidate>
+          <div class="form-grid two">
+            <div class="field">
+              <label for="emby-notify-enabled">状态</label>
+              <select id="emby-notify-enabled" name="enabled">${enabledOptions(cfg.enabled)}</select>
+              <span class="help">启用后才会接收 Emby Webhook。</span>
+            </div>
+            <div class="field">
+              <label for="emby-notify-token">Webhook Token</label>
+              <input id="emby-notify-token" name="token" type="text" maxlength="256" value="${esc(cfg.token || "")}" placeholder="保存后自动生成，也可以自行填写" spellcheck="false" autocomplete="off">
+            </div>
+          </div>
+          <div class="field">
+            <label>Emby Webhook 地址</label>
+            <div class="callback-row">
+              <code id="emby-webhook-url">${esc(embyCallbackUrl)}</code>
+              <button class="btn btn-secondary btn-sm" type="button" data-action="copy-notification-url" data-target="emby-webhook-url">${icon("link", 14)}复制</button>
+            </div>
+            <span class="help">在 Emby 的 Webhooks 插件中直接填写此地址；保存时 Token 留空会自动生成。</span>
+          </div>
+          <div class="field">
+            <label>通知事件</label>
+            <div class="check-row-group">${checks}</div>
+            <span class="help">选择需要转发的 Emby 事件。</span>
+          </div>
+          <div class="form-error" id="emby-notify-form-error" role="alert" hidden></div>
+          <div class="form-actions">
+            <button class="btn btn-secondary" type="button" data-action="test-emby-notify">${icon("pulse", 16)}测试通知</button>
+            <button class="btn btn-primary" type="submit">${icon("save", 16)}保存 Emby 通知</button>
+          </div>
+        </form>
+      </section>`;
+    } else {
+      content = `<section class="panel settings-card settings-card-wide tutorial">
+        <div class="card-title-row">
+          <div class="card-title">
+            <span class="card-title-icon">${icon("info", 19)}</span>
+            <div><h2>通知设置教程</h2><p>按通道配置后点击「测试通知」验证；Telegram、企业微信和 QQ 支持基础互动指令。</p></div>
+          </div>
+        </div>
+        <div class="tutorial-grid">
+          <section class="tutorial-section">
+            <h3>Telegram</h3>
+            <ol>
+              <li>在 Telegram 搜索 <strong>@BotFather</strong>，发送 <code>/newbot</code> 创建机器人，复制 Bot Token 填到 Telegram 页签。</li>
+              <li>给机器人发送一条消息；然后向机器人或群组获取 Chat ID 并填写。</li>
+              <li>保存配置后点击「测试通知」，在对应会话中查收。</li>
+            </ol>
+            <p>Telegram 请求会使用「设置 → 项目代理」中填写的代理；在配置的 Chat ID 会话中发送「帮助」「状态」「同步」「全量同步」可执行互动指令。</p>
+          </section>
+          <section class="tutorial-section">
+            <h3>企业微信</h3>
+            <ol>
+              <li>在企业微信管理后台创建自建应用，复制<strong>企业 ID（CorpID）</strong>、<strong>Agent ID</strong> 和 <strong>Secret</strong>。</li>
+              <li>填写接收用户（<code>@all</code> 或用户 ID），保存后点击「测试通知」。</li>
+              <li>需要互动时，在应用的「接收消息」中填写回调地址并通过公网访问；同时填写<strong>回调 Token</strong> 和 <strong>EncodingAESKey</strong>，保存配置。</li>
+              <li>在企业微信中给应用发消息：支持「帮助」「状态」「同步」「全量同步」指令。</li>
+            </ol>
+            <p>回调地址：<code>${esc(wecomUrl)}</code>。该地址必须能被企业微信服务器访问；只发通知时回调 Token 与 EncodingAESKey 可以留空。</p>
+          </section>
+          <section class="tutorial-section">
+            <h3>QQ · OneBot</h3>
+            <ol>
+              <li>部署 NapCat、Lagrange 或 LLOneBot，并启用 OneBot v11 HTTP 服务与事件上报。</li>
+              <li>填写从容器内可访问的 OneBot 服务地址和 Access Token。</li>
+              <li>选择群聊或私聊并填写目标号；填写「管理 QQ」后，该 QQ 号的消息可以执行互动指令。</li>
+              <li>将事件上报地址填到 OneBot 配置中，并保持事件回调 Token 一致。</li>
+            </ol>
+            <p>事件地址：<code>${esc(qqUrl)}?token=\${event_token}</code>。可用指令：帮助、状态、同步、全量同步。</p>
+          </section>
+          <section class="tutorial-section">
+            <h3>Emby 通知</h3>
+            <ol>
+              <li>在「设置 → Emby」填写 Emby 服务器地址和 API Key。</li>
+              <li>在 Emby 后台安装 Webhooks 插件，新建 Webhook，URL 填这里的 Emby Webhook 地址。</li>
+              <li>请求方式选择 <code>POST</code>，内容类型选择 <code>application/json</code>，并勾选需要的入库、播放、停止、删除事件。</li>
+              <li>在 Emby 通知页签选择要转发的事件，保存后点击「测试通知」向已启用的通知渠道发送测试消息。</li>
+            </ol>
+            <p>Emby 地址：<code>${esc(embyUrl)}?token=\${emby_token}</code>。Emby 事件通过已启用的 Telegram、企业微信和 QQ 渠道发送。</p>
+          </section>
+        </div>
+      </section>`;
+    }
+
+    return `<div class="settings-page">
+      <div class="sync-tabbar settings-tabbar" role="tablist" aria-label="消息通知分类">${tabsHtml}</div>
+      ${content}
+    </div>`;
+  }
+
+
   // ------------------------------------------------------------------ 115 account
 
   function p115QrMeta(status) {
@@ -2740,6 +3068,9 @@
     } else if (view === "settings") {
       const settingsData = await api("/api/settings");
       setSettings(settingsData.settings);
+    } else if (view === "notifications") {
+      const data = await api("/api/notifications");
+      state.notifications = data;
     }
   }
 
@@ -3372,6 +3703,103 @@
     }
   }
 
+  function notificationSectionFromForm(form, channel) {
+    const section = {
+      enabled: form.elements.enabled?.value === "true",
+    };
+    if (channel === "telegram") {
+      section.token = form.elements.token?.value.trim() || "";
+      section.chat_id = form.elements.chat_id?.value.trim() || "";
+    } else if (channel === "wecom") {
+      for (const key of [
+        "corp_id",
+        "agent_id",
+        "to_user",
+        "secret",
+        "api_url",
+        "token",
+        "encoding_aes_key",
+      ]) {
+        section[key] = form.elements[key]?.value.trim() || "";
+      }
+    } else if (channel === "qq") {
+      for (const key of [
+        "api_url",
+        "target_type",
+        "target",
+        "access_token",
+        "admin",
+        "event_token",
+      ]) {
+        section[key] = form.elements[key]?.value.trim() || "";
+      }
+    } else if (channel === "emby") {
+      section.token = form.elements.token?.value.trim() || "";
+      section.events = Array.from(
+        form.querySelectorAll('input[name="emby_event"]:checked')
+      ).map((input) => input.value);
+    }
+    return section;
+  }
+
+  async function saveNotificationForm(form, channel, errorId, successMessage) {
+    setFormError(errorId, "");
+    const button = form.querySelector('button[type="submit"]');
+    if (button) setButtonBusy(button, true, "保存中…");
+    try {
+      const section = notificationSectionFromForm(form, channel);
+      const data = await api("/api/notifications", {
+        method: "PUT",
+        body: { [channel]: section },
+      });
+      state.notifications = data;
+      showToast(successMessage, "success");
+      render();
+    } catch (error) {
+      if (error.status !== 401) {
+        setFormError(errorId, error.message);
+        if (button && document.body.contains(button)) setButtonBusy(button, false);
+      }
+    }
+  }
+
+  async function testNotificationChannel(channel, button) {
+    const formId = {
+      telegram: "telegram-form",
+      wecom: "wecom-form",
+      qq: "qq-form",
+      emby: "emby-notify-form",
+    }[channel];
+    const form = document.getElementById(formId);
+    if (!form) return;
+    const config =
+      channel === "emby" ? {} : notificationSectionFromForm(form, channel);
+    if (button) setButtonBusy(button, true, "发送中…");
+    try {
+      const result = await api("/api/notifications/test", {
+        method: "POST",
+        body: { channel, config },
+      });
+      showToast(result.message || "测试通知已发送", "success");
+    } catch (error) {
+      if (error.status !== 401) showToast(error.message, "error");
+    } finally {
+      if (button && document.body.contains(button)) setButtonBusy(button, false);
+    }
+  }
+
+  async function copyNotificationUrl(targetId) {
+    const target = document.getElementById(targetId);
+    const text = (target?.textContent || "").trim();
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast("已复制通知地址", "success");
+    } catch (error) {
+      showToast("复制失败，请手动选择文本", "error");
+    }
+  }
+
   function readFileAsDataUrl(file) {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
@@ -3485,6 +3913,10 @@
         break;
       case "switch-settings-tab":
         state.settingsTab = actionEl.dataset.tab || "tmdb";
+        render();
+        break;
+      case "switch-notifications-tab":
+        state.notificationsTab = actionEl.dataset.tab || "telegram";
         render();
         break;
       case "save-sync-config":
@@ -3608,6 +4040,21 @@
       case "copy-strm-example":
         await copyStrmExample();
         break;
+      case "test-telegram":
+        await testNotificationChannel("telegram", actionEl);
+        break;
+      case "test-wecom":
+        await testNotificationChannel("wecom", actionEl);
+        break;
+      case "test-qq":
+        await testNotificationChannel("qq", actionEl);
+        break;
+      case "test-emby-notify":
+        await testNotificationChannel("emby", actionEl);
+        break;
+      case "copy-notification-url":
+        await copyNotificationUrl(actionEl.dataset.target || "");
+        break;
       default:
         break;
     }
@@ -3625,6 +4072,34 @@
     else if (form.id === "strm-form") await submitStrmConfig(form);
     else if (form.id === "emby-form") await submitEmbyConfig(form);
     else if (form.id === "admin-form") await submitAdmin(form);
+    else if (form.id === "telegram-form")
+      await saveNotificationForm(
+        form,
+        "telegram",
+        "telegram-form-error",
+        "Telegram 通知配置已保存"
+      );
+    else if (form.id === "wecom-form")
+      await saveNotificationForm(
+        form,
+        "wecom",
+        "wecom-form-error",
+        "企业微信通知配置已保存"
+      );
+    else if (form.id === "qq-form")
+      await saveNotificationForm(
+        form,
+        "qq",
+        "qq-form-error",
+        "QQ 通知配置已保存"
+      );
+    else if (form.id === "emby-notify-form")
+      await saveNotificationForm(
+        form,
+        "emby",
+        "emby-notify-form-error",
+        "Emby 通知配置已保存"
+      );
     else if (form.id === "password-form") await submitPassword(form);
     else if (form.id === "p115-qr-form") await submitP115Qr(form);
   });
@@ -3745,7 +4220,7 @@
   window.addEventListener("hashchange", () => {
     if (!state.user) return;
     const raw = location.hash;
-    if (raw && !/^#\/(dashboard|libraries|sync|p115|runs|settings)$/.test(raw)) {
+    if (raw && !/^#\/(dashboard|libraries|sync|p115|runs|notifications|settings)$/.test(raw)) {
       history.replaceState(null, "", "#/dashboard");
     }
     const next = viewFromHash();

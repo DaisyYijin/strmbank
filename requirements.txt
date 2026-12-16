@@ -1,1 +1,2 @@
 p115client==0.0.9.8.5.1
+pycryptodome>=3.20

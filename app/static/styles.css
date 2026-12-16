@@ -2215,6 +2215,93 @@ code.inline {
   border-radius: 10px;
 }
 
+.callback-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.callback-row code {
+  flex: 1;
+  min-width: 0;
+  padding: 11px 13px;
+  color: var(--text-soft);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.check-row-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.check-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-soft);
+  font-size: 13px;
+}
+
+.check-row input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent-strong);
+}
+
+.tutorial-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 16px;
+}
+
+.tutorial-section {
+  padding: 16px 18px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.tutorial-section h3 {
+  margin: 0 0 10px;
+  font-size: 15px;
+}
+
+.tutorial-section ol {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding-left: 20px;
+  color: var(--text-soft);
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+.tutorial-section p {
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.tutorial-section code {
+  padding: 2px 5px;
+  color: var(--text-soft);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  background: var(--panel);
+  border-radius: 5px;
+  overflow-wrap: anywhere;
+}
+
 .card-title-row {
   display: flex;
   align-items: flex-start;

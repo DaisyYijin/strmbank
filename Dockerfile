@@ -20,7 +20,9 @@ RUN apk add --no-cache su-exec tzdata libstdc++ \
     && chown -R strmbank:strmbank /config /media /logo
 
 COPY requirements.txt /app/requirements.txt
-RUN pip install --no-cache-dir -r /app/requirements.txt
+RUN apk add --no-cache --virtual .build-deps gcc musl-dev python3-dev \
+    && pip install --no-cache-dir -r /app/requirements.txt \
+    && apk del .build-deps
 
 COPY --chown=strmbank:strmbank app /app/app
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh

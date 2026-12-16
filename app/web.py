@@ -135,10 +135,10 @@ class WebHandler(BaseHTTPRequestHandler):
     def _error(self, status: int, message: str, code: str = "error") -> None:
         self._send_json(status, {"error": message, "code": code})
 
-    def _read_json(self, limit: int = DEFAULT_BODY_LIMIT) -> dict:
+    def _read_body(self, limit: int = DEFAULT_BODY_LIMIT) -> bytes:
         raw_length = self.headers.get("Content-Length")
         if raw_length is None:
-            return {}
+            return b""
         try:
             length = int(raw_length)
         except ValueError as exc:
@@ -148,10 +148,16 @@ class WebHandler(BaseHTTPRequestHandler):
         if length > limit:
             raise ServiceError("请求内容过大", 413, "payload_too_large")
         if length == 0:
-            return {}
+            return b""
         raw = self.rfile.read(length)
         if len(raw) != length:
             raise ServiceError("请求内容不完整")
+        return raw
+
+    def _read_json(self, limit: int = DEFAULT_BODY_LIMIT) -> dict:
+        raw = self._read_body(limit)
+        if not raw:
+            return {}
         try:
             payload = json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -269,6 +275,18 @@ class WebHandler(BaseHTTPRequestHandler):
                     return
                 self._serve_logo(path[len("/logo/"):])
                 return
+            if path == "/wecom/callback":
+                if method not in {"GET", "POST"}:
+                    self._error(405, "请求方法未启用", "method_not_allowed")
+                    return
+                self._handle_wecom_callback(method, parsed.query)
+                return
+            if path == "/onebot/event":
+                if method != "POST":
+                    self._error(405, "请求方法未启用", "method_not_allowed")
+                    return
+                self._handle_onebot_event(parsed.query)
+                return
             self._error(404, "页面不存在", "not_found")
         except ServiceError as exc:
             self._error(exc.status, exc.message, exc.code)
@@ -345,9 +363,43 @@ class WebHandler(BaseHTTPRequestHandler):
             headers={"Cache-Control": "public, max-age=86400"},
         )
 
+    @staticmethod
+    def _query_dict(query: str) -> dict[str, str]:
+        return {
+            key: values[0] if values else ""
+            for key, values in urllib.parse.parse_qs(query).items()
+        }
+
+    def _handle_wecom_callback(self, method: str, query: str) -> None:
+        body = self._read_body() if method == "POST" else b""
+        result = self.server.service.handle_wecom_callback(
+            method, self._query_dict(query), body
+        )
+        self._send_bytes(
+            200,
+            result.encode("utf-8"),
+            "text/plain; charset=utf-8",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    def _handle_onebot_event(self, query: str) -> None:
+        payload = self._read_json()
+        token = self._query_dict(query).get("token", "")
+        result = self.server.service.handle_onebot_event(token, payload)
+        self._send_json(200, result)
+
     # ------------------------------------------------------------------ API
     def _handle_api(self, method: str, path: str, query: str) -> None:
         service = self.server.service
+
+        if path == "/api/emby/webhook":
+            if method != "POST":
+                self._error(405, "请求方法未启用", "method_not_allowed")
+                return
+            payload = self._read_json()
+            token = self._query_dict(query).get("token", "")
+            self._send_json(200, service.handle_emby_webhook(token, payload))
+            return
 
         if path == "/api/bootstrap":
             if method != "GET":
@@ -430,6 +482,15 @@ class WebHandler(BaseHTTPRequestHandler):
             return allow({"POST": WebHandler._api_proxy_test})
         if path == "/api/settings/emby/test":
             return allow({"POST": WebHandler._api_emby_test})
+        if path == "/api/notifications":
+            return allow(
+                {
+                    "GET": WebHandler._api_notifications_get,
+                    "PUT": WebHandler._api_notifications_put,
+                }
+            )
+        if path == "/api/notifications/test":
+            return allow({"POST": WebHandler._api_notifications_test})
         if path == "/api/logo":
             return allow({"POST": WebHandler._api_logo_upload, "DELETE": WebHandler._api_logo_reset})
         if path == "/api/p115/account":
@@ -685,6 +746,26 @@ class WebHandler(BaseHTTPRequestHandler):
     def _api_emby_test(self, service, session, token, method, path, query) -> None:
         payload = self._read_json()
         self._send_json(200, service.test_emby_connection(payload))
+
+    def _api_notifications_get(
+        self, service, session, token, method, path, query
+    ) -> None:
+        self._send_json(200, service.get_notifications())
+
+    def _api_notifications_put(
+        self, service, session, token, method, path, query
+    ) -> None:
+        payload = self._read_json()
+        self._send_json(200, service.update_notifications(payload))
+
+    def _api_notifications_test(
+        self, service, session, token, method, path, query
+    ) -> None:
+        payload = self._read_json()
+        result = service.test_notification(
+            payload.get("channel"), payload.get("config")
+        )
+        self._send_json(200, result)
 
     def _api_logo_upload(self, service, session, token, method, path, query) -> None:
         payload = self._read_json(LOGO_BODY_LIMIT)
