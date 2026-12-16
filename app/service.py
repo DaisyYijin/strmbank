@@ -1695,19 +1695,13 @@ class AppService:
                     "organizer_last_run",
                     json.dumps(last_run, ensure_ascii=False),
                 )
-            strm_total = int(last_run.get("strm_created") or 0) + int(
-                last_run.get("strm_updated") or 0
-            )
-            failed = int(last_run.get("failed") or 0) + int(
-                last_run.get("strm_failed") or 0
-            )
+            failed = int(last_run.get("failed") or 0)
             summary = (
                 f"{mode_label}完成：扫描 {last_run.get('scanned', 0)}，"
                 f"入库 {last_run.get('moved', 0)}，替换 {last_run.get('replaced', 0)}，"
                 f"并存 {last_run.get('coexisting', 0)}，"
                 f"保留旧版 {last_run.get('kept_existing', 0)}，"
-                f"冗余 {last_run.get('unrecognized', 0)}，"
-                f"STRM {strm_total}，失败 {failed}"
+                f"冗余 {last_run.get('unrecognized', 0)}，失败 {failed}"
             )
             self.add_log(
                 summary,

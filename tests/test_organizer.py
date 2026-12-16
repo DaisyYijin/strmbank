@@ -263,7 +263,6 @@ class OrganizerRunTests(unittest.TestCase):
             self.config, settings=self.settings, dry_run=False
         )
         self.assertEqual(result["replaced"], 1)
-        self.assertEqual(result["strm_created"], 1)
         self.assertFalse(new.exists())
         self.assertTrue(
             (
@@ -540,7 +539,6 @@ class P115OrganizerTests(unittest.TestCase):
         self.assertEqual(result["kept_existing"], 1)
         self.assertEqual(result["unrecognized"], 2)
         self.assertEqual(result["failed"], 0)
-        self.assertEqual(result["strm_created"], 1)
         self.assertEqual(
             backend.files["1"]["path"],
             "/library/电影/未分类/新电影 (2024)/新电影 (2024).mkv",
@@ -559,17 +557,6 @@ class P115OrganizerTests(unittest.TestCase):
         )
         self.assertEqual(backend.files["4"]["path"], "/redundant/S01E01.mkv")
         self.assertEqual(backend.files["5"]["path"], "/redundant/广告.url")
-        strm_file = (
-            self.root
-            / "strm"
-            / "电影"
-            / "未分类"
-            / "新电影 (2024)"
-            / "新电影 (2024).strm"
-        )
-        self.assertTrue(strm_file.exists())
-        content = strm_file.read_text(encoding="utf-8").strip()
-        self.assertIn("http://gw.example.com/d/newpick.mkv", content)
 
     def test_cloud_replace_moves_old_version_to_existing_dir(self) -> None:
         backend = FakeP115OrganizerBackend(
@@ -617,7 +604,6 @@ class P115OrganizerTests(unittest.TestCase):
             backend=backend,
         )
         self.assertEqual(result["replaced"], 1)
-        self.assertEqual(result["strm_created"], 1)
         self.assertEqual(
             backend.files["1"]["path"],
             "/library/电影/未分类/测试电影 (2020)/测试电影 (2020).mkv",

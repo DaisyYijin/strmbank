@@ -2553,8 +2553,6 @@
       ["并存", run.coexisting ?? 0],
       ["移到冗余", run.unrecognized ?? 0],
       ["失败", run.failed ?? 0],
-      ["STRM 生成", (run.strm_created ?? 0) + (run.strm_updated ?? 0)],
-      ["STRM 失败", run.strm_failed ?? 0],
     ]
       .map(
         ([label, value]) =>
@@ -2638,77 +2636,40 @@
       `<option value="true" ${value ? "selected" : ""}>是</option><option value="false" ${!value ? "selected" : ""}>否</option>`;
     let content = "";
 
-﻿﻿    if (tab === "directories") {
+﻿﻿﻿    if (tab === "directories") {
       content = `<section class="panel settings-card settings-card-wide">
         <div class="card-title-row">
           <div class="card-title">
             <span class="card-title-icon">${icon("folder", 19)}</span>
-            <div><h2>整理目录</h2><p>在 115 网盘中按等待整理、存在目录、冗余目录处理；全量同步媒体库用于判断已存在的影视。</p></div>
+            <div><h2>整理目录</h2><p>等待整理、存在目录、冗余目录三级工作区；整理只处理 115 网盘文件，STRM 由全量同步配置处理。</p></div>
           </div>
         </div>
-        <div class="inline-note">${icon("info", 15)}<span>这是 115 网盘文件整理：等待整理、存在目录、冗余目录都选择 115 网盘目录。正式整理会移动和重命名 115 文件，不会下载视频源文件。</span></div>
+        <div class="inline-note">${icon("info", 15)}<span>这是 115 网盘文件整理：等待整理、存在目录、冗余目录都选择 115 网盘目录，可通过右侧按钮浏览选择。</span></div>
         <form id="organizer-directories-form" class="form-stack" novalidate>
           <input type="hidden" name="storage" value="p115">
           <div class="field">
-            <div class="rename-label-line">
-              <label for="organizer-source-dirs">等待整理</label>
-              <button class="btn btn-secondary btn-sm path-browse-btn" type="button" data-action="browse-directory" data-kind="p115" data-target="organizer-source-dirs">${icon("folder", 14)}<span>浏览 115</span></button>
+            <label for="organizer-source-dirs">等待整理</label>
+            <div class="path-input-row">
+              <input id="organizer-source-dirs" name="source_dirs" type="text" value="${esc((dirs.source_dirs || [])[0] || "")}" placeholder="/待整理" spellcheck="false" autocomplete="off">
+              <button class="btn btn-secondary path-browse-btn" type="button" data-action="browse-directory" data-kind="p115" data-target="organizer-source-dirs">${icon("folder", 15)}<span>浏览 115</span></button>
             </div>
-            <textarea id="organizer-source-dirs" name="source_dirs" rows="3" placeholder="/待整理&#10;/下载" spellcheck="false">${esc((dirs.source_dirs || []).join("\n"))}</textarea>
-            <span class="help">等待整理目录（115 网盘路径），每行一个。项目会在这里按 TMDB 识别、重命名、二级分类和洗版策略处理视频。</span>
-          </div>
-          <div class="form-grid two">
-            <div class="field">
-              <label for="organizer-existing-dir">存在目录</label>
-              <div class="path-input-row">
-                <input id="organizer-existing-dir" name="existing_dir" type="text" value="${esc(dirs.existing_dir || "")}" placeholder="/已存在" spellcheck="false" autocomplete="off">
-                <button class="btn btn-secondary path-browse-btn" type="button" data-action="browse-directory" data-kind="p115" data-target="organizer-existing-dir">${icon("folder", 15)}<span>浏览 115</span></button>
-              </div>
-              <span class="help">全量同步的媒体库里已经存在同样的影视时，新版本、被替换的旧版或被挡下的新版会放到这里。</span>
-            </div>
-            <div class="field">
-              <label for="organizer-redundant-dir">冗余目录</label>
-              <div class="path-input-row">
-                <input id="organizer-redundant-dir" name="redundant_dir" type="text" value="${esc(dirs.redundant_dir || "")}" placeholder="/冗余" spellcheck="false" autocomplete="off">
-                <button class="btn btn-secondary path-browse-btn" type="button" data-action="browse-directory" data-kind="p115" data-target="organizer-redundant-dir">${icon("folder", 15)}<span>浏览 115</span></button>
-              </div>
-              <span class="help">识别失败的文件、广告、推广、二维码等垃圾文件会移到这里。</span>
-            </div>
+            <span class="help">等待整理的 115 网盘目录。项目会在这里按 TMDB 识别、重命名、二级分类和洗版策略处理视频。</span>
           </div>
           <div class="field">
-            <label>用于判断“已存在”的全量同步媒体库</label>
-            <div class="organizer-status-line">${esc(data.library_root || "尚未在「媒体同步」中配置全量同步的媒体库来源目录")}</div>
-            <span class="help">整理时会把目标文件与这个 115 媒体库中的现有视频按片名、年份、季集进行匹配；媒体库来源在「媒体同步」中配置。</span>
-          </div>
-          <div class="form-grid two">
-            <div class="field">
-              <label for="organizer-extensions">视频扩展名</label>
-              <input id="organizer-extensions" name="extensions" type="text" value="${esc(dirs.extensions || "")}" placeholder=".mkv,.mp4,.avi" spellcheck="false" autocomplete="off">
-              <span class="help">逗号分隔；用于识别需要整理的视频文件。</span>
+            <label for="organizer-existing-dir">存在目录</label>
+            <div class="path-input-row">
+              <input id="organizer-existing-dir" name="existing_dir" type="text" value="${esc(dirs.existing_dir || "")}" placeholder="/已存在" spellcheck="false" autocomplete="off">
+              <button class="btn btn-secondary path-browse-btn" type="button" data-action="browse-directory" data-kind="p115" data-target="organizer-existing-dir">${icon("folder", 15)}<span>浏览 115</span></button>
             </div>
-            <div class="field">
-              <label for="organizer-recursive">扫描子目录</label>
-              <select id="organizer-recursive" name="recursive">${boolOptions(dirs.recursive !== false)}</select>
-            </div>
-          </div>
-          <div class="form-grid two">
-            <div class="field">
-              <label for="organizer-strm-enabled">整理后生成 STRM</label>
-              <select id="organizer-strm-enabled" name="strm_enabled">${boolOptions(dirs.strm_enabled !== false)}</select>
-              <span class="help">正式整理成功后，为进入媒体库、替换或并存的视频生成对应 STRM；试运行只预览，115 文件与 STRM 保持原样。</span>
-            </div>
-            <div class="field">
-              <label for="organizer-strm-output-dir">STRM 输出目录（本地）</label>
-              <div class="path-input-row">
-                <input id="organizer-strm-output-dir" name="strm_output_dir" type="text" value="${esc(dirs.strm_output_dir || "/media/STRM")}" placeholder="/media/STRM" spellcheck="false" autocomplete="off">
-                <button class="btn btn-secondary path-browse-btn" type="button" data-action="browse-directory" data-kind="local" data-target="organizer-strm-output-dir">${icon("folder", 15)}<span>浏览</span></button>
-              </div>
-              <span class="help">按全量同步媒体库下的相对路径生成同名 <code>.strm</code>，内容为 115 网关直链；填写 Emby 能访问到的本地路径。</span>
-            </div>
+            <span class="help">全量同步的媒体库里已经存在同样的影视时，新版本、被替换的旧版或被挡下的新版会放到这里。</span>
           </div>
           <div class="field">
-            <label>当前识别配置</label>
-            <div class="organizer-status-line">${state.settings?.tmdb_api_key ? "TMDB 已配置，识别时优先查询 TMDB。" : "TMDB 未配置，将按文件名识别。"}${ai.enabled ? " AI 增强已开启。" : ""}</div>
+            <label for="organizer-redundant-dir">冗余目录</label>
+            <div class="path-input-row">
+              <input id="organizer-redundant-dir" name="redundant_dir" type="text" value="${esc(dirs.redundant_dir || "")}" placeholder="/冗余" spellcheck="false" autocomplete="off">
+              <button class="btn btn-secondary path-browse-btn" type="button" data-action="browse-directory" data-kind="p115" data-target="organizer-redundant-dir">${icon("folder", 15)}<span>浏览 115</span></button>
+            </div>
+            <span class="help">识别失败的文件、广告、推广、二维码等垃圾文件会移到这里。</span>
           </div>
           <div class="form-error" id="organizer-directories-error" role="alert" hidden></div>
           <div class="form-actions">

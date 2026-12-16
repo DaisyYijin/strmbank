@@ -90,6 +90,8 @@ class P115ServiceSyncTests(unittest.TestCase):
         while time.time() < deadline:
             run = self.service.get_run(run_id)
             if run and run["status"] != "running":
+                while time.time() < deadline and self.service.run_lock.locked():
+                    time.sleep(0.02)
                 return run
             time.sleep(0.02)
         self.fail(f"run {run_id} did not finish")

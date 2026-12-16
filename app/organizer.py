@@ -16,7 +16,7 @@ import urllib.request
 
 from . import notifications
 from .cloud import SourceError, _p115_error, normalize_source_path
-from .generator import GenerationError, build_p115_direct_url, normalize_http_url
+from .generator import GenerationError, normalize_http_url
 
 
 class OrganizerError(Exception):
@@ -1521,10 +1521,6 @@ def run_p115_organizer(
     redundant_root = normalize_source_path(redundant_raw)
     if existing_root in {library, redundant_root} or redundant_root == library:
         raise OrganizerError("存在目录、冗余目录与全量同步媒体库需分开")
-    strm_enabled = bool(dirs.get("strm_enabled", True))
-    strm_root = Path(str(dirs.get("strm_output_dir") or ""))
-    if strm_enabled and not str(dirs.get("strm_output_dir") or "").strip():
-        raise OrganizerError("请填写 STRM 输出目录")
     extensions = {
         token.strip().lower()
         for token in str(dirs.get("extensions") or "").split(",")
@@ -1532,11 +1528,6 @@ def run_p115_organizer(
     }
     if not extensions:
         raise OrganizerError("请填写视频扩展名")
-    gateway = str(settings.get("gateway_public_url") or "").strip()
-    strm_format = str(settings.get("strm_format") or "pick_code_name")
-    if strm_format not in {"pick_code", "pick_code_name"}:
-        strm_format = "pick_code_name"
-    strm_keep_ext = str(settings.get("strm_keep_ext") or "true").lower() != "false"
     backend = backend or _create_p115_organizer_backend(cookies)
 
     try:
@@ -1580,9 +1571,6 @@ def run_p115_organizer(
         "coexisting": 0,
         "unrecognized": 0,
         "failed": 0,
-        "strm_created": 0,
-        "strm_updated": 0,
-        "strm_failed": 0,
     }
     items: list[dict] = []
 
@@ -1649,33 +1637,6 @@ def run_p115_organizer(
         entry["rel_path"] = relative
         entry["path"] = destination_path
         return destination_path
-
-    def write_strm(entry: dict, relative: str) -> None:
-        if dry_run or not strm_enabled:
-            return
-        try:
-            pickcode = str(entry.get("pickcode") or "")
-            if not pickcode or not gateway:
-                raise OrganizerError("缺少 STRM 网关地址或 115 提取码")
-            url = build_p115_direct_url(
-                gateway, pickcode, relative, strm_format, strm_keep_ext
-            )
-            strm_path = strm_root / PurePosixPath(relative).with_suffix(".strm")
-            existed = strm_path.exists()
-            if existed:
-                try:
-                    if strm_path.read_text(encoding="utf-8").strip() == url:
-                        return
-                except OSError:
-                    pass
-            strm_path.parent.mkdir(parents=True, exist_ok=True)
-            strm_path.write_text(url + "\n", encoding="utf-8")
-            if existed:
-                counts["strm_updated"] += 1
-            else:
-                counts["strm_created"] += 1
-        except Exception:  # noqa: BLE001
-            counts["strm_failed"] += 1
 
     def remove_library_entry(
         entry: dict, rel_path: str | None = None, name: str | None = None
@@ -1827,7 +1788,6 @@ def run_p115_organizer(
                         dest = move_group(entry, sidecars, library, library_rel)
                         library_by_rel[library_rel] = entry
                         library_by_identity.setdefault(identity, []).append(entry)
-                        write_strm(entry, library_rel)
                         add_item(entry, dest, "replace", metadata, "新版替换旧版，旧版已移入存在目录")
                     elif decision == "coexist":
                         counts["coexisting"] += 1
@@ -1843,7 +1803,6 @@ def run_p115_organizer(
                 dest = move_group(entry, sidecars, library, library_rel)
                 library_by_rel[library_rel] = entry
                 library_by_identity.setdefault(identity, []).append(entry)
-                write_strm(entry, library_rel)
                 add_item(entry, dest, "move", metadata, "")
             except Exception as exc:  # noqa: BLE001
                 counts["failed"] += 1
