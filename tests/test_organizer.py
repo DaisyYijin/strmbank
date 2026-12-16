@@ -166,6 +166,17 @@ class OrganizerModuleTests(unittest.TestCase):
 
     def test_moviepilot_category_yaml(self) -> None:
         rules = organizer.parse_category_yaml(organizer.DEFAULT_CATEGORY_YAML)
+        prefixed_rules = organizer.parse_category_yaml(
+            "movie:\n"
+            "  /电影/动画电影:\n"
+            "    genre_ids: '16'\n"
+            "  movie/日影:\n"
+            "    original_language: 'ja'\n"
+        )
+        self.assertEqual(
+            [rule["category"] for rule in prefixed_rules],
+            ["电影/动画电影", "电影/日影"],
+        )
         movie = {
             "media_type": "movie",
             "genre_ids": [16],
@@ -594,7 +605,10 @@ class FakeP115OrganizerBackend:
 
     def move_file(self, entry: dict, target_dir: str, new_name: str | None = None) -> None:
         target = organizer.normalize_source_path(target_dir)
-        self.dirs.add(target)
+        current = target
+        while current and current != "/":
+            self.dirs.add(current)
+            current = posixpath.dirname(current)
         record = self.files[entry["id"]]
         if new_name:
             record["name"] = new_name
@@ -758,6 +772,95 @@ class P115OrganizerTests(unittest.TestCase):
         self.assertEqual(
             backend.files["10"]["path"],
             "/existing/电影/未分类/测试电影 (2020)/测试电影 (2020) 1080p BluRay.mkv",
+        )
+
+    def test_cloud_movie_category_creates_movie_and_animation_dirs(self) -> None:
+        backend = FakeP115OrganizerBackend(
+            ["/waiting", "/library", "/existing", "/redundant"],
+            [
+                {
+                    "id": "1",
+                    "name": "新电影.2024.1080p.BluRay.mkv",
+                    "path": "/waiting/新电影.2024.1080p.BluRay.mkv",
+                    "pickcode": "pick",
+                    "size": 100,
+                }
+            ],
+        )
+        config = organizer.load_organizer_config(None)
+        config["directories"].update(
+            {
+                "storage": "p115",
+                "source_dirs": ["/waiting"],
+                "existing_dir": "/existing",
+                "redundant_dir": "/redundant",
+            }
+        )
+        with patch.object(
+            organizer,
+            "_tmdb_lookup",
+            return_value={
+                "title": "新电影",
+                "year": 2024,
+                "media_type": "movie",
+                "genres": ["动画"],
+                "genre_ids": [16],
+                "original_language": "ja",
+                "origin_country": [],
+                "production_countries": [],
+                "tmdb_id": "16",
+            },
+        ):
+            result = organizer.run_p115_organizer(
+                config,
+                settings={"tmdb_api_key": "key"},
+                cookies="fake-cookie",
+                library_root="/library",
+                dry_run=False,
+                backend=backend,
+            )
+        self.assertEqual(result["moved"], 1)
+        self.assertTrue(
+            backend.files["1"]["path"].startswith(
+                "/library/电影/动画电影/新电影.2024"
+            )
+        )
+        self.assertIn("/library/电影", backend.dirs)
+        self.assertIn("/library/电影/动画电影", backend.dirs)
+
+    def test_p115_backend_creates_nested_category_dirs(self) -> None:
+        class FakeClient:
+            def __init__(self):
+                self.next_id = 100
+                self.children = {0: {}}
+                self.calls = []
+
+            def fs_mkdir(self, part, pid=0):
+                child = self.next_id
+                self.next_id += 1
+                self.children.setdefault(int(pid), {})[part] = child
+                self.children.setdefault(child, {})
+                self.calls.append((part, int(pid)))
+                return {"state": True}
+
+        client = FakeClient()
+
+        def get_id(_client, *, path, ensure_file=False, refresh=False):
+            cid = 0
+            for part in [item for item in path.split("/") if item]:
+                cid = client.children.get(cid, {}).get(part, 0)
+                if not cid:
+                    return 0
+            return cid
+
+        backend = organizer.P115OrganizerBackend(
+            client, lambda *args, **kwargs: iter(()), get_id
+        )
+        cid = backend._cid("/电影/动画电影/新电影.2024", create=True)
+        self.assertGreater(cid, 0)
+        self.assertEqual(
+            [name for name, _pid in client.calls],
+            ["电影", "动画电影", "新电影.2024"],
         )
 
     def test_p115_backend_wrapper_uses_client_operations(self) -> None:

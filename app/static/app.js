@@ -2664,7 +2664,7 @@ tv:
     origin_country: 'JP'
   国产剧:
     origin_country: 'CN,TW,HK'
-  未分类:</code></pre><p>顶层固定为 <code>movie</code> 和 <code>tv</code>；每个二级分类名就是目录名，电影最终放在 <code>电影/分类名</code>，剧集放在 <code>电视剧/分类名</code>。从上到下匹配第一条，最后一个没有条件的分类可作为兜底。</p></section>
+  未分类:</code></pre><p>顶层固定为 <code>movie</code> 和 <code>tv</code>。例如 <code>movie</code> 下的 <code>动画电影</code> 会自动创建 <code>电影</code> 和 <code>动画电影</code> 两级目录，文件进入媒体库的 <code>电影/动画电影/</code>；也可以直接写 <code>/电影/动画电影</code> 或 <code>电影/动画电影</code>，解析时会统一归一化。剧集对应 <code>电视剧/分类名</code>，从上到下匹配第一条，最后一个没有条件的分类可作为兜底。</p></section>
         <section><h3>支持的条件</h3><ul><li><code>genre_ids</code>：TMDB 题材数字 ID，多个值用英文逗号分隔；动画是 16，纪录片是 99，儿童是 10762，综艺是 10764、10767。</li><li><code>original_language</code>：原始语言代码，例如 <code>zh</code>、<code>en</code>、<code>ja</code>、<code>ko</code>。</li><li><code>origin_country</code> / <code>production_countries</code>：出品国家或地区代码，例如 <code>CN</code>、<code>TW</code>、<code>HK</code>、<code>JP</code>、<code>US</code>。</li><li><code>release_year</code>：发行年份，支持单年份或范围，例如 <code>2020</code>、<code>2000-2010</code>。</li><li><code>genres</code>：中文题材名称，例如 <code>动画,科幻</code>，主要供 AI 识别结果使用。</li></ul></section>
         <section><h3>匹配规则</h3><ul><li>同一分类下写多个条件时需要同时满足；一个条件写多个值时命中任意一个即可。</li><li>条件值前加 <code>!</code> 表示排除，例如 <code>original_language: '!zh'</code>。</li><li>以 <code>#</code> 开头的内容是注释，不会参与匹配。</li><li>没有对应 TMDB 或 AI 元数据时，依赖该字段的条件不会命中，文件会落到最后的兜底分类。</li></ul></section>
       </div>`;
@@ -2914,7 +2914,7 @@ tv:
             <textarea id="organizer-category-yaml" class="yaml-editor" name="yaml" rows="20" spellcheck="false">${esc(category.yaml || data.defaults?.category_yaml || "")}</textarea>
             <span class="help">顶层固定为 <code>movie</code> 和 <code>tv</code>，下一层键名就是二级分类目录名；条件支持 <code>genre_ids</code>、<code>original_language</code>、<code>origin_country</code>、<code>production_countries</code>、<code>release_year</code>。同一分类多个条件为「且」，同一条件多个值用英文逗号分隔，值前加 <code>!</code> 表示排除；从上到下命中第一条，空条件可作为兜底分类。</span>
           </div>
-          <div class="inline-note">${icon("info", 15)}<span>电影分类最终放在媒体库的 <code>电影/分类名</code>，剧集分类放在 <code>电视剧/分类名</code>。推荐使用 TMDB 的 <code>genre_ids</code> 和 <code>original_language</code>，例如动画是 <code>16</code>、动画电影可写成 <code>genre_ids: '16'</code>。</span></div>
+          <div class="inline-note">${icon("info", 15)}<span><code>movie</code> 下的「动画电影」会自动创建 <code>电影</code> 和 <code>动画电影</code> 目录，最终路径为 <code>/媒体库/电影/动画电影/...</code>；<code>tv</code> 分类对应 <code>电视剧/分类名</code>。YAML 里写 <code>动画电影</code> 或 <code>/电影/动画电影</code> 都会归一化为同一个分类。推荐使用 TMDB 的 <code>genre_ids</code>，例如动画是 <code>16</code>：<code>genre_ids: '16'</code>。</span></div>
           <div class="form-error" id="organizer-category-error" role="alert" hidden></div>
           <div class="form-actions">
             <button class="btn btn-secondary" type="button" data-action="reset-organizer-yaml" data-kind="category">恢复默认</button>

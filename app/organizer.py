@@ -303,6 +303,19 @@ def _yaml_condition_tokens(key: str, value: object) -> list[str]:
     return tokens
 
 
+def _yaml_category_path(media_type: str, raw_name: object) -> str:
+    prefix = "电影" if media_type == "movie" else "电视剧"
+    other_prefixes = ["电影", "电视剧", "movie", "tv"]
+    name = _safe_category(str(raw_name)).lstrip("/")
+    for candidate in other_prefixes:
+        if name == candidate:
+            return prefix
+        if name.startswith(candidate + "/"):
+            name = name[len(candidate) + 1 :]
+            break
+    return name if name == prefix else f"{prefix}/{name}"
+
+
 def parse_category_yaml(text: object) -> list[dict]:
     source = str(text or "").strip()
     if not source:
@@ -325,8 +338,7 @@ def parse_category_yaml(text: object) -> list[dict]:
         if not isinstance(section, dict):
             raise ValueError(f"{media_type} 分类需为 YAML 映射")
         for raw_name, raw_conditions in section.items():
-            name = _safe_category(str(raw_name))
-            category = name if name == prefix or name.startswith(prefix + "/") else f"{prefix}/{name}"
+            category = _yaml_category_path(media_type, raw_name)
             if raw_conditions is None:
                 conditions: dict[str, object] = {}
             elif isinstance(raw_conditions, dict):
