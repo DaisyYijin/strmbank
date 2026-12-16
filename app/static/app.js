@@ -64,6 +64,8 @@
       '<path d="M5 3h12l4 4v14H3V5a2 2 0 0 1 2-2Z"/><path d="M7 3v6h9V3M7 21v-7h10v7"/>',
     key: '<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M16 7l2 2M19 4l2 2"/>',
     chevronRight: '<path d="m9 6 6 6-6 6"/>',
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>',
+    moon: '<path d="M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5 8.5 8.5 0 1 0 20.5 14.2Z"/>',
   };
 
   const state = {
@@ -107,6 +109,40 @@
   function icon(name, size = 18, cls = "") {
     const body = ICONS[name] || "";
     return `<svg class="icon ${cls}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+  }
+
+  function isDarkTheme() {
+    return document.documentElement.getAttribute("data-theme") === "dark";
+  }
+
+  function themeToggleHtml(extraClass = "") {
+    const dark = isDarkTheme();
+    const label = dark ? "切换到亮色" : "切换到暗色";
+    return `<button class="btn btn-icon btn-secondary theme-toggle ${extraClass}" type="button" data-action="toggle-theme" title="${label}" aria-label="${label}" aria-pressed="${dark}">${icon(dark ? "sun" : "moon", 17)}</button>`;
+  }
+
+  function syncThemeControls() {
+    const dark = isDarkTheme();
+    const label = dark ? "切换到亮色" : "切换到暗色";
+    document.querySelectorAll(".theme-toggle").forEach((button) => {
+      button.innerHTML = icon(dark ? "sun" : "moon", 17);
+      button.title = label;
+      button.setAttribute("aria-label", label);
+      button.setAttribute("aria-pressed", dark ? "true" : "false");
+    });
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", dark ? "#0b0c10" : "#f6f2eb");
+  }
+
+  function applyTheme(theme) {
+    const next = theme === "dark" ? "dark" : "light";
+    document.documentElement.setAttribute("data-theme", next);
+    try {
+      window.localStorage.setItem("strmbank-theme", next);
+    } catch (error) {
+      /* Theme still applies for this page view. */
+    }
+    syncThemeControls();
   }
 
   function logoMark(cls = "") {
@@ -786,6 +822,7 @@
           </form>
         </div>`;
     return `<div class="auth-shell">
+      ${themeToggleHtml("auth-theme-toggle")}
       ${authShowcaseHtml()}
       <section class="auth-panel">
         ${panel}
@@ -817,7 +854,7 @@
       state.view === "dashboard" || state.view === "libraries"
         ? `<button class="btn btn-primary" type="button" data-action="new-library">${icon("plus", 17)}新建媒体库</button>`
         : "";
-    return `${refresh}${add}`;
+    return `${refresh}${add}${themeToggleHtml()}`;
   }
 
   function bootScreenHtml() {
@@ -1762,6 +1799,9 @@
     switch (action) {
       case "toggle-password":
         togglePassword(actionEl);
+        break;
+      case "toggle-theme":
+        applyTheme(isDarkTheme() ? "light" : "dark");
         break;
       case "close-modal":
         closeModal();
