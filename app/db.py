@@ -94,6 +94,7 @@ CREATE TABLE IF NOT EXISTS media_sync_config (
     extensions TEXT NOT NULL,
     image_extensions TEXT NOT NULL DEFAULT '',
     data_extensions TEXT NOT NULL DEFAULT '',
+    cron_expression TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL
 );
 
@@ -108,6 +109,7 @@ CREATE TABLE IF NOT EXISTS media_sync_state (
     incremental_last_at TEXT,
     incremental_last_status TEXT NOT NULL DEFAULT 'never',
     incremental_last_message TEXT NOT NULL DEFAULT '',
+    cron_last_run_at TEXT,
     updated_at TEXT NOT NULL
 );
 
@@ -171,7 +173,22 @@ def init_db(db_path: str | Path) -> None:
         ):
             if name not in columns:
                 conn.execute(f"ALTER TABLE libraries ADD COLUMN {name} {declaration}")
-        conn.execute("PRAGMA user_version = 7")
+        for table, additions in (
+            (
+                "media_sync_config",
+                (("cron_expression", "TEXT NOT NULL DEFAULT ''"),),
+            ),
+            ("media_sync_state", (("cron_last_run_at", "TEXT"),)),
+        ):
+            table_columns = {
+                row["name"] for row in conn.execute(f"PRAGMA table_info({table})")
+            }
+            for name, declaration in additions:
+                if name not in table_columns:
+                    conn.execute(
+                        f"ALTER TABLE {table} ADD COLUMN {name} {declaration}"
+                    )
+        conn.execute("PRAGMA user_version = 8")
         conn.commit()
     finally:
         conn.close()

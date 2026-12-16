@@ -23,6 +23,7 @@ from .cloud import (
     validate_source_settings,
 )
 from .config import Config
+from .cron import CronError, cron_matches, normalize_cron_expression
 from .db import connect, init_db, parse_utc, utc_in, utc_now
 from .generator import (
     DEFAULT_DATA_EXTENSIONS,
@@ -100,6 +101,7 @@ def _empty_sync_state() -> dict:
         "incremental_last_at": None,
         "incremental_last_status": "never",
         "incremental_last_message": "",
+        "cron_last_run_at": None,
         "updated_at": None,
     }
 
@@ -1194,6 +1196,7 @@ class AppService:
             "incremental_last_at",
             "incremental_last_status",
             "incremental_last_message",
+            "cron_last_run_at",
             "updated_at",
         )
         conn.execute(
@@ -1249,6 +1252,7 @@ class AppService:
             "extensions": DEFAULT_EXTENSIONS,
             "image_extensions": DEFAULT_IMAGE_EXTENSIONS,
             "data_extensions": DEFAULT_DATA_EXTENSIONS,
+            "cron_expression": "",
             "saved": False,
             "updated_at": None,
         }
@@ -1268,6 +1272,7 @@ class AppService:
                 "extensions",
                 "image_extensions",
                 "data_extensions",
+                "cron_expression",
             )
         }
         config["saved"] = True
@@ -1299,7 +1304,10 @@ class AppService:
                 payload.get("data_extensions", DEFAULT_DATA_EXTENSIONS),
                 "数据文件后缀",
             )
-        except (GenerationError, SourceError) as exc:
+            cron_expression = normalize_cron_expression(
+                payload.get("cron_expression", "")
+            )
+        except (CronError, GenerationError, SourceError) as exc:
             raise ServiceError(str(exc)) from exc
 
         video_suffixes = parse_extensions(extensions)
@@ -1317,19 +1325,29 @@ class AppService:
             "extensions": extensions,
             "image_extensions": image_extensions,
             "data_extensions": data_extensions,
+            "cron_expression": cron_expression,
         }
 
     def update_sync_config(self, payload: dict) -> dict:
         if not self.run_lock.acquire(blocking=False):
             raise ServiceError("已有任务在运行，请等待当前任务完成", 409, "run_busy")
         try:
-            data = self._normalize_sync_config(payload)
-            now = utc_now()
+            if not isinstance(payload, dict):
+                raise ServiceError("提交的数据格式有误")
             with self.db() as conn:
                 existing = conn.execute(
                     "SELECT source_path, output_dir, extensions, image_extensions, "
-                    "data_extensions FROM media_sync_config WHERE id = 1"
+                    "data_extensions, cron_expression "
+                    "FROM media_sync_config WHERE id = 1"
                 ).fetchone()
+            normalized_payload = dict(payload)
+            if "cron_expression" not in normalized_payload:
+                normalized_payload["cron_expression"] = (
+                    existing["cron_expression"] if existing else ""
+                )
+            data = self._normalize_sync_config(normalized_payload)
+            now = utc_now()
+            with self.db() as conn:
                 changed = existing is None
                 if existing is not None:
                     changed = (
@@ -1345,13 +1363,14 @@ class AppService:
                                 break
                 conn.execute(
                     "INSERT INTO media_sync_config (id, source_path, output_dir, "
-                    "extensions, image_extensions, data_extensions, updated_at) "
-                    "VALUES (1, ?, ?, ?, ?, ?, ?) "
+                    "extensions, image_extensions, data_extensions, cron_expression, "
+                    "updated_at) VALUES (1, ?, ?, ?, ?, ?, ?, ?) "
                     "ON CONFLICT(id) DO UPDATE SET "
                     "source_path = excluded.source_path, output_dir = excluded.output_dir, "
                     "extensions = excluded.extensions, "
                     "image_extensions = excluded.image_extensions, "
                     "data_extensions = excluded.data_extensions, "
+                    "cron_expression = excluded.cron_expression, "
                     "updated_at = excluded.updated_at",
                     (
                         data["source_path"],
@@ -1359,12 +1378,43 @@ class AppService:
                         data["extensions"],
                         data["image_extensions"],
                         data["data_extensions"],
+                        data["cron_expression"],
                         now,
                     ),
                 )
                 if changed:
                     conn.execute("DELETE FROM media_sync_state WHERE id = 1")
                     conn.execute("DELETE FROM media_sync_entries")
+            return self.sync_overview()
+        finally:
+            self.run_lock.release()
+
+    def update_sync_cron(self, payload: dict) -> dict:
+        if not isinstance(payload, dict):
+            raise ServiceError("提交的数据格式有误")
+        raw = payload.get("cron_expression", "")
+        if not isinstance(raw, str):
+            raise ServiceError("Cron 表达式格式有误")
+        try:
+            cron_expression = normalize_cron_expression(raw)
+        except CronError as exc:
+            raise ServiceError(str(exc)) from exc
+        if not self.run_lock.acquire(blocking=False):
+            raise ServiceError("已有任务在运行，请等待当前任务完成", 409, "run_busy")
+        try:
+            with self.db() as conn:
+                existing = conn.execute(
+                    "SELECT id FROM media_sync_config WHERE id = 1"
+                ).fetchone()
+                if not existing:
+                    raise ServiceError(
+                        "请先保存媒体同步设置", 409, "sync_config_required"
+                    )
+                conn.execute(
+                    "UPDATE media_sync_config SET cron_expression = ?, updated_at = ? "
+                    "WHERE id = 1",
+                    (cron_expression, utc_now()),
+                )
             return self.sync_overview()
         finally:
             self.run_lock.release()
@@ -1396,9 +1446,11 @@ class AppService:
             "p115_logged_in": bool(self.p115_account_state().get("logged_in")),
         }
 
-    def start_sync(self, mode: str) -> int:
+    def start_sync(self, mode: str, trigger: str = "manual") -> int:
         if mode not in {"full", "incremental"}:
             raise ServiceError("同步模式有误")
+        if trigger not in {"manual", "schedule"}:
+            raise ServiceError("触发方式有误")
         if not self.run_lock.acquire(blocking=False):
             raise ServiceError("已有任务在运行，请等待当前任务完成", 409, "run_busy")
         run_id: int | None = None
@@ -1433,8 +1485,8 @@ class AppService:
                 now = utc_now()
                 cursor = conn.execute(
                     "INSERT INTO runs (library_id, library_name, mode, status, \"trigger\", started_at) "
-                    "VALUES (NULL, ?, ?, 'running', 'manual', ?)",
-                    ("115 媒体同步", run_mode, now),
+                    "VALUES (NULL, ?, ?, 'running', ?, ?)",
+                    ("115 媒体同步", run_mode, trigger, now),
                 )
                 run_id = int(cursor.lastrowid)
             with self._state_lock:
@@ -1917,6 +1969,50 @@ class AppService:
         )
         self._scheduler_thread.start()
 
+    def _check_scheduled_incremental(
+        self, local_now: datetime | None = None
+    ) -> bool:
+        if self.run_lock.locked():
+            return False
+        local_now = local_now or datetime.now().astimezone()
+        with self.db() as conn:
+            config_row = conn.execute(
+                "SELECT cron_expression FROM media_sync_config WHERE id = 1"
+            ).fetchone()
+            state_row = conn.execute(
+                "SELECT full_ok_at, cron_last_run_at "
+                "FROM media_sync_state WHERE id = 1"
+            ).fetchone()
+        expression = (
+            str(config_row["cron_expression"] or "").strip() if config_row else ""
+        )
+        if not expression or not state_row or not state_row["full_ok_at"]:
+            return False
+        try:
+            matched = cron_matches(expression, local_now)
+        except CronError:
+            logger.warning("媒体同步 Cron 表达式无效：%s", expression)
+            return False
+        if not matched:
+            return False
+        minute_start = local_now.replace(second=0, microsecond=0).astimezone(timezone.utc)
+        last = parse_utc(state_row["cron_last_run_at"])
+        if last is not None and last >= minute_start:
+            return False
+        now = utc_now()
+        with self.db() as conn:
+            conn.execute(
+                "UPDATE media_sync_state SET cron_last_run_at = ?, updated_at = ? "
+                "WHERE id = 1",
+                (now, now),
+            )
+        try:
+            self.start_sync("incremental", trigger="schedule")
+        except ServiceError as exc:
+            logger.warning("定时增量同步未启动：%s", exc.message)
+            return False
+        return True
+
     def _scheduler_loop(self) -> None:
         while not self.stop_event.wait(4):
             try:
@@ -1941,5 +2037,10 @@ class AppService:
                     except ServiceError as exc:
                         logger.warning("定时任务未启动：%s", exc.message)
                     break
+                if not self.run_lock.locked():
+                    try:
+                        self._check_scheduled_incremental()
+                    except Exception:  # noqa: BLE001 - keep the scheduler alive
+                        logger.exception("定时增量同步检查异常")
             except Exception:  # noqa: BLE001 - keep the scheduler alive
                 logger.exception("定时调度检查异常")

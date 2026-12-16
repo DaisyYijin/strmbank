@@ -3923,6 +3923,10 @@ html[data-theme="light"] .toast {
   margin-top: 16px;
 }
 
+.sync-single-panel {
+  margin-top: 16px;
+}
+
 .sync-config-panel,
 .sync-overview-panel {
   min-width: 0;

@@ -3,6 +3,7 @@ from __future__ import annotations
 import tempfile
 import time
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -238,6 +239,39 @@ class P115ServiceSyncTests(unittest.TestCase):
         )
         self.assertIsNone(changed_set["state"]["full_ok_at"])
         self.assertEqual(changed_set["state"]["entries"]["total"], 0)
+
+    def test_sync_cron_is_validated_saved_and_preserved_on_config_save(self) -> None:
+        saved = self.service.update_sync_cron({"cron_expression": "*/30 * * * *"})
+        self.assertEqual(saved["config"]["cron_expression"], "*/30 * * * *")
+        with self.assertRaises(ServiceError):
+            self.service.update_sync_cron({"cron_expression": "* * * *"})
+        overview = self.service.update_sync_config(
+            {
+                "source_path": "/电影",
+                "output_dir": str(self.config.media_root / "Sync"),
+                "extensions": ".mp4,.mkv",
+                "image_extensions": ".jpg",
+                "data_extensions": ".nfo",
+            }
+        )
+        self.assertEqual(overview["config"]["cron_expression"], "*/30 * * * *")
+        cleared = self.service.update_sync_cron({"cron_expression": ""})
+        self.assertEqual(cleared["config"]["cron_expression"], "")
+
+    def test_scheduled_incremental_runs_once_per_matching_minute(self) -> None:
+        local_now = datetime.now().astimezone()
+        expression = f"{local_now.minute} {local_now.hour} * * *"
+        self.service.update_sync_cron({"cron_expression": expression})
+        with self.service.db() as conn:
+            conn.execute(
+                "INSERT INTO media_sync_state (id, full_ok_at, updated_at) "
+                "VALUES (1, ?, ?)",
+                ("2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"),
+            )
+        with patch.object(self.service, "start_sync", return_value=1) as starter:
+            self.assertTrue(self.service._check_scheduled_incremental(local_now))
+            self.assertFalse(self.service._check_scheduled_incremental(local_now))
+        starter.assert_called_once_with("incremental", trigger="schedule")
 
 
 if __name__ == "__main__":

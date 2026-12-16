@@ -418,6 +418,8 @@ class WebHandler(BaseHTTPRequestHandler):
             return allow({"POST": WebHandler._api_library_run})
         if path == "/api/sync/config":
             return allow({"PUT": WebHandler._api_sync_config})
+        if path == "/api/sync/cron":
+            return allow({"PUT": WebHandler._api_sync_cron})
         if path == "/api/sync/run":
             return allow({"POST": WebHandler._api_sync_run})
         if path == "/api/sync":
@@ -531,6 +533,10 @@ class WebHandler(BaseHTTPRequestHandler):
     def _api_sync_config(self, service, session, token, method, path, query) -> None:
         payload = self._read_json()
         self._send_json(200, service.update_sync_config(payload))
+
+    def _api_sync_cron(self, service, session, token, method, path, query) -> None:
+        payload = self._read_json()
+        self._send_json(200, service.update_sync_cron(payload))
 
     def _api_sync_run(self, service, session, token, method, path, query) -> None:
         payload = self._read_json()

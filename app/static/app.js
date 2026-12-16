@@ -1197,44 +1197,6 @@
 
   // ------------------------------------------------------------------ media sync
 
-  function syncStatusBadge(status) {
-    if (!status || status === "never") {
-      return '<span class="badge badge-muted">尚未同步</span>';
-    }
-    return statusBadge(status);
-  }
-
-  function formatSyncCursor(seconds) {
-    if (!seconds) return "尚无日志游标";
-    const date = new Date(Number(seconds) * 1000);
-    if (Number.isNaN(date.getTime())) return "尚无日志游标";
-    return `日志游标 ${formatDateTime(date.toISOString())}`;
-  }
-
-  function syncSummaryHtml(data, mode) {
-    const stateData = data.state || {};
-    const entries = stateData.entries || {};
-    const message =
-      mode === "incremental"
-        ? stateData.incremental_last_message
-        : stateData.full_last_message;
-    return `<div class="sync-status-body">
-      <div class="sync-stat-row">
-        <span><strong>${entries.video || 0}</strong><small>视频 STRM</small></span>
-        <span><strong>${entries.image || 0}</strong><small>媒体图片</small></span>
-        <span><strong>${entries.data || 0}</strong><small>数据文件</small></span>
-      </div>
-      <div class="sync-history">
-        <div><span>上次全量</span><strong>${esc(stateData.full_last_at ? formatDateTime(stateData.full_last_at) : "尚未运行")}</strong>${syncStatusBadge(stateData.full_last_status)}</div>
-        <div><span>上次增量</span><strong>${esc(stateData.incremental_last_at ? formatDateTime(stateData.incremental_last_at) : "尚未运行")}</strong>${syncStatusBadge(stateData.incremental_last_status)}</div>
-      </div>
-      ${message ? `<div class="sync-message">${esc(message)}</div>` : ""}
-      <div class="sync-card-foot">
-        <span class="sync-cursor">${icon("clock", 14)}${esc(formatSyncCursor(stateData.last_event_time))}</span>
-      </div>
-    </div>`;
-  }
-
   function extensionTokens(raw) {
     return Array.from(
       new Set(
@@ -1359,19 +1321,9 @@
           <button class="btn btn-secondary" type="button" data-action="save-sync-config" ${saveDisabled ? "disabled" : ""}>${icon("save", 16)}保存设置</button>
           <button class="btn btn-primary" type="button" data-action="start-sync-run" data-mode="full" ${startDisabled ? "disabled" : ""}>${icon("play", 16)}开始全量同步</button>
         </div>
-        <span class="help">修改来源路径、本地媒体目录或后缀并保存后，需要重新执行一次全量同步；增量同步会在全量同步成功后可用。</span>
+        <span class="help">修改来源路径、本地媒体目录或后缀并保存后，需要重新执行一次全量同步；定时增量同步会在全量同步成功后可用。</span>
       </div>
     </form>`;
-  }
-
-  function syncConfigSummaryHtml(config) {
-    return `<div class="sync-suffixes sync-config-summary">
-      <div><span>115 来源路径</span><code title="${esc(config.source_path || "")}">${esc(config.source_path || "未设置")}</code></div>
-      <div><span>本地媒体目录</span><code title="${esc(config.output_dir || "")}">${esc(config.output_dir || "未设置")}</code></div>
-      <div><span>视频文件后缀</span><code title="${esc(config.extensions || "")}">${esc(config.extensions || "未设置")}</code></div>
-      <div><span>媒体图片后缀</span><code title="${esc(config.image_extensions || "")}">${esc(config.image_extensions || "未设置")}</code></div>
-      <div><span>数据文件后缀</span><code title="${esc(config.data_extensions || "")}">${esc(config.data_extensions || "未设置")}</code></div>
-    </div>`;
   }
 
   function directoryBrowserModalHtml(modal) {
@@ -1505,55 +1457,41 @@
   function syncViewHtml() {
     const data = state.sync || {};
     const config = data.config || {};
-    const stateData = data.state || {};
     const tab = state.syncTab === "incremental" ? "incremental" : "full";
     const incremental = tab === "incremental";
     const running = Boolean(data.active_run_id);
     const p115Ready = Boolean(data.p115_logged_in);
     const intro = incremental
-      ? "从上次成功同步的位置继续读取 115 生活日志，只处理新增、移动、重命名与删除。首次使用前需要先完成一次全量同步。"
+      ? "填写 Cron 表达式后，调度器会按计划自动执行增量同步，从上次成功同步的位置继续读取 115 生活日志。"
       : "直接读取 115 网盘的生活操作日志，按设置的来源路径生成 STRM 与媒体文件；不需要选择媒体库，也不依赖 WebDAV 或 OpenList。";
-    const disabled = running || !p115Ready;
-    const fullReady = Boolean(config.saved) && Boolean(stateData.full_ok_at);
     const content = incremental
-      ? `<div class="sync-workspace">
-          <section class="panel sync-config-panel">
-            <div class="sync-panel-heading">
-              <div><span class="eyebrow">INCREMENTAL SYNC</span><h3>已保存的同步设置</h3><p>增量同步从上次成功同步的日志游标继续读取，不会重新读取全部历史事件。需要修改设置时请切换到「全量同步」。</p></div>
+      ? `<section class="panel sync-config-panel sync-single-panel">
+          <div class="sync-panel-heading">
+            <div><span class="eyebrow">INCREMENTAL SYNC</span><h3>Cron 定时更新</h3><p>填写标准 5 位 Cron 表达式：分 时 日 月 周。保存后由后台调度器自动执行增量同步；首次启用前需要先在「全量同步」完成一次成功同步。</p></div>
+          </div>
+          <div class="form-error" id="sync-cron-error" role="alert" hidden></div>
+          <div class="form-stack">
+            <div class="field">
+              <label for="sync-cron">Cron 表达式</label>
+              <input id="sync-cron" type="text" value="${esc(config.cron_expression || "")}" placeholder="0 3 * * *" spellcheck="false" autocomplete="off">
+              <span class="help">例如 <code>*/30 * * * *</code> 表示每 30 分钟，<code>0 3 * * *</code> 表示每天 03:00；留空表示关闭定时增量同步。使用容器本地时区。</span>
             </div>
-            ${syncConfigSummaryHtml(config)}
             ${
-              fullReady
+              config.saved
                 ? ""
-                : `<div class="inline-note spaced">${icon("info", 15)}<span>请先在「全量同步」页签保存设置并完成一次全量同步。</span></div>`
-            }
-            ${
-              p115Ready
-                ? ""
-                : `<div class="inline-note spaced">${icon("info", 15)}<span>当前尚未登录 115 账号，请先到「账号登陆」完成扫码登录。</span></div>`
+                : `<div class="inline-note spaced">${icon("info", 15)}<span>请先在「全量同步」页签保存同步设置，并完成一次全量同步。</span></div>`
             }
             <div class="sync-form-actions">
-              <button class="btn btn-secondary" type="button" data-action="switch-sync-tab" data-tab="full">${icon("pencil", 15)}修改设置</button>
-              <button class="btn btn-primary" type="button" data-action="start-sync-run" data-mode="incremental" ${disabled || !fullReady ? "disabled" : ""}>${icon("refresh", 16)}开始增量同步</button>
+              <button class="btn btn-primary" type="button" data-action="save-sync-cron" ${running ? "disabled" : ""}>${icon("save", 16)}保存定时设置</button>
             </div>
-          </section>
-          <section class="panel sync-overview-panel">
-            <div class="sync-panel-heading"><div><span class="eyebrow">STATUS</span><h3>同步状态</h3></div></div>
-            ${syncSummaryHtml(data, "incremental")}
-          </section>
-        </div>`
-      : `<div class="sync-workspace">
-          <section class="panel sync-config-panel">
-            <div class="sync-panel-heading">
-              <div><span class="eyebrow">FULL SYNC</span><h3>115 网盘同步设置</h3><p>保存后直接读取 115 网盘生活日志并生成媒体文件，不需要先创建或选择媒体库。</p></div>
-            </div>
-            ${syncConfigFormHtml(config, { running, p115Ready })}
-          </section>
-          <section class="panel sync-overview-panel">
-            <div class="sync-panel-heading"><div><span class="eyebrow">STATUS</span><h3>同步状态</h3></div></div>
-            ${syncSummaryHtml(data, "full")}
-          </section>
-        </div>`;
+          </div>
+        </section>`
+      : `<section class="panel sync-config-panel sync-single-panel">
+          <div class="sync-panel-heading">
+            <div><span class="eyebrow">FULL SYNC</span><h3>115 网盘同步设置</h3><p>保存后直接读取 115 网盘生活日志并生成媒体文件，不需要先创建或选择媒体库。</p></div>
+          </div>
+          ${syncConfigFormHtml(config, { running, p115Ready })}
+        </section>`;
     return `<section class="sync-hero panel">
         <div class="sync-hero-copy">
           <span class="eyebrow">115 MEDIA SYNC</span>
@@ -1564,7 +1502,7 @@
       </section>
       <div class="sync-tabbar" role="tablist" aria-label="媒体同步模式">
         <button class="sync-tab ${!incremental ? "active" : ""}" type="button" role="tab" aria-selected="${!incremental}" data-action="switch-sync-tab" data-tab="full">${icon("play", 15)}<span><strong>全量同步</strong><small>配置 115 来源并读取全部生活日志</small></span></button>
-        <button class="sync-tab ${incremental ? "active" : ""}" type="button" role="tab" aria-selected="${incremental}" data-action="switch-sync-tab" data-tab="incremental">${icon("refresh", 15)}<span><strong>增量同步</strong><small>从上次游标继续读取</small></span></button>
+        <button class="sync-tab ${incremental ? "active" : ""}" type="button" role="tab" aria-selected="${incremental}" data-action="switch-sync-tab" data-tab="incremental">${icon("refresh", 15)}<span><strong>增量同步</strong><small>填写 Cron 定时更新</small></span></button>
       </div>
       ${
         p115Ready
@@ -1574,6 +1512,7 @@
       <div class="inline-note spaced">${icon("info", 15)}<span>请先在 115 App 的「最近操作」中开启最近记录。视频会生成指向 6086 网关的 STRM，媒体图片与数据文件会下载到本地媒体目录。</span></div>
       ${content}`;
   }
+
 
   async function saveSyncConfig({ showSuccess = true, rerender = true } = {}) {
     const form = document.getElementById("sync-config-form");
@@ -1652,6 +1591,41 @@
     } catch (error) {
       showToast(error.message, "error");
       setButtonBusy(button, false);
+    }
+  }
+
+  async function saveSyncCron() {
+    const input = document.getElementById("sync-cron");
+    if (!input) return;
+    const expression = input.value.trim();
+    const errorEl = document.getElementById("sync-cron-error");
+    if (errorEl) {
+      errorEl.textContent = "";
+      errorEl.hidden = true;
+    }
+    const button = document.querySelector('[data-action="save-sync-cron"]');
+    if (button) setButtonBusy(button, true, "保存中…");
+    try {
+      const data = await api("/api/sync/cron", {
+        method: "PUT",
+        body: { cron_expression: expression },
+      });
+      state.sync = data;
+      showToast(
+        expression ? "定时增量更新已保存" : "定时增量同步已关闭",
+        "success"
+      );
+      render();
+    } catch (error) {
+      const message = error.message || "定时设置保存失败";
+      if (errorEl) {
+        errorEl.textContent = message;
+        errorEl.hidden = false;
+      } else {
+        showToast(message, "error");
+      }
+    } finally {
+      if (button && document.body.contains(button)) setButtonBusy(button, false);
     }
   }
 
@@ -2689,6 +2663,9 @@
         break;
       case "save-sync-config":
         await saveSyncConfig();
+        break;
+      case "save-sync-cron":
+        await saveSyncCron();
         break;
       case "start-sync-run":
         await startSyncRun(actionEl);
