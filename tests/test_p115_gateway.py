@@ -119,6 +119,30 @@ class P115GatewayTests(unittest.TestCase):
         self.assertEqual(calls[0][2], "TestPlayer/1.0")
         self.assertEqual(calls[0][0], {"source_password": "UID=1; CID=2; SEID=3; KID=4"})
 
+    def test_gateway_prefers_logged_in_115_account_cookie(self) -> None:
+        self._insert_artifact("电影/一号.mp4", "pc-001")
+        with self.service.db() as conn:
+            conn.execute(
+                "INSERT INTO p115_account (id, cookies, created_at, updated_at) "
+                "VALUES (1, ?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                ("UID=99; CID=account; SEID=account; KID=account",),
+            )
+        calls = []
+
+        def fake_resolve(library, pickcode, user_agent):
+            calls.append((library, pickcode, user_agent))
+            return "https://cdn.115.test/account"
+
+        with patch("app.gateway.resolve_p115_download_url", side_effect=fake_resolve):
+            status, _, _ = self._request(
+                f"/p/{self.library_id}/%E7%94%B5%E5%BD%B1/%E4%B8%80%E5%8F%B7.mp4"
+            )
+        self.assertEqual(status, 302)
+        self.assertEqual(
+            calls[0][0],
+            {"source_password": "UID=99; CID=account; SEID=account; KID=account"},
+        )
+
     def test_missing_pickcode_and_resolver_error(self) -> None:
         with patch("app.gateway.resolve_p115_download_url") as resolver:
             status, _, _ = self._request(f"/p/{self.library_id}/%E7%94%B5%E5%BD%B1/missing.mp4")

@@ -41,7 +41,7 @@ SECURITY_HEADERS = {
     "Referrer-Policy": "no-referrer",
     "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
     "Content-Security-Policy": (
-        "default-src 'self'; img-src 'self' data: blob:; style-src 'self'; "
+        "default-src 'self'; img-src 'self' data: blob: https:; style-src 'self'; "
         "script-src 'self'; connect-src 'self'; font-src 'self'; object-src 'none'; "
         "base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
     ),
@@ -387,6 +387,16 @@ class WebHandler(BaseHTTPRequestHandler):
             return allow({"POST": WebHandler._api_password})
         if path == "/api/logo":
             return allow({"POST": WebHandler._api_logo_upload, "DELETE": WebHandler._api_logo_reset})
+        if path == "/api/p115/account":
+            return allow({"GET": WebHandler._api_p115_account})
+        if path == "/api/p115/qrcode":
+            return allow({"POST": WebHandler._api_p115_qrcode_create})
+        if re.fullmatch(r"/api/p115/qrcode/[a-f0-9]{32}", path):
+            return allow({"GET": WebHandler._api_p115_qrcode_poll})
+        if path == "/api/p115/refresh":
+            return allow({"POST": WebHandler._api_p115_refresh})
+        if path == "/api/p115/logout":
+            return allow({"POST": WebHandler._api_p115_logout})
         if path == "/api/libraries":
             return allow(
                 {"GET": WebHandler._api_libraries, "POST": WebHandler._api_library_create}
@@ -436,8 +446,31 @@ class WebHandler(BaseHTTPRequestHandler):
     def _api_libraries(self, service, session, token, method, path, query) -> None:
         self._send_json(
             200,
-            {"libraries": service.list_libraries(), "active_run_id": service.active_run_id},
+            {
+                "libraries": service.list_libraries(),
+                "active_run_id": service.active_run_id,
+                "p115_logged_in": bool(service.p115_account_state().get("logged_in")),
+            },
         )
+
+    def _api_p115_account(self, service, session, token, method, path, query) -> None:
+        self._send_json(200, {"account": service.p115_account_state()})
+
+    def _api_p115_qrcode_create(self, service, session, token, method, path, query) -> None:
+        payload = self._read_json()
+        self._send_json(201, {"qr": service.start_p115_qr(payload.get("app"))})
+
+    def _api_p115_qrcode_poll(self, service, session, token, method, path, query) -> None:
+        match = re.fullmatch(r"/api/p115/qrcode/([a-f0-9]{32})", path)
+        if not match:
+            raise ServiceError("二维码会话无效，请重新生成", 404, "qr_not_found")
+        self._send_json(200, service.poll_p115_qr(match.group(1)))
+
+    def _api_p115_refresh(self, service, session, token, method, path, query) -> None:
+        self._send_json(200, {"account": service.refresh_p115_account()})
+
+    def _api_p115_logout(self, service, session, token, method, path, query) -> None:
+        self._send_json(200, {"account": service.logout_p115_account(), "ok": True})
 
     def _api_library_create(self, service, session, token, method, path, query) -> None:
         payload = self._read_json()

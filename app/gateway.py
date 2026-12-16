@@ -137,8 +137,13 @@ class GatewayHandler(BaseHTTPRequestHandler):
                         (library_id, rel_path),
                     ).fetchone()
                     pickcode = artifact["pickcode"] if artifact else ""
+                    account = conn.execute(
+                        "SELECT cookies FROM p115_account WHERE id = 1"
+                    ).fetchone()
+                    p115_cookies = account["cookies"] if account else ""
                 else:
                     pickcode = ""
+                    p115_cookies = ""
                     base_url = normalize_http_url(row["base_url"], "媒体源地址")
                     query = normalize_query(row["query_string"])
                     location = base_url + "/" + urllib.parse.quote(rel_path, safe="/") + query
@@ -156,13 +161,13 @@ class GatewayHandler(BaseHTTPRequestHandler):
                 return
             try:
                 location = resolve_p115_download_url(
-                    {"source_password": row["source_password"]},
+                    {"source_password": p115_cookies or row["source_password"]},
                     pickcode,
                     self.headers.get("User-Agent") or "",
                 )
             except SourceError as exc:
                 logger.warning("115 换链失败（媒体库 #%s）：%s", library_id, exc)
-                self._text(502, "115 下载链接获取失败，请检查 Cookies 或稍后重试")
+                self._text(502, "115 下载链接获取失败，请先在「账号登陆」确认登录或稍后重试")
                 return
 
         self.send_response(302)

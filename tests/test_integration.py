@@ -482,6 +482,33 @@ class IntegrationTests(unittest.TestCase):
             status, _ = client.login("curator", "Curator123!")
             self.assertEqual(status, 200)
 
+    def test_p115_account_api_initial_state_and_validation(self) -> None:
+        with running_server() as server:
+            client = ApiClient(server.base_url)
+            status, _ = client.login("admin", TEST_PASSWORD)
+            self.assertEqual(status, 200)
+
+            status, payload, _, _ = client.call("GET", "/api/p115/account")
+            self.assertEqual(status, 200)
+            account = payload["account"]
+            self.assertFalse(account["logged_in"])
+            self.assertIn("android", [device["key"] for device in account["devices"]])
+            self.assertNotIn("cookies", payload)
+
+            status, payload, _, _ = client.call(
+                "POST", "/api/p115/qrcode", {"app": "not-a-device"}
+            )
+            self.assertEqual(status, 400)
+            status, payload, _, _ = client.call(
+                "GET", "/api/p115/qrcode/" + "0" * 32
+            )
+            self.assertEqual(status, 404)
+            status, payload, _, _ = client.call("POST", "/api/p115/refresh", {})
+            self.assertEqual(status, 409)
+            status, payload, _, _ = client.call("GET", "/api/libraries")
+            self.assertEqual(status, 200)
+            self.assertFalse(payload["p115_logged_in"])
+
 
 if __name__ == "__main__":
     unittest.main()

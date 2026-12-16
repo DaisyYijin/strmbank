@@ -252,7 +252,7 @@ class P115SourceTests(unittest.TestCase):
         library = {"source_type": "p115", "source_path": "/", "source_password": ""}
         with self.assertRaises(SourceError) as context:
             list_p115_entries(library)
-        self.assertIn("Cookies", str(context.exception))
+        self.assertIn("账号登陆", str(context.exception))
         with self.assertRaises(SourceError):
             resolve_p115_download_url(library, "pc-one")
 

@@ -82,6 +82,25 @@ CREATE TABLE IF NOT EXISTS artifacts (
     PRIMARY KEY (library_id, rel_path)
 );
 
+CREATE TABLE IF NOT EXISTS p115_account (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    cookies TEXT NOT NULL,
+    app TEXT NOT NULL DEFAULT '',
+    user_id TEXT NOT NULL DEFAULT '',
+    user_name TEXT NOT NULL DEFAULT '',
+    avatar TEXT NOT NULL DEFAULT '',
+    vip_level INTEGER NOT NULL DEFAULT 0,
+    vip_name TEXT NOT NULL DEFAULT '',
+    vip_expire INTEGER NOT NULL DEFAULT 0,
+    vip_forever INTEGER NOT NULL DEFAULT 0,
+    total_size INTEGER NOT NULL DEFAULT 0,
+    used_size INTEGER NOT NULL DEFAULT 0,
+    remaining_size INTEGER NOT NULL DEFAULT 0,
+    profile_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_runs_started ON runs (started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_artifacts_library ON artifacts (library_id);
 """
@@ -123,7 +142,7 @@ def init_db(db_path: str | Path) -> None:
         conn.execute("PRAGMA journal_mode = WAL")
         conn.execute("PRAGMA synchronous = NORMAL")
         conn.executescript(SCHEMA)
-        conn.execute("PRAGMA user_version = 3")
+        conn.execute("PRAGMA user_version = 4")
         conn.commit()
     finally:
         conn.close()

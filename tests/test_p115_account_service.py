@@ -1,0 +1,163 @@
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from app.config import load_config
+from app.service import AppService, ServiceError
+
+
+class P115AccountServiceTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory(prefix="strmbank-p115-")
+        root = Path(self._tmp.name)
+        self.config = load_config(
+            {
+                "STRMBANK_CONFIG_DIR": str(root / "config"),
+                "STRMBANK_MEDIA_ROOT": str(root / "media"),
+                "STRMBANK_LOGO_DIR": str(root / "logo"),
+                "STRMBANK_GATEWAY_PORT": "6086",
+            }
+        )
+        self.service = AppService(self.config)
+        self.addCleanup(self.service.close)
+        self.addCleanup(self._tmp.cleanup)
+        self.library_payload = {
+            "name": "115 电影",
+            "source_type": "p115",
+            "source_path": "/电影",
+            "output_dir": str(self.config.media_root / "Movies"),
+            "extensions": ".mp4,.mkv",
+        }
+
+    def _start_qr(self):
+        return {
+            "app": "android",
+            "uid": "qr-uid",
+            "sign": "qr-sign",
+            "time": 1767225600,
+            "qrcode": "https://115.com/scan/dg-qr-uid",
+            "image": "data:image/svg+xml;base64,AAA",
+            "expires_in": 300,
+        }
+
+    def test_qr_login_saves_account_and_is_used_by_libraries(self) -> None:
+        with self.assertRaises(ServiceError) as context:
+            self.service.create_library(self.library_payload)
+        self.assertIn("账号登陆", str(context.exception))
+
+        profile = {
+            "user_id": "1",
+            "user_name": "阿影",
+            "avatar": "https://cdn.115.test/avatar.jpg",
+            "vip_level": 2,
+            "vip_name": "SVIP",
+            "vip_expire": 1767225600,
+            "vip_forever": False,
+            "total_size": 1024 ** 4,
+            "used_size": 1024 ** 3,
+            "remaining_size": 1024 ** 4 - 1024 ** 3,
+        }
+        with patch(
+            "app.service.p115_auth.create_qr_login", return_value=self._start_qr()
+        ), patch(
+            "app.service.p115_auth.poll_qr_login",
+            side_effect=[
+                {"status": "waiting", "message": "waiting"},
+                {"status": "scanned", "message": "scanned"},
+                {"status": "confirmed", "message": "confirmed"},
+            ],
+        ), patch(
+            "app.service.p115_auth.exchange_qr_login",
+            return_value={
+                "cookies": "UID=1_A1; CID=cid; SEID=seid; KID=kid",
+                "profile": {"user_id": "1", "user_name": "阿影"},
+            },
+        ), patch(
+            "app.service.p115_auth.fetch_profile", return_value=profile
+        ):
+            started = self.service.start_p115_qr("android")
+            self.assertEqual(started["app"], "android")
+            self.assertEqual(started["device_label"], "115生活_安卓端")
+            self.assertRegex(started["session_id"], r"^[a-f0-9]{32}$")
+            session_id = started["session_id"]
+
+            waiting = self.service.poll_p115_qr(session_id)
+            self.assertEqual(waiting["status"], "waiting")
+            scanned = self.service.poll_p115_qr(session_id)
+            self.assertEqual(scanned["status"], "scanned")
+            logged_in = self.service.poll_p115_qr(session_id)
+
+        self.assertEqual(logged_in["status"], "logged_in")
+        account = logged_in["account"]
+        self.assertTrue(account["logged_in"])
+        self.assertEqual(account["user_name"], "阿影")
+        self.assertEqual(account["avatar"], "https://cdn.115.test/avatar.jpg")
+        self.assertEqual(account["vip"]["name"], "SVIP")
+        self.assertEqual(account["capacity"]["total_text"], "1.00 TB")
+        self.assertEqual(account["capacity"]["used_text"], "1.00 GB")
+        self.assertNotIn("cookies", account)
+        self.assertNotIn("UID=1_A1", json.dumps(account))
+
+        self.assertEqual(
+            self.service.p115_cookies(), "UID=1_A1; CID=cid; SEID=seid; KID=kid"
+        )
+        library = self.service.create_library(self.library_payload)
+        self.assertEqual(library["source_type"], "p115")
+        self.assertEqual(library["url_mode"], "gateway")
+        self.assertFalse(library["source_password_set"])
+
+        with patch(
+            "app.service.p115_auth.check_login", return_value=True
+        ), patch(
+            "app.service.p115_auth.fetch_profile",
+            return_value={**profile, "user_name": "新昵称", "total_size": 2 * 1024 ** 4},
+        ):
+            refreshed = self.service.refresh_p115_account()
+        self.assertEqual(refreshed["user_name"], "新昵称")
+        self.assertEqual(refreshed["capacity"]["total_text"], "2.00 TB")
+
+        with patch(
+            "app.service.p115_auth.check_login", return_value=False
+        ):
+            with self.assertRaises(ServiceError) as expired_context:
+                self.service.refresh_p115_account()
+        self.assertEqual(expired_context.exception.code, "p115_session_expired")
+
+        logged_out = self.service.logout_p115_account()
+        self.assertFalse(logged_out["logged_in"])
+        self.assertEqual(self.service.p115_cookies(), "")
+        with self.service.db() as conn:
+            row = conn.execute(
+                "SELECT source_password FROM libraries WHERE id = ?", (library["id"],)
+            ).fetchone()
+        self.assertEqual(row["source_password"], "")
+
+    def test_qr_status_can_expire_and_invalid_requests_are_rejected(self) -> None:
+        self.assertEqual(self.service.p115_account_state()["logged_in"], False)
+        for devices in self.service.p115_account_state()["devices"]:
+            self.assertIn("key", devices)
+            self.assertIn("label", devices)
+        with self.assertRaises(ServiceError):
+            self.service.start_p115_qr("not-a-device")
+        with self.assertRaises(ServiceError):
+            self.service.poll_p115_qr("not-a-session")
+
+        with patch(
+            "app.service.p115_auth.create_qr_login", return_value=self._start_qr()
+        ), patch("app.service.time.time", side_effect=[1000.0, 1500.0]):
+            started = self.service.start_p115_qr("android")
+            expired = self.service.poll_p115_qr(started["session_id"])
+        self.assertEqual(expired["status"], "expired")
+
+    def test_logout_without_account_is_harmless(self) -> None:
+        state = self.service.logout_p115_account()
+        self.assertFalse(state["logged_in"])
+        self.assertEqual(self.service.p115_cookies(), "")
+
+
+if __name__ == "__main__":
+    unittest.main()

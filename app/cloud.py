@@ -411,7 +411,7 @@ def _new_p115_client(cookies: str):
 def list_p115_entries(library: dict) -> list[dict]:
     cookies = str(library.get("source_password") or "").strip()
     if not cookies:
-        raise SourceError("请先填写 115 Cookies")
+        raise SourceError("请先在左侧「账号登陆」中扫码登录 115 账号")
     root_path = normalize_source_path(library.get("source_path"))
     _, get_id, iter_files = _load_p115client()
     client = _new_p115_client(cookies)
@@ -469,7 +469,7 @@ def list_p115_entries(library: dict) -> list[dict]:
 def resolve_p115_download_url(library: dict, pickcode: str, user_agent: str = "") -> str:
     cookies = str(library.get("source_password") or "").strip()
     if not cookies:
-        raise SourceError("媒体库缺少 115 Cookies")
+        raise SourceError("缺少 115 登录凭据，请先在左侧「账号登陆」中登录")
     if not pickcode:
         raise SourceError("缺少 115 文件标识")
     client = _new_p115_client(cookies)

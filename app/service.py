@@ -14,6 +14,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import p115_auth
 from .cloud import SourceError, list_source_entries, validate_source_settings
 from .config import Config
 from .db import connect, init_db, parse_utc, utc_in, utc_now
@@ -86,6 +87,8 @@ class AppService:
         self._state_lock = threading.Lock()
         self._login_lock = threading.Lock()
         self._login_guard: dict[str, dict] = {}
+        self._p115_qr_lock = threading.Lock()
+        self._p115_qr_sessions: dict[str, dict] = {}
         self.active_library_id: int | None = None
         self.active_run_id: int | None = None
         self.stop_event = threading.Event()
@@ -380,6 +383,222 @@ class AppService:
                 _set_meta(conn, "gateway_public_url", normalized)
                 logger.info("播放网关地址自动识别为：%s", normalized)
 
+    # ------------------------------------------------------------------ 115 account
+
+    @staticmethod
+    def _p115_cookies_from_conn(conn: sqlite3.Connection) -> str:
+        row = conn.execute("SELECT cookies FROM p115_account WHERE id = 1").fetchone()
+        return str(row["cookies"]) if row and row["cookies"] else ""
+
+    def _p115_account_exists(self) -> bool:
+        with self.db() as conn:
+            return (
+                conn.execute("SELECT 1 FROM p115_account WHERE id = 1").fetchone()
+                is not None
+            )
+
+    def p115_cookies(self) -> str:
+        with self.db() as conn:
+            return self._p115_cookies_from_conn(conn)
+
+    def p115_account_state(self) -> dict:
+        with self.db() as conn:
+            row = conn.execute("SELECT * FROM p115_account WHERE id = 1").fetchone()
+            default_key = _meta(conn).get("p115_login_app") or p115_auth.DEFAULT_APP
+        devices = p115_auth.available_devices()
+        device_keys = {device["key"] for device in devices}
+        default_app = default_key if default_key in device_keys else p115_auth.DEFAULT_APP
+        if not row:
+            return {"logged_in": False, "devices": devices, "default_app": default_app}
+        app = row["app"] if row["app"] in device_keys else default_app
+        total = max(0, int(row["total_size"] or 0))
+        used = max(0, int(row["used_size"] or 0))
+        remaining = max(0, int(row["remaining_size"] or 0))
+        percent = round(used * 100 / total, 1) if total else 0.0
+        vip_level = max(0, int(row["vip_level"] or 0))
+        vip_forever = bool(row["vip_forever"])
+        return {
+            "logged_in": True,
+            "devices": devices,
+            "default_app": app,
+            "app": app,
+            "device_label": p115_auth.device_label(app),
+            "user_id": row["user_id"] or "",
+            "user_name": row["user_name"] or "115 用户",
+            "avatar": row["avatar"] or "",
+            "vip": {
+                "level": vip_level,
+                "name": row["vip_name"]
+                or p115_auth.vip_name(vip_level, vip_forever),
+                "is_vip": bool(vip_level > 0 or vip_forever),
+                "forever": vip_forever,
+                "expire": max(0, int(row["vip_expire"] or 0)),
+                "expire_text": p115_auth.vip_expire_text(
+                    int(row["vip_expire"] or 0), vip_forever
+                ),
+            },
+            "capacity": {
+                "total": total,
+                "used": used,
+                "remaining": remaining,
+                "used_percent": min(100.0, percent),
+                "total_text": p115_auth.format_bytes(total),
+                "used_text": p115_auth.format_bytes(used),
+                "remaining_text": p115_auth.format_bytes(remaining),
+            },
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
+
+    def _save_p115_account(self, cookies: str, app: str, profile: dict) -> dict:
+        normalized = p115_auth.finalize_profile(profile)
+        now = utc_now()
+        with self.db() as conn:
+            existing = conn.execute(
+                "SELECT created_at FROM p115_account WHERE id = 1"
+            ).fetchone()
+            created_at = existing["created_at"] if existing else now
+            conn.execute(
+                "INSERT INTO p115_account (id, cookies, app, user_id, user_name, avatar, "
+                "vip_level, vip_name, vip_expire, vip_forever, total_size, used_size, "
+                "remaining_size, profile_json, created_at, updated_at) "
+                "VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(id) DO UPDATE SET cookies = excluded.cookies, app = excluded.app, "
+                "user_id = excluded.user_id, user_name = excluded.user_name, "
+                "avatar = excluded.avatar, vip_level = excluded.vip_level, "
+                "vip_name = excluded.vip_name, vip_expire = excluded.vip_expire, "
+                "vip_forever = excluded.vip_forever, total_size = excluded.total_size, "
+                "used_size = excluded.used_size, remaining_size = excluded.remaining_size, "
+                "profile_json = excluded.profile_json, updated_at = excluded.updated_at",
+                (
+                    cookies,
+                    app or p115_auth.DEFAULT_APP,
+                    normalized.get("user_id", ""),
+                    normalized.get("user_name", ""),
+                    normalized.get("avatar", ""),
+                    normalized.get("vip_level", 0),
+                    normalized.get("vip_name", ""),
+                    normalized.get("vip_expire", 0),
+                    int(bool(normalized.get("vip_forever"))),
+                    normalized.get("total_size", 0),
+                    normalized.get("used_size", 0),
+                    normalized.get("remaining_size", 0),
+                    json.dumps(normalized, ensure_ascii=False),
+                    created_at,
+                    now,
+                ),
+            )
+            _set_meta(conn, "p115_login_app", app or p115_auth.DEFAULT_APP)
+        return self.p115_account_state()
+
+    def start_p115_qr(self, app: object) -> dict:
+        try:
+            app = p115_auth.validate_app(app)
+        except p115_auth.P115AuthError as exc:
+            raise ServiceError(str(exc)) from exc
+        try:
+            login = p115_auth.create_qr_login(app)
+        except p115_auth.P115AuthError as exc:
+            raise ServiceError(str(exc), 502, "p115_login_failed") from exc
+        session_id = uuid.uuid4().hex
+        now = time.time()
+        with self._p115_qr_lock:
+            self._p115_qr_sessions = {
+                key: value
+                for key, value in self._p115_qr_sessions.items()
+                if now - value["created_at"] < 600
+            }
+            self._p115_qr_sessions[session_id] = {
+                "uid": login["uid"],
+                "time": login["time"],
+                "sign": login["sign"],
+                "app": app,
+                "created_at": now,
+            }
+        with self.db() as conn:
+            _set_meta(conn, "p115_login_app", app)
+        return {
+            "session_id": session_id,
+            "image": login["image"],
+            "app": app,
+            "device_label": p115_auth.device_label(app),
+            "expires_in": int(login.get("expires_in") or 300),
+        }
+
+    def poll_p115_qr(self, session_id: str) -> dict:
+        if not re.fullmatch(r"[a-f0-9]{32}", str(session_id or "")):
+            raise ServiceError("二维码会话无效，请重新生成", 404, "qr_not_found")
+        now = time.time()
+        with self._p115_qr_lock:
+            session = self._p115_qr_sessions.get(session_id)
+            if not session:
+                raise ServiceError("二维码会话已失效，请重新生成", 404, "qr_not_found")
+            if now - session["created_at"] > 360:
+                self._p115_qr_sessions.pop(session_id, None)
+                return {"status": "expired", "message": "二维码已过期，请重新生成"}
+            session = dict(session)
+        try:
+            result = p115_auth.poll_qr_login(
+                session["uid"], session["time"], session["sign"]
+            )
+        except p115_auth.P115AuthError as exc:
+            raise ServiceError(str(exc), 502, "p115_poll_failed") from exc
+        status = str(result.get("status") or "waiting")
+        message = str(result.get("message") or "")
+        if status in {"expired", "canceled"}:
+            with self._p115_qr_lock:
+                self._p115_qr_sessions.pop(session_id, None)
+            return {"status": status, "message": message}
+        if status != "confirmed":
+            return {"status": status, "message": message}
+        with self._p115_qr_lock:
+            if not self._p115_qr_sessions.pop(session_id, None):
+                raise ServiceError("二维码会话已失效，请重新生成", 404, "qr_not_found")
+        try:
+            login = p115_auth.exchange_qr_login(session["uid"], session["app"])
+            profile = p115_auth.fetch_profile(
+                login["cookies"], fallback=login.get("profile") or {}
+            )
+        except p115_auth.P115AuthError as exc:
+            raise ServiceError(str(exc), 502, "p115_login_failed") from exc
+        account = self._save_p115_account(
+            login["cookies"], session["app"], profile
+        )
+        return {"status": "logged_in", "message": "115 账号登录成功", "account": account}
+
+    def refresh_p115_account(self) -> dict:
+        with self.db() as conn:
+            row = conn.execute("SELECT * FROM p115_account WHERE id = 1").fetchone()
+        if not row:
+            raise ServiceError("请先登录 115 账号", 409, "p115_not_logged_in")
+        try:
+            fallback = json.loads(row["profile_json"] or "{}")
+            if not isinstance(fallback, dict):
+                fallback = {}
+        except (TypeError, json.JSONDecodeError):
+            fallback = {}
+        try:
+            if not p115_auth.check_login(row["cookies"]):
+                raise ServiceError(
+                    "115 登录状态已失效，请重新扫码登录", 409, "p115_session_expired"
+                )
+            profile = p115_auth.fetch_profile(row["cookies"], fallback=fallback)
+        except p115_auth.P115AuthError as exc:
+            raise ServiceError(str(exc), 502, "p115_refresh_failed") from exc
+        return self._save_p115_account(
+            row["cookies"], row["app"] or p115_auth.DEFAULT_APP, profile
+        )
+
+    def logout_p115_account(self) -> dict:
+        with self._p115_qr_lock:
+            self._p115_qr_sessions.clear()
+        with self.db() as conn:
+            conn.execute("DELETE FROM p115_account WHERE id = 1")
+            conn.execute(
+                "UPDATE libraries SET source_password = '' WHERE source_type = 'p115'"
+            )
+        return self.p115_account_state()
+
     def update_settings(self, payload: dict) -> dict:
         with self.db() as conn:
             meta = _meta(conn)
@@ -576,8 +795,8 @@ class AppService:
             query_string = ""
             url_mode = "gateway"
             source_password = " ".join(source_password.split())
-            if not source_password:
-                raise ServiceError("请填写 115 Cookies")
+            if not source_password and not self._p115_account_exists():
+                raise ServiceError("请先在左侧「账号登陆」中扫码登录 115 账号")
         elif url_mode not in {"direct", "gateway"}:
             raise ServiceError("链接模式有误")
 
@@ -821,6 +1040,14 @@ class AppService:
                     ).fetchall()
                 ]
                 gateway_public_url = _meta(conn).get("gateway_public_url", "")
+                p115_cookies = (
+                    self._p115_cookies_from_conn(conn)
+                    if library["source_type"] == "p115"
+                    else ""
+                )
+
+            if p115_cookies:
+                library["source_password"] = p115_cookies
 
             entries = list_source_entries(library)
             discovered = [entry["path"] for entry in entries]

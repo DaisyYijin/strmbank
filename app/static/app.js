@@ -7,6 +7,7 @@
   const VIEW_META = {
     dashboard: { title: "概览", subtitle: "媒体库状态、生成任务与影栈运行情况" },
     libraries: { title: "媒体库", subtitle: "管理网盘来源、STRM 输出位置与链接模式" },
+    p115: { title: "账号登陆", subtitle: "扫码登录 115 网盘，查看会员与存储容量" },
     runs: { title: "任务记录", subtitle: "每一次正式生成与试运行都有迹可循" },
     settings: { title: "设置", subtitle: "品牌 Logo、管理员安全与目录映射" },
   };
@@ -66,6 +67,8 @@
     chevronRight: '<path d="m9 6 6 6-6 6"/>',
     sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>',
     moon: '<path d="M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5 8.5 8.5 0 1 0 20.5 14.2Z"/>',
+    user: '<path d="M20 21a8 8 0 0 0-16 0"/><circle cx="12" cy="8" r="4"/>',
+    qrCode: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v2M14 20h3M20 20h1"/>',
   };
 
   const state = {
@@ -82,6 +85,11 @@
     libraries: [],
     runs: [],
     librarySearch: "",
+    p115: null,
+    p115Qr: null,
+    p115QrTimer: null,
+    p115QrPolling: false,
+    p115LoggedIn: false,
     modal: null,
     lastFocus: null,
     watchedRuns: new Set(),
@@ -499,6 +507,7 @@
     const is115 = sourceType === "p115";
     const isWebdav = sourceType === "webdav";
     const gatewayKnown = Boolean(state.settings?.gateway_public_url);
+    const p115Ready = Boolean(state.p115LoggedIn);
     const title = editing ? "编辑媒体库" : "新建媒体库";
     const interval = Number(lib.interval_minutes ?? 0);
     return `<div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="modal-title">
@@ -532,12 +541,12 @@
                   <input type="radio" name="source_type" value="p115" ${is115 ? "checked" : ""}>
                   <span class="mode-card">
                     <span class="mode-icon">${icon("key", 16)}</span>
-                    <span><strong>115 网盘</strong><small>Cookies 扫描，6086 播放时实时换链</small></span>
+                    <span><strong>115 网盘</strong><small>账号登录，6086 播放时实时换链</small></span>
                   </span>
                 </label>
               </div>
             </div>
-            <div class="inline-note spaced" id="lib-p115-note" ${is115 ? "" : "hidden"}>${icon("info", 15)}<span>115 网盘固定通过 6086 播放网关实时换取下载链接。网关地址已根据后台访问地址自动识别，请确保播放器能访问该 6086 地址。</span></div>
+            <div class="inline-note spaced" id="lib-p115-note" ${is115 ? "" : "hidden"}>${icon("info", 15)}<span>115 媒体库会自动使用左侧「账号登陆」中的 115 账号，并固定通过 6086 播放网关换链。${p115Ready ? "" : " 当前尚未登录 115 账号，请先到左侧「账号登陆」扫码登录。"}</span></div>
             <div class="field" id="lib-url-mode-field" ${is115 ? "hidden" : ""}>
               <label>链接模式</label>
               <div class="mode-options">
@@ -573,7 +582,7 @@
               </div>
             </div>
             <span class="help" id="lib-source-help">${is115 ? "填写 115 网盘内要扫描的目录，从根目录开始的完整路径，例如 /电影/科幻。" : "OpenList 填服务根地址（如 http://IP:5244）与存储路径（如 /aliyun/Movies）；WebDAV 填 WebDAV 根地址（如 http://IP:5244/dav）与目录路径（如 /Movies）。"}</span>
-            <div class="form-grid two ${is115 ? "single" : ""}" id="lib-cred-grid">
+            <div class="form-grid two ${is115 ? "single" : ""}" id="lib-cred-grid" ${is115 ? "hidden" : ""}>
               <div class="field" id="lib-source-user-field" ${is115 ? "hidden" : ""}>
                 <label for="lib-source-user">来源用户名 <span class="optional">可选</span></label>
                 <input id="lib-source-user" name="source_username" type="text" value="${esc(lib.source_username)}" maxlength="128" placeholder="OpenList 或 WebDAV 用户名" spellcheck="false" autocomplete="off">
@@ -586,7 +595,7 @@
                 </div>
               </div>
             </div>
-            <span class="help" id="lib-credential-help">${is115 ? "粘贴浏览器请求中的 115 Cookies，至少包含 UID、CID、KID、SEID 等字段。保存后接口不会返回明文；更换来源类型时需要重新填写凭据。" : "OpenList 可填写用户名和密码，或让用户名留空、在密码栏填写 API Token。WebDAV 填写 Basic Auth 用户名和密码。无需认证时都留空。"}</span>
+            <span class="help" id="lib-credential-help" ${is115 ? "hidden" : ""}>${is115 ? "" : "OpenList 可填写用户名和密码，或让用户名留空、在密码栏填写 API Token。WebDAV 填写 Basic Auth 用户名和密码。无需认证时都留空。"}</span>
             <div class="field">
               <label for="lib-output">STRM 输出目录（容器内）</label>
               <input id="lib-output" name="output_dir" type="text" value="${esc(lib.output_dir)}" placeholder="/app/media/Movies" spellcheck="false" autocomplete="off">
@@ -621,7 +630,7 @@
             </div>
             <div class="toggle-group">
               ${
-                lib.source_password_set
+                lib.source_password_set && !is115
                   ? `<label class="toggle-row">
                 <span class="toggle-copy"><strong>清除已保存的来源凭据</strong><small>开启后，本次保存会清空已保存的密码、Token 或 Cookies。</small></span>
                 <input type="checkbox" name="clear_source_password">
@@ -671,6 +680,8 @@
     setHidden("lib-source-url-field", is115);
     setHidden("lib-source-user-field", is115);
     setHidden("lib-secret-optional", is115);
+    setHidden("lib-cred-grid", is115);
+    setHidden("lib-credential-help", is115);
     document.getElementById("lib-source-grid")?.classList.toggle("single", is115);
     document.getElementById("lib-cred-grid")?.classList.toggle("single", is115);
 
@@ -690,7 +701,7 @@
     if (secretLabel) secretLabel.textContent = is115 ? "115 Cookies" : "密码 / Token";
     if (credentialHelp) {
       credentialHelp.textContent = is115
-        ? "粘贴浏览器请求中的 115 Cookies，至少包含 UID、CID、KID、SEID 等字段。保存后接口不会返回明文；更换来源类型时需要重新填写凭据。"
+        ? "115 媒体库使用「账号登陆」中的 115 账号，无需填写 Cookies。"
         : "OpenList 可填写用户名和密码，或让用户名留空、在密码栏填写 API Token。WebDAV 填写 Basic Auth 用户名和密码。无需认证时都留空。";
     }
     if (passwordInput) {
@@ -755,9 +766,9 @@
       <div class="auth-copy">
         <span class="eyebrow">115 CLOUD · STRM LIBRARY</span>
         <h1>把 115 网盘，<span>整理成一座可播放的影栈。</span></h1>
-        <p>专为 115 网盘打造的 STRM 媒体库工具。使用 Cookies 直接扫描目录，播放时经 6086 网关实时换链。</p>
+        <p>专为 115 网盘打造的 STRM 媒体库工具。扫码登录 115 账号，直接扫描目录，播放时经 6086 网关实时换链。</p>
         <ul class="feature-list">
-          <li><span class="feature-icon">${icon("layers", 17)}</span><span>使用 115 Cookies 直接扫描网盘目录，批量生成 STRM</span></li>
+          <li><span class="feature-icon">${icon("layers", 17)}</span><span>扫码登录 115 账号，直接扫描网盘目录并批量生成 STRM</span></li>
           <li><span class="feature-icon">${icon("globe", 17)}</span><span>播放时通过 6086 实时换取下载链接，避免直链过期</span></li>
           <li><span class="feature-icon">${icon("shield", 17)}</span><span>自托管数据，容器重建后配置依旧保留</span></li>
         </ul>
@@ -837,6 +848,7 @@
     const items = [
       ["dashboard", "dashboard", "概览"],
       ["libraries", "film", "媒体库"],
+      ["p115", "user", "账号登陆"],
       ["runs", "pulse", "任务记录"],
       ["settings", "sliders", "设置"],
     ];
@@ -911,6 +923,7 @@
     if (state.loadingView) return loadingPanelHtml("正在加载…");
     if (state.loadError) return errorPanelHtml(state.loadError);
     if (state.view === "libraries") return librariesViewHtml();
+    if (state.view === "p115") return p115ViewHtml();
     if (state.view === "runs") return runsViewHtml();
     if (state.view === "settings") return settingsViewHtml();
     return dashboardViewHtml();
@@ -989,7 +1002,7 @@
       : emptyStateHtml({
           iconName: "film",
           title: "还没有媒体库",
-          text: "添加一个 115 媒体库并粘贴 Cookies，就能开始生成 STRM。",
+          text: "先在「账号登陆」扫码登录 115，再添加一个媒体库，就能开始生成 STRM。",
           compact: true,
           actions: `<button class="btn btn-primary btn-sm" type="button" data-action="new-library">${icon("plus", 15)}新建媒体库</button>`,
         });
@@ -1005,7 +1018,7 @@
         <div class="hero-copy">
           <span class="eyebrow">${esc(greetingLabel())}，${esc(state.user?.username || "管理员")}</span>
           <h2>把云端媒体，变成<span>可播放的 STRM 影栈。</span></h2>
-          <p>使用 115 Cookies 扫描网盘目录，播放时经 6086 网关实时换取下载链接。每一次生成都会留下记录。</p>
+          <p>使用已登录的 115 账号扫描网盘目录，播放时经 6086 网关实时换取下载链接。每一次生成都会留下记录。</p>
           <div class="hero-actions">
             <button class="btn btn-primary" type="button" data-action="new-library">${icon("plus", 17)}新建媒体库</button>
             <a class="btn btn-secondary" href="#/runs">查看任务记录 ${icon("arrowRight", 16)}</a>
@@ -1131,7 +1144,7 @@
       return `<section class="panel empty-state">
         <span class="empty-icon">${icon("film", 26)}</span>
         <h3>从第一个媒体库开始</h3>
-        <p>填写 115 来源路径与 Cookies，影栈会直接扫描网盘并生成 STRM。</p>
+        <p>填写 115 来源路径，影栈会使用已登录的 115 账号直接扫描网盘并生成 STRM。</p>
         <div class="empty-actions"><button class="btn btn-primary" type="button" data-action="new-library">${icon("plus", 16)}新建媒体库</button></div>
       </section>`;
     }
@@ -1290,6 +1303,283 @@
     </div>`;
   }
 
+  // ------------------------------------------------------------------ 115 account
+
+  function p115QrMeta(status) {
+    if (status === "scanned") return { tone: "info", label: "已扫码" };
+    if (status === "expired") return { tone: "warning", label: "已过期" };
+    if (status === "canceled") return { tone: "warning", label: "已取消" };
+    if (status === "error") return { tone: "danger", label: "登录失败" };
+    return { tone: "muted", label: "等待扫码" };
+  }
+
+  function p115AvatarHtml(account) {
+    const name = account.user_name || "115 用户";
+    const initial = Array.from(name)[0] || "1";
+    const image = account.avatar
+      ? `<img class="p115-avatar-img" src="${esc(account.avatar)}" alt="" referrerpolicy="no-referrer">`
+      : "";
+    return `<div class="p115-avatar" aria-hidden="true"><span>${esc(initial)}</span>${image}</div>`;
+  }
+
+  function p115LoginCardHtml(account) {
+    const qr = state.p115Qr;
+    const selectedApp = qr?.app || account.default_app || "android";
+    const devices = Array.isArray(account.devices) ? account.devices : [];
+    const options = devices
+      .map(
+        (device) =>
+          `<option value="${esc(device.key)}" ${device.key === selectedApp ? "selected" : ""}>${esc(device.label)}</option>`
+      )
+      .join("");
+    const meta = qr ? p115QrMeta(qr.status) : null;
+    const qrBlock = qr
+      ? `<div class="p115-qr-panel">
+          <div class="p115-qr-image"><img src="${esc(qr.image)}" alt="115 登录二维码"></div>
+          <div class="p115-qr-copy">
+            <span class="badge badge-${meta.tone}">${esc(meta.label)}</span>
+            <h3>${qr.status === "scanned" ? "请在手机上确认登录" : qr.status === "waiting" ? "请使用 115 App 扫码" : "当前二维码已失效"}</h3>
+            <p>${esc(qr.message || meta.label)}</p>
+            <p class="help">二维码有效期约 5 分钟。登录完成后页面会自动刷新账号信息。</p>
+            <div class="inline-actions">
+              <button class="btn btn-secondary btn-sm" type="button" data-action="cancel-p115-qr">${icon("x", 15)}取消登录</button>
+            </div>
+          </div>
+        </div>`
+      : `<div class="p115-qr-placeholder">
+          <span class="empty-icon">${icon("qrCode", 30)}</span>
+          <h3>等待生成二维码</h3>
+          <p>选择登录设备后点击「生成登录二维码」。</p>
+        </div>`;
+    return `<section class="panel p115-card">
+      <div class="card-title-row">
+        <div class="card-title">
+          <span class="card-title-icon">${icon("qrCode", 19)}</span>
+          <div><h2>登录 115 账号</h2><p>选择登录设备，使用 115 App 扫码并确认登录。</p></div>
+        </div>
+      </div>
+      <form id="p115-qr-form" class="p115-login-form" novalidate>
+        <div class="field">
+          <label for="p115-app">登录设备</label>
+          <select id="p115-app" name="app">${options}</select>
+          <span class="help">扫描确认后，登录会话会绑定到所选设备。默认推荐「115生活_安卓端」。</span>
+        </div>
+        <button class="btn btn-primary" type="submit">${icon("qrCode", 17)}${qr ? "重新生成二维码" : "生成登录二维码"}</button>
+      </form>
+      ${qrBlock}
+    </section>`;
+  }
+
+  function p115GuideCardHtml() {
+    return `<section class="panel p115-card">
+      <div class="card-title-row">
+        <div class="card-title">
+          <span class="card-title-icon mint">${icon("shield", 19)}</span>
+          <div><h2>扫码登录说明</h2><p>登录一次后，所有 115 媒体库都会使用这个账号。</p></div>
+        </div>
+      </div>
+      <ol class="p115-steps">
+        <li><span class="p115-step-num">1</span><div><strong>选择登录设备</strong><p>可选网页端、安卓端、苹果端、电视端或小程序等。</p></div></li>
+        <li><span class="p115-step-num">2</span><div><strong>生成二维码</strong><p>点击按钮后，在手机上打开 115 App 的扫一扫。</p></div></li>
+        <li><span class="p115-step-num">3</span><div><strong>确认登录</strong><p>手机上确认后，页面会自动获取头像、会员和容量信息。</p></div></li>
+      </ol>
+      <div class="inline-note spaced">${icon("shield", 15)}<span>登录凭据只保存在本地 <code>config/strmbank.db</code>，接口不会把 Cookies 返回给浏览器。</span></div>
+    </section>`;
+  }
+
+  function p115ProfileCardsHtml(account) {
+    const vip = account.vip || {};
+    const capacity = account.capacity || {};
+    const percent = Math.max(0, Math.min(100, Number(capacity.used_percent || 0)));
+    const vipLabel = vip.name || "普通用户";
+    const expireText = vip.forever
+      ? "永久有效"
+      : vip.expire_text || (vip.is_vip ? "到期时间未获取" : "—");
+    const profile = `<section class="panel p115-card p115-profile-card">
+      <div class="p115-profile">
+        ${p115AvatarHtml(account)}
+        <div class="p115-profile-copy">
+          <span class="eyebrow">115 ACCOUNT</span>
+          <h2>${esc(account.user_name || "115 用户")}</h2>
+          <p class="p115-uid">UID ${esc(account.user_id || "—")} · ${esc(account.device_label || account.app || "115")}</p>
+          <div class="p115-badges">
+            <span class="badge badge-success">已登录</span>
+            <span class="badge ${vip.is_vip ? "badge-accent" : "badge-muted"}">${esc(vipLabel)}</span>
+            ${vip.is_vip && expireText && expireText !== "—" ? `<span class="badge badge-muted">${vip.forever ? "永久有效" : `到期 ${esc(expireText)}`}</span>` : ""}
+          </div>
+        </div>
+        <div class="p115-actions">
+          <button class="btn btn-secondary btn-sm" type="button" data-action="refresh-p115-account">${icon("refresh", 15)}刷新信息</button>
+          <button class="btn btn-ghost btn-sm btn-danger-ghost" type="button" data-action="logout-p115-account">${icon("logout", 15)}退出账号</button>
+        </div>
+      </div>
+      <div class="p115-info-grid">
+        <div><span>USER ID</span><strong>${esc(account.user_id || "—")}</strong></div>
+        <div><span>会员类型</span><strong>${esc(vipLabel)}</strong></div>
+        <div><span>会员到期</span><strong>${esc(expireText)}</strong></div>
+        <div><span>登录设备</span><strong>${esc(account.device_label || account.app || "—")}</strong></div>
+      </div>
+      <div class="inline-note spaced">${icon("info", 15)}<span>所有 115 媒体库会自动使用当前账号扫描与换链，不需要再单独粘贴 Cookies。需要切换账号时，退出后重新扫码即可。</span></div>
+    </section>`;
+    const capacityCard = `<section class="panel p115-card">
+      <div class="card-title-row">
+        <div class="card-title">
+          <span class="card-title-icon gold">${icon("database", 19)}</span>
+          <div><h2>存储容量</h2><p>115 网盘当前空间使用情况</p></div>
+        </div>
+      </div>
+      <div class="p115-capacity-head">
+        <strong>${esc(capacity.used_text || "0 B")}</strong>
+        <span>已用 / 共 ${esc(capacity.total_text || "0 B")}</span>
+      </div>
+      <progress class="p115-progress" max="100" value="${percent}" aria-label="115 空间使用率">${percent}%</progress>
+      <div class="p115-capacity-stats">
+        <div><span>已用</span><strong>${esc(capacity.used_text || "0 B")}</strong></div>
+        <div><span>剩余</span><strong>${esc(capacity.remaining_text || "0 B")}</strong></div>
+        <div><span>总容量</span><strong>${esc(capacity.total_text || "0 B")}</strong></div>
+      </div>
+      ${capacity.total ? "" : `<p class="help">容量数据尚未获取，点击「刷新信息」后重试。</p>`}
+    </section>`;
+    const ready = `<section class="panel p115-card span-2">
+      <div class="card-title-row">
+        <div class="card-title">
+          <span class="card-title-icon mint">${icon("check", 19)}</span>
+          <div><h2>115 账号已就绪</h2><p>现在可以直接新建 115 媒体库，扫描网盘并生成 STRM。</p></div>
+        </div>
+      </div>
+      <div class="p115-ready-row">
+        <div><span class="p115-step-num">1</span><span>在「媒体库」新建 115 媒体库</span></div>
+        <div><span class="p115-step-num">2</span><span>填写网盘内的来源路径</span></div>
+        <div><span class="p115-step-num">3</span><span>试运行后生成 STRM</span></div>
+        <a class="btn btn-secondary btn-sm" href="#/libraries">前往媒体库 ${icon("arrowRight", 15)}</a>
+      </div>
+    </section>`;
+    return `${profile}${capacityCard}${ready}`;
+  }
+
+  function p115ViewHtml() {
+    const account = state.p115;
+    if (!account) return loadingPanelHtml("正在读取 115 账号信息…");
+    if (!account.logged_in) {
+      return `<div class="p115-grid">${p115LoginCardHtml(account)}${p115GuideCardHtml()}</div>`;
+    }
+    return `<div class="p115-grid">${p115ProfileCardsHtml(account)}</div>`;
+  }
+
+  function stopP115Polling() {
+    if (state.p115QrTimer) {
+      window.clearTimeout(state.p115QrTimer);
+      state.p115QrTimer = null;
+    }
+    state.p115QrPolling = false;
+  }
+
+  function scheduleP115Polling(delay = 1500) {
+    if (!state.user || state.view !== "p115" || !state.p115Qr) return;
+    if (!["waiting", "scanned"].includes(state.p115Qr.status)) return;
+    if (state.p115QrTimer) window.clearTimeout(state.p115QrTimer);
+    state.p115QrTimer = window.setTimeout(pollP115Qr, delay);
+  }
+
+  async function pollP115Qr() {
+    state.p115QrTimer = null;
+    const qr = state.p115Qr;
+    if (!qr || state.p115QrPolling || state.view !== "p115" || !state.user) return;
+    state.p115QrPolling = true;
+    try {
+      const result = await api(`/api/p115/qrcode/${qr.session_id}`);
+      if (state.p115Qr !== qr) return;
+      if (result.status === "logged_in" && result.account) {
+        stopP115Polling();
+        state.p115Qr = null;
+        state.p115 = result.account;
+        state.p115LoggedIn = true;
+        showToast("115 账号登录成功", "success");
+        render();
+        return;
+      }
+      const nextStatus = result.status || "error";
+      const nextQr = { ...qr, status: nextStatus, message: result.message || qr.message || "" };
+      state.p115Qr = nextQr;
+      if (["waiting", "scanned"].includes(nextStatus)) {
+        if (nextStatus !== qr.status) render();
+        scheduleP115Polling(1500);
+        return;
+      }
+      render();
+    } catch (error) {
+      if (error.status === 401) return;
+      if (state.p115Qr === qr) {
+        state.p115Qr = { ...qr, status: "error", message: error.message };
+        render();
+      }
+    } finally {
+      state.p115QrPolling = false;
+    }
+  }
+
+  async function submitP115Qr(form) {
+    const button = form.querySelector('button[type="submit"]');
+    const app = form.elements.app ? form.elements.app.value : "android";
+    setButtonBusy(button, true, "正在生成…");
+    try {
+      const result = await api("/api/p115/qrcode", { method: "POST", body: { app } });
+      stopP115Polling();
+      state.p115Qr = {
+        ...result.qr,
+        status: "waiting",
+        message: "请使用 115 App 扫描二维码",
+      };
+      render();
+      scheduleP115Polling(1200);
+    } catch (error) {
+      if (error.status !== 401) {
+        showToast(error.message, "error");
+        setButtonBusy(button, false);
+      }
+    }
+  }
+
+  function cancelP115Qr() {
+    stopP115Polling();
+    state.p115Qr = null;
+    render();
+  }
+
+  async function refreshP115Account(button) {
+    setButtonBusy(button, true, "");
+    try {
+      const result = await api("/api/p115/refresh", { method: "POST" });
+      state.p115 = result.account;
+      state.p115LoggedIn = Boolean(result.account?.logged_in);
+      showToast("115 账号信息已刷新", "success");
+      render();
+    } catch (error) {
+      if (error.status !== 401) {
+        showToast(error.message, "error");
+        setButtonBusy(button, false);
+      }
+    }
+  }
+
+  function confirmP115Logout() {
+    openConfirm({
+      title: "退出 115 账号",
+      html: `退出后，115 媒体库扫描和 6086 播放网关换链会暂停，已生成的 <code>.strm</code> 文件仍会保留。之后可以重新扫码登录。`,
+      confirmLabel: "退出 115 账号",
+      danger: true,
+      onConfirm: async () => {
+        stopP115Polling();
+        const result = await api("/api/p115/logout", { method: "POST" });
+        state.p115Qr = null;
+        state.p115 = result.account;
+        state.p115LoggedIn = Boolean(result.account?.logged_in);
+        showToast("已退出 115 账号", "info");
+        render();
+      },
+    });
+  }
+
   // ------------------------------------------------------------------ view data
 
   async function loadViewData(view) {
@@ -1300,7 +1590,16 @@
     } else if (view === "libraries") {
       const data = await api("/api/libraries");
       state.libraries = data.libraries || [];
+      state.p115LoggedIn = Boolean(data.p115_logged_in);
       if (data.active_run_id) watchRun(data.active_run_id);
+    } else if (view === "p115") {
+      const data = await api("/api/p115/account");
+      state.p115 = data.account;
+      state.p115LoggedIn = Boolean(data.account?.logged_in);
+      if (state.p115LoggedIn) {
+        stopP115Polling();
+        state.p115Qr = null;
+      }
     } else if (view === "runs") {
       const data = await api("/api/runs?limit=100");
       state.runs = data.runs || [];
@@ -1316,6 +1615,10 @@
     const token = ++state.loadToken;
     state.view = view;
     state.loadError = null;
+    if (view !== "p115" && state.p115Qr) {
+      stopP115Polling();
+      state.p115Qr = null;
+    }
     if (showLoader) {
       state.loadingView = true;
       render();
@@ -1527,6 +1830,7 @@
       /* The local session is cleared even when the request races an expired session. */
     }
     stopPolling();
+    stopP115Polling();
     state.watchedRuns = new Set();
     state.user = null;
     state.csrf = null;
@@ -1538,6 +1842,9 @@
     state.dashboard = null;
     state.libraries = [];
     state.runs = [];
+    state.p115 = null;
+    state.p115Qr = null;
+    state.p115LoggedIn = false;
     if (state.boot) state.boot.initialized = true;
     history.replaceState(null, "", location.pathname);
     render();
@@ -1589,8 +1896,8 @@
       source_url: is115 ? "" : elements.source_url.value.trim(),
       source_path: elements.source_path.value.trim(),
       source_username: is115 ? "" : elements.source_username.value.trim(),
-      source_password: enteredSecret,
-      clear_source_password: clearChecked && !enteredSecret,
+      source_password: is115 ? "" : enteredSecret,
+      clear_source_password: is115 ? false : clearChecked && !enteredSecret,
       output_dir: elements.output_dir.value.trim(),
       base_url: is115 ? "" : elements.base_url.value.trim(),
       query_string: is115 ? "" : elements.query_string.value.trim(),
@@ -1606,11 +1913,8 @@
     if (!payload.output_dir) return setFormError("library-form-error", "请填写 STRM 输出目录");
     if (is115) {
       if (!payload.source_path) return setFormError("library-form-error", "请填写 115 来源路径");
-      const keepSavedCookies = Boolean(
-        editing && editing.source_type === "p115" && editing.source_password_set
-      );
-      if (!enteredSecret && (!keepSavedCookies || clearChecked)) {
-        return setFormError("library-form-error", "请填写 115 Cookies");
+      if (!editing && !state.p115LoggedIn) {
+        return setFormError("library-form-error", "请先在左侧「账号登陆」中扫码登录 115 账号");
       }
     } else {
       if (!payload.source_url) return setFormError("library-form-error", "请填写来源服务地址");
@@ -1832,6 +2136,15 @@
       case "refresh-view":
         await refreshCurrentView(true);
         break;
+      case "refresh-p115-account":
+        await refreshP115Account(actionEl);
+        break;
+      case "logout-p115-account":
+        confirmP115Logout();
+        break;
+      case "cancel-p115-qr":
+        cancelP115Qr();
+        break;
       case "retry-boot":
         state.bootError = null;
         state.boot = null;
@@ -1868,6 +2181,7 @@
     else if (form.id === "setup-form") await submitSetup(form);
     else if (form.id === "library-form") await submitLibrary(form);
     else if (form.id === "password-form") await submitPassword(form);
+    else if (form.id === "p115-qr-form") await submitP115Qr(form);
   });
 
   document.addEventListener("input", (event) => {
@@ -1925,7 +2239,7 @@
   window.addEventListener("hashchange", () => {
     if (!state.user) return;
     const raw = location.hash;
-    if (raw && !/^#\/(dashboard|libraries|runs|settings)$/.test(raw)) {
+    if (raw && !/^#\/(dashboard|libraries|p115|runs|settings)$/.test(raw)) {
       history.replaceState(null, "", "#/dashboard");
     }
     const next = viewFromHash();
@@ -1933,8 +2247,19 @@
     loadAndRender(next, true);
   });
 
+  window.addEventListener(
+    "error",
+    (event) => {
+      const target = event.target;
+      if (target instanceof HTMLImageElement && target.classList.contains("p115-avatar-img")) {
+        target.classList.add("is-broken");
+      }
+    },
+    true
+  );
+
   function viewFromHash() {
-    const match = /^#\/([a-z]+)\/?$/.exec(location.hash || "");
+    const match = /^#\/([a-z0-9]+)\/?$/.exec(location.hash || "");
     return match && VIEW_META[match[1]] ? match[1] : "dashboard";
   }
 
