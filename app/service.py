@@ -1591,6 +1591,10 @@ class AppService:
             "last_run": last_run,
             "variables": organizer.TEMPLATE_VARIABLES,
             "library_root": str(sync_row["source_path"] or "") if sync_row else "",
+            "defaults": {
+                "category_yaml": organizer.DEFAULT_CATEGORY_YAML,
+                "wash_yaml": organizer.DEFAULT_WASH_YAML,
+            },
         }
 
     def update_organizer(self, payload: dict) -> dict:

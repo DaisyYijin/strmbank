@@ -2722,6 +2722,14 @@ code.inline {
   color: var(--muted);
 }
 
+.yaml-editor {
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.7;
+  tab-size: 2;
+  white-space: pre;
+}
+
 .rule-doc section + section {
   margin-top: 18px;
 }

@@ -23,6 +23,45 @@ class OrganizerError(Exception):
     """A local media organizing operation failed."""
 
 
+DEFAULT_CATEGORY_YAML = """movie:
+  动画电影:
+    genre_ids: '16'
+  华语电影:
+    original_language: 'zh,cn,bo,za'
+  外语电影:
+
+tv:
+  国漫:
+    genre_ids: '16'
+    origin_country: 'CN,TW,HK'
+  日番:
+    genre_ids: '16'
+    origin_country: 'JP'
+  纪录片:
+    genre_ids: '99'
+  儿童:
+    genre_ids: '10762'
+  综艺:
+    genre_ids: '10764,10767'
+  国产剧:
+    origin_country: 'CN,TW,HK'
+  欧美剧:
+    origin_country: 'US,FR,GB,DE,ES,IT,NL,PT,RU,UK'
+  日韩剧:
+    origin_country: 'JP,KP,KR,TH,IN,SG'
+  未分类:
+"""
+
+DEFAULT_WASH_YAML = """默认洗版:
+  mode: replace
+  prefer:
+    max_pix: max
+    dv: prefer
+    size: small
+  old_version_target: existing
+"""
+
+
 DEFAULT_ORGANIZER_CONFIG = {
     "directories": {
         "storage": "p115",
@@ -42,19 +81,11 @@ DEFAULT_ORGANIZER_CONFIG = {
         "tv_file": "{title}<.{en_title.replace('.', ' ')}>.{season_episode}<.{resource_pix}><.{fps}><.{resource_version}><.{resource_source}><.{resource_type}><.{resource_effect}><.{video_encode}><.{audio_encode}>{ext}",
     },
     "category": {
-        "rules": (
-            "电影/动画电影 | type=movie | genre=动画,动漫\n"
-            "电影/华语电影 | type=movie | lang=zh,cn\n"
-            "电影/外语电影 | type=movie | lang=en,ja,ko,fr,de,es,it,ru,pt,hi,th\n"
-            "电影/未分类 | type=movie\n"
-            "电视剧/国漫 | type=tv | genre=动画,动漫 | lang=zh,cn\n"
-            "电视剧/日番 | type=tv | genre=动画,动漫 | lang=ja\n"
-            "电视剧/国产剧 | type=tv | lang=zh,cn\n"
-            "电视剧/日韩剧 | type=tv | lang=ja,ko\n"
-            "电视剧/未分类 | type=tv"
-        ),
+        "yaml": DEFAULT_CATEGORY_YAML,
+        "rules": "",
     },
     "wash": {
+        "yaml": DEFAULT_WASH_YAML,
         "mode": "better",
         "prefer_resolution": "max",
         "tie_size": "small",
@@ -111,6 +142,27 @@ TEMPLATE_VARIABLES = {
     "ext": "扩展名，含点",
 }
 
+def _load_yaml_module():
+    try:
+        import yaml
+    except ImportError as exc:
+        raise ValueError("YAML 解析需要安装 PyYAML") from exc
+    return yaml
+
+
+def _legacy_wash_to_yaml(wash: dict) -> str:
+    mode = str(wash.get("mode") or "better")
+    max_pix = "1080p" if wash.get("prefer_resolution") == "1080p" else "max"
+    size = str(wash.get("tie_size") or "small")
+    return (
+        "默认洗版:\n"
+        f"  mode: {mode}\n"
+        "  prefer:\n"
+        f"    max_pix: {max_pix}\n"
+        f"    size: {size}\n"
+        "  old_version_target: existing\n"
+    )
+
 
 def load_organizer_config(raw: str | dict | None) -> dict:
     config = deepcopy(DEFAULT_ORGANIZER_CONFIG)
@@ -127,6 +179,16 @@ def load_organizer_config(raw: str | dict | None) -> dict:
             for key, item in value.items():
                 if key in config[section]:
                     config[section][key] = item
+    raw_category = raw.get("category")
+    if isinstance(raw_category, dict) and "yaml" not in raw_category and raw_category.get("rules"):
+        config["category"]["yaml"] = ""
+    raw_wash = raw.get("wash")
+    if (
+        isinstance(raw_wash, dict)
+        and "yaml" not in raw_wash
+        and any(key in raw_wash for key in ("mode", "prefer_resolution", "tie_size"))
+    ):
+        config["wash"]["yaml"] = _legacy_wash_to_yaml(raw_wash)
     if not isinstance(config["directories"].get("source_dirs"), list):
         config["directories"]["source_dirs"] = []
     return config
@@ -213,6 +275,316 @@ def parse_category_rules(text: object) -> list[dict]:
     return rules
 
 
+def _yaml_tokens(value: object) -> list[str]:
+    if isinstance(value, (list, tuple)):
+        raw_values = [str(item) for item in value]
+    else:
+        raw_values = str(value if value is not None else "").split(",")
+    tokens: list[str] = []
+    for raw in raw_values:
+        for token in str(raw).split(","):
+            token = token.strip()
+            if token:
+                tokens.append(token)
+    return tokens
+
+
+def _yaml_condition_tokens(key: str, value: object) -> list[str]:
+    tokens = _yaml_tokens(value)
+    if key == "genre_ids":
+        for token in tokens:
+            if not token.lstrip("!").strip().isdigit():
+                raise ValueError(f"genre_ids 需填写 TMDB 类型数字 ID：{token}")
+    if key in {"release_year", "year"}:
+        for token in tokens:
+            for part in token.lstrip("!").split("-"):
+                if part and not part.isdigit():
+                    raise ValueError(f"release_year 格式有误：{token}")
+    return tokens
+
+
+def parse_category_yaml(text: object) -> list[dict]:
+    source = str(text or "").strip()
+    if not source:
+        return []
+    yaml = _load_yaml_module()
+    try:
+        data = yaml.safe_load(source)
+    except Exception as exc:  # noqa: BLE001
+        raise ValueError(f"二级分类 YAML 格式有误：{exc}") from exc
+    if not isinstance(data, dict):
+        raise ValueError("二级分类 YAML 顶层需为 movie / tv 映射")
+    unknown_top = [str(key) for key in data if key not in {"movie", "tv"}]
+    if unknown_top:
+        raise ValueError("二级分类 YAML 顶层只支持 movie 和 tv")
+    rules: list[dict] = []
+    for media_type, prefix in (("movie", "电影"), ("tv", "电视剧")):
+        section = data.get(media_type)
+        if section is None:
+            continue
+        if not isinstance(section, dict):
+            raise ValueError(f"{media_type} 分类需为 YAML 映射")
+        for raw_name, raw_conditions in section.items():
+            name = _safe_category(str(raw_name))
+            category = name if name == prefix or name.startswith(prefix + "/") else f"{prefix}/{name}"
+            if raw_conditions is None:
+                conditions: dict[str, object] = {}
+            elif isinstance(raw_conditions, dict):
+                conditions = {}
+                for raw_key, raw_value in raw_conditions.items():
+                    key = str(raw_key).strip()
+                    aliases = {
+                        "lang": "original_language",
+                        "language": "original_language",
+                        "year": "release_year",
+                        "genre": "genres",
+                        "country": "origin_country",
+                        "countries": "origin_country",
+                    }
+                    key = aliases.get(key, key)
+                    if key not in {
+                        "genre_ids",
+                        "original_language",
+                        "origin_country",
+                        "production_countries",
+                        "release_year",
+                        "genres",
+                    }:
+                        raise ValueError(f"二级分类 YAML 不支持条件：{raw_key}")
+                    _yaml_condition_tokens(key, raw_value)
+                    conditions[key] = raw_value
+            else:
+                raise ValueError(f"分类「{raw_name}」的条件需为 YAML 映射")
+            rules.append(
+                {
+                    "media_type": media_type,
+                    "category": category,
+                    "conditions": conditions,
+                }
+            )
+    return rules
+
+
+def _yaml_value_matches(
+    item_values: set[str], spec: object, *, numeric: bool = False
+) -> bool:
+    raw_spec = str(spec).strip() if isinstance(spec, str) else None
+    if raw_spec and raw_spec.startswith("!"):
+        tokens = ["!" + token for token in _yaml_tokens(raw_spec[1:])]
+    else:
+        tokens = _yaml_condition_tokens("genre_ids" if numeric else "text", spec)
+    includes: set[str] = set()
+    excludes: set[str] = set()
+    for token in tokens:
+        target = excludes if token.startswith("!") else includes
+        value = token[1:] if token.startswith("!") else token
+        target.add(value.lower() if not numeric else str(int(value)))
+    normalized = {str(value).lower() for value in item_values}
+    if includes and not normalized.intersection(includes):
+        return False
+    if excludes and normalized.intersection(excludes):
+        return False
+    return True
+
+
+def _yaml_year_matches(year: object, spec: object) -> bool:
+    try:
+        item_year = int(year)
+    except (TypeError, ValueError):
+        return False
+    includes: list[tuple[int, int]] = []
+    excludes: list[tuple[int, int]] = []
+    raw_spec = str(spec).strip() if isinstance(spec, str) else None
+    if raw_spec and raw_spec.startswith("!"):
+        tokens = ["!" + token for token in _yaml_tokens(raw_spec[1:])]
+    else:
+        tokens = _yaml_tokens(spec)
+    for token in tokens:
+        target = excludes if token.startswith("!") else includes
+        value = token[1:] if token.startswith("!") else token
+        bounds = value.split("-", 1)
+        try:
+            start = int(bounds[0])
+            end = int(bounds[1]) if len(bounds) > 1 and bounds[1] else start
+        except ValueError:
+            continue
+        target.append((min(start, end), max(start, end)))
+    if includes and not any(start <= item_year <= end for start, end in includes):
+        return False
+    if excludes and any(start <= item_year <= end for start, end in excludes):
+        return False
+    return True
+
+
+def _select_category_yaml(item: dict, rules: list[dict]) -> str:
+    media_type = item.get("media_type") or "movie"
+    genre_ids = {
+        str(value) for value in item.get("genre_ids") or [] if str(value).isdigit()
+    }
+    genres = {str(value).lower() for value in item.get("genres") or []}
+    language = str(item.get("original_language") or "").strip().lower()
+    countries = {
+        str(value).upper()
+        for value in (item.get("origin_country") or []) + (item.get("production_countries") or [])
+        if value
+    }
+    for rule in rules:
+        if rule.get("media_type") != media_type:
+            continue
+        matched = True
+        for key, spec in (rule.get("conditions") or {}).items():
+            if key == "genre_ids":
+                ok = _yaml_value_matches(genre_ids, spec, numeric=True)
+            elif key == "original_language":
+                ok = _yaml_value_matches({language}, spec)
+            elif key in {"origin_country", "production_countries"}:
+                ok = _yaml_value_matches(countries, spec)
+            elif key in {"release_year", "year"}:
+                ok = _yaml_year_matches(item.get("year"), spec)
+            elif key in {"genres", "genre"}:
+                ok = _yaml_value_matches(genres, spec)
+            else:
+                ok = False
+            if not ok:
+                matched = False
+                break
+        if matched:
+            return rule["category"]
+    return "电影/未分类" if media_type == "movie" else "电视剧/未分类"
+
+
+def _legacy_wash_strategy(wash: dict) -> dict:
+    return {
+        "name": "默认洗版",
+        "mode": str(wash.get("mode") or "better"),
+        "media_type": "",
+        "categories": [],
+        "prefer_resolution": str(wash.get("prefer_resolution") or "max"),
+        "prefer_dv": "prefer",
+        "tie_size": str(wash.get("tie_size") or "any"),
+        "loser_dir": "existing",
+    }
+
+
+def parse_wash_yaml(text: object) -> list[dict]:
+    source = str(text or "").strip()
+    if not source:
+        return []
+    yaml = _load_yaml_module()
+    try:
+        data = yaml.safe_load(source)
+    except Exception as exc:  # noqa: BLE001
+        raise ValueError(f"洗版 YAML 格式有误：{exc}") from exc
+    if data is None:
+        return []
+    strategy_keys = {
+        "mode",
+        "prefer",
+        "media_type",
+        "category",
+        "old_version_target",
+        "priority_level",
+        "scope",
+    }
+    raw: list[tuple[str, object]] = []
+    if isinstance(data, list):
+        for index, item in enumerate(data, start=1):
+            if isinstance(item, dict):
+                raw.append((str(item.get("name") or f"策略 {index}"), item))
+    elif isinstance(data, dict):
+        if strategy_keys.intersection(data):
+            raw.append(("默认洗版", data))
+        else:
+            raw = [(str(name), body) for name, body in data.items()]
+    else:
+        raise ValueError("洗版 YAML 需为策略映射或策略列表")
+    strategies: list[dict] = []
+    for name, raw_body in raw:
+        if not isinstance(raw_body, dict):
+            raise ValueError(f"洗版策略「{name}」需为 YAML 映射")
+        if raw_body.get("priority_level"):
+            raise ValueError("洗版 YAML 当前支持 mode / prefer / old_version_target，priority_level 规则暂未启用")
+        mode_value = str(raw_body.get("mode") or "replace").strip().lower()
+        mode_map = {
+            "better": "better",
+            "replace": "better",
+            "always": "always",
+            "coexist": "coexist",
+            "skip": "skip",
+        }
+        if mode_value not in mode_map:
+            raise ValueError(f"洗版策略「{name}」的 mode 有误：{mode_value}")
+        media_type = str(raw_body.get("media_type") or "").strip().lower()
+        if media_type in {"all", "全部"}:
+            media_type = ""
+        if media_type not in {"", "movie", "tv"}:
+            raise ValueError(f"洗版策略「{name}」的 media_type 需为 movie 或 tv")
+        category_raw = raw_body.get("category") or ""
+        if isinstance(category_raw, (list, tuple)):
+            categories = [str(item).strip() for item in category_raw if str(item).strip()]
+        else:
+            categories = [item.strip() for item in str(category_raw).split(",") if item.strip()]
+        prefer = raw_body.get("prefer") or {}
+        if not isinstance(prefer, dict):
+            raise ValueError(f"洗版策略「{name}」的 prefer 需为 YAML 映射")
+        max_pix = str(prefer.get("max_pix") or "max").strip().lower()
+        if max_pix in {"1080p", "1080"}:
+            prefer_resolution = "1080p"
+        elif max_pix in {"", "max", "4k", "2160", "2160p"}:
+            prefer_resolution = "max"
+        else:
+            raise ValueError(f"洗版策略「{name}」的 prefer.max_pix 有误")
+        prefer_dv = str(prefer.get("dv") or "prefer").strip().lower()
+        if prefer_dv not in {"prefer", "any", "avoid"}:
+            raise ValueError(f"洗版策略「{name}」的 prefer.dv 有误")
+        tie_size = str(prefer.get("size") or "any").strip().lower()
+        if tie_size not in {"small", "large", "any", ""}:
+            raise ValueError(f"洗版策略「{name}」的 prefer.size 有误")
+        loser_dir = str(raw_body.get("old_version_target") or "existing").strip().lower()
+        if loser_dir not in {"existing", "redundant"}:
+            raise ValueError(
+                f"洗版策略「{name}」的 old_version_target 只支持 existing 或 redundant"
+            )
+        strategies.append(
+            {
+                "name": name,
+                "mode": mode_map[mode_value],
+                "media_type": media_type,
+                "categories": categories,
+                "prefer_resolution": prefer_resolution,
+                "prefer_dv": prefer_dv,
+                "tie_size": tie_size or "any",
+                "loser_dir": loser_dir,
+            }
+        )
+    if not strategies:
+        raise ValueError("洗版 YAML 至少需要一条策略")
+    return strategies
+
+
+def _select_wash_strategy(
+    strategies: list[dict], metadata: dict, category: str
+) -> dict:
+    media_type = metadata.get("media_type") or "movie"
+    segments = {part.strip() for part in str(category or "").split("/") if part.strip()}
+    for strategy in strategies:
+        if strategy.get("media_type") and strategy["media_type"] != media_type:
+            continue
+        wanted = strategy.get("categories") or []
+        if wanted and not any(
+            category == item
+            or category.startswith(item + "/")
+            or item in segments
+            for item in wanted
+        ):
+            continue
+        return strategy
+    for strategy in reversed(strategies):
+        if not strategy.get("media_type") and not strategy.get("categories"):
+            return strategy
+    return _legacy_wash_strategy({})
+
+
 def merge_organizer_config(current: dict | None, payload: object) -> dict:
     if not isinstance(payload, dict):
         raise ValueError("提交的数据格式有误")
@@ -286,17 +658,32 @@ def merge_organizer_config(current: dict | None, payload: object) -> dict:
                 )
     if "category" in payload:
         update = payload["category"]
-        if not isinstance(update, dict) or "rules" not in update:
+        if not isinstance(update, dict) or (
+            "yaml" not in update and "rules" not in update
+        ):
             raise ValueError("二级分类配置格式有误")
-        rules = str(update["rules"] or "").strip()
-        if rules:
-            parse_category_rules(rules)
-        config["category"]["rules"] = rules
+        if "yaml" in update:
+            yaml_text = str(update["yaml"] or "").strip()
+            if yaml_text:
+                parse_category_yaml(yaml_text)
+            config["category"]["yaml"] = yaml_text
+            config["category"]["rules"] = ""
+        else:
+            rules = str(update["rules"] or "").strip()
+            if rules:
+                parse_category_rules(rules)
+            config["category"]["rules"] = rules
+            config["category"]["yaml"] = ""
     if "wash" in payload:
         update = payload["wash"]
         if not isinstance(update, dict):
             raise ValueError("洗版策略格式有误")
         section = config["wash"]
+        if "yaml" in update:
+            yaml_text = str(update["yaml"] or "").strip()
+            if yaml_text:
+                parse_wash_yaml(yaml_text)
+            section["yaml"] = yaml_text
         if "mode" in update:
             mode = _clean_text(update["mode"], 32, "洗版模式")
             if mode not in {"better", "always", "coexist", "skip"}:
@@ -754,12 +1141,30 @@ def _tmdb_lookup(
         "year": year,
         "media_type": media_type,
         "genres": [genre for genre in genres if genre],
+        "genre_ids": [
+            int(genre_id)
+            for genre_id in result.get("genre_ids") or []
+            if str(genre_id).isdigit()
+        ],
         "original_language": str(result.get("original_language") or "").lower(),
         "origin_country": [
             str(country).upper()
             for country in result.get("origin_country") or []
             if country
         ],
+        "production_countries": [
+            str(
+                item.get("iso_3166_1")
+                if isinstance(item, dict)
+                else item
+            ).upper()
+            for item in result.get("production_countries") or []
+            if item
+        ],
+        "en_title": str(
+            result.get("original_title" if media_type == "movie" else "original_name")
+            or ""
+        ),
         "tmdb_id": str(result.get("id") or ""),
     }
 
@@ -922,7 +1327,13 @@ def _quality_score(filename: str, wash: dict) -> tuple[int, bool]:
         "dvdrip": 1,
         "cam": 0,
     }.get(info["source"], 0)
-    return res_rank * 100 + source_rank * 10 + (1 if info["dv"] else 0), info["dv"]
+    dv_bonus = 1 if info["dv"] else 0
+    prefer_dv = wash.get("prefer_dv") or "prefer"
+    if prefer_dv == "any":
+        dv_bonus = 0
+    elif prefer_dv == "avoid":
+        dv_bonus = -1 if info["dv"] else 0
+    return res_rank * 100 + source_rank * 10 + dv_bonus, info["dv"]
 
 
 def _decide_wash(
@@ -1090,9 +1501,24 @@ def run_organizer(
                 ):
                     video_files.append(path)
     video_files.sort(key=lambda item: str(item).lower())
-    rules = parse_category_rules((config.get("category") or {}).get("rules") or "")
+    category_config = config.get("category") or {}
+    category_yaml_text = str(category_config.get("yaml") or "").strip()
+    category_yaml_rules = (
+        parse_category_yaml(category_yaml_text) if category_yaml_text else []
+    )
+    rules = (
+        parse_category_rules(category_config.get("rules") or "")
+        if not category_yaml_rules
+        else []
+    )
     rename = config.get("rename") or {}
-    wash = config.get("wash") or {}
+    wash_config = config.get("wash") or {}
+    wash_yaml_text = str(wash_config.get("yaml") or "").strip()
+    wash_strategies = (
+        parse_wash_yaml(wash_yaml_text)
+        if wash_yaml_text
+        else [_legacy_wash_strategy(wash_config)]
+    )
     ai_config = config.get("ai") or {}
     tmdb_enabled = bool(str(settings.get("tmdb_api_key") or "").strip())
     genre_cache: dict[str, dict[int, str]] = {}
@@ -1197,8 +1623,13 @@ def run_organizer(
                             metadata.update(retry)
                             source_type = "tmdb"
             metadata["source_type"] = source_type
-            category = _select_category(metadata, rules)
+            category = (
+                _select_category_yaml(metadata, category_yaml_rules)
+                if category_yaml_rules
+                else _select_category(metadata, rules)
+            )
             metadata["category"] = category
+            wash = _select_wash_strategy(wash_strategies, metadata, category)
             title = str(metadata.get("title") or "").strip()
             if not title or title == "未识别" or (
                 metadata.get("media_type") == "tv" and not metadata.get("episode")
@@ -1228,7 +1659,9 @@ def run_organizer(
             new_score, _ = _quality_score(video.name, wash)
             new_size = video.stat().st_size
             identity = _media_identity(metadata)
-            loser_root = existing_root
+            loser_root = (
+                redundant_root if wash.get("loser_dir") == "redundant" else existing_root
+            )
             candidates: list[dict] = []
             if target.parent.is_dir():
                 for candidate in target.parent.iterdir():
@@ -1658,9 +2091,24 @@ def run_p115_organizer(
         library_by_identity.setdefault(identity, []).append(entry)
     existing_used = {entry["rel_path"] for entry in existing_entries}
     redundant_used = {entry["rel_path"] for entry in redundant_entries}
-    rules = parse_category_rules((config.get("category") or {}).get("rules") or "")
+    category_config = config.get("category") or {}
+    category_yaml_text = str(category_config.get("yaml") or "").strip()
+    category_yaml_rules = (
+        parse_category_yaml(category_yaml_text) if category_yaml_text else []
+    )
+    rules = (
+        parse_category_rules(category_config.get("rules") or "")
+        if not category_yaml_rules
+        else []
+    )
     rename = config.get("rename") or {}
-    wash = config.get("wash") or {}
+    wash_config = config.get("wash") or {}
+    wash_yaml_text = str(wash_config.get("yaml") or "").strip()
+    wash_strategies = (
+        parse_wash_yaml(wash_yaml_text)
+        if wash_yaml_text
+        else [_legacy_wash_strategy(wash_config)]
+    )
     ai_config = config.get("ai") or {}
     tmdb_enabled = bool(str(settings.get("tmdb_api_key") or "").strip())
     genre_cache: dict[str, dict[int, str]] = {}
@@ -1752,18 +2200,26 @@ def run_p115_organizer(
         if group:
             group[:] = [item for item in group if item is not entry]
 
-    def move_to_existing(entry: dict, sidecars: list[dict], relative: str, *, old: bool) -> str:
+    def move_to_loser(
+        entry: dict,
+        sidecars: list[dict],
+        relative: str,
+        *,
+        old: bool,
+        loser_root: str,
+    ) -> str:
+        used = redundant_used if loser_root == redundant_root else existing_used
         if old:
             old_rel = entry.get("rel_path") or relative
             old_name = entry.get("name") or ""
-            existing_rel = unique_rel(old_rel, existing_used)
-            dest = move_group(entry, sidecars, existing_root, existing_rel)
-            existing_used.add(existing_rel)
+            loser_rel = unique_rel(old_rel, used)
+            dest = move_group(entry, sidecars, loser_root, loser_rel)
+            used.add(loser_rel)
             remove_library_entry(entry, old_rel, old_name)
             return dest
-        existing_rel = unique_rel(relative, existing_used)
-        dest = move_group(entry, sidecars, existing_root, existing_rel)
-        existing_used.add(existing_rel)
+        loser_rel = unique_rel(relative, used)
+        dest = move_group(entry, sidecars, loser_root, loser_rel)
+        used.add(loser_rel)
         return dest
 
     for root in source_dirs:
@@ -1823,8 +2279,18 @@ def run_p115_organizer(
                         ).lower()
                         source_type = "ai"
                 metadata["source_type"] = source_type
-                category = _select_category(metadata, rules)
+                category = (
+                    _select_category_yaml(metadata, category_yaml_rules)
+                    if category_yaml_rules
+                    else _select_category(metadata, rules)
+                )
                 metadata["category"] = category
+                wash = _select_wash_strategy(wash_strategies, metadata, category)
+                loser_root = (
+                    redundant_root
+                    if wash.get("loser_dir") == "redundant"
+                    else existing_root
+                )
                 title = str(metadata.get("title") or "").strip()
                 if not title or title == "未识别" or (
                     metadata.get("media_type") == "tv" and not metadata.get("episode")
@@ -1872,8 +2338,14 @@ def run_p115_organizer(
                     old_sidecars = _cloud_sidecars(old_entry, library_entries)
                     if decision == "replace":
                         counts["replaced"] += 1
-                        # The old version moves to existing_dir, the new one enters the library.
-                        move_to_existing(old_entry, old_sidecars, old_entry.get("rel_path") or "", old=True)
+                        # The old version moves to the selected loser dir, the new one enters the library.
+                        move_to_loser(
+                            old_entry,
+                            old_sidecars,
+                            old_entry.get("rel_path") or "",
+                            old=True,
+                            loser_root=loser_root,
+                        )
                         library_entries = [item for item in library_entries if item is not old_entry]
                         library_rel = unique_rel(target_rel, set(library_by_rel))
                         dest = move_group(entry, sidecars, library, library_rel)
@@ -1882,11 +2354,23 @@ def run_p115_organizer(
                         add_item(entry, dest, "replace", metadata, "新版替换旧版，旧版已移入存在目录")
                     elif decision == "coexist":
                         counts["coexisting"] += 1
-                        dest = move_to_existing(entry, sidecars, target_rel, old=False)
+                        dest = move_to_loser(
+                            entry,
+                            sidecars,
+                            target_rel,
+                            old=False,
+                            loser_root=loser_root,
+                        )
                         add_item(entry, dest, "coexist", metadata, "媒体库已有同片，新增版本存入存在目录")
                     else:
                         counts["kept_existing"] += 1
-                        dest = move_to_existing(entry, sidecars, target_rel, old=False)
+                        dest = move_to_loser(
+                            entry,
+                            sidecars,
+                            target_rel,
+                            old=False,
+                            loser_root=loser_root,
+                        )
                         add_item(entry, dest, "skip", metadata, "媒体库已有更合适的版本，本次版本存入存在目录")
                     continue
                 counts["moved"] += 1

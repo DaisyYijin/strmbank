@@ -2593,8 +2593,18 @@
     target.dispatchEvent(new Event("input", { bubbles: true }));
   }
 
+  function resetOrganizerYaml(button) {
+    const kind = button.dataset.kind === "wash" ? "wash" : "category";
+    const target = document.getElementById(`organizer-${kind}-yaml`);
+    const defaults = state.organizer?.defaults || {};
+    if (!target) return;
+    target.value = kind === "wash" ? defaults.wash_yaml || "" : defaults.category_yaml || "";
+    target.focus();
+    target.dispatchEvent(new Event("input", { bubbles: true }));
+  }
 
-  function organizerRulesModalHtml(modal) {
+
+﻿  function organizerRulesModalHtml(modal) {
     const rule = modal.rule || "category";
     let title = "";
     let subtitle = "";
@@ -2611,27 +2621,52 @@
         <section><h3>规则与示例</h3><ul><li>电影和剧集分别有文件夹规则与文件规则；文件扩展名由 <code>{ext}</code> 输出。</li><li>模板会清理缺失变量留下的重复点、空括号和首尾分隔符，例如 <code>{title}.{year}</code> 在年份缺失时输出片名。</li><li>文件夹模板可以用 <code>/</code> 创建子目录；文件模板只填写文件名。</li><li>示例：<code>{title}.{year}</code> → <code>钢铁侠.2008</code>；<code>{season_episode}</code> → <code>S01E01</code>。</li></ul></section>
       </div>`;
     } else if (rule === "wash") {
-      title = "洗版策略规则说明";
-      subtitle = "同片或同集的判定、画质顺序与处理方式";
+      title = "洗版策略 YAML 说明";
+      subtitle = "策略匹配、字段含义与示例";
       body = `<div class="rule-doc">
-        <section><h3>什么算同一份媒体</h3><p>整理时会按全量同步媒体库中的文件名识别媒体：电影按「片名 + 年份」匹配，剧集按「片名 + 季号 + 集号」匹配。同一部电影或同一集剧集的不同版本会进入洗版比较。</p></section>
-        <section><h3>画质比较顺序</h3><ul><li><strong>分辨率</strong>：默认 2160 / 4K 高于 1080p，高于 720p，高于 480p；选择「最高 1080p」时 4K 排在 1080p 后面。</li><li><strong>片源</strong>：REMUX 高于 BluRay，高于 WEB-DL，高于 WEBRip，高于 HDTV / DVDRip，高于 CAM。</li><li><strong>杜比视界</strong>：同分辨率、同片源时，DV 版本优先。</li><li><strong>画质相同</strong>：按「主要画质相同时」的设置，比较文件体积；选择不看体积时保留旧版。</li></ul></section>
-        <section><h3>四种模式</h3><ul><li><code>better</code>：比较后新版更好才替换；新版更弱时保留旧版，把新版移到存在目录。</li><li><code>always</code>：总是用新版替换旧版。</li><li><code>coexist</code>：两份都保留，旧版留在媒体库，新版存入存在目录。</li><li><code>skip</code>：总是保留旧版，新版存入存在目录。</li></ul></section>
-        <section><h3>示例</h3><p>全量同步媒体库已有 <code>电影/未分类/测试电影 (2020)/测试电影 (2020) 1080p BluRay.mkv</code>，等待整理中来了 <code>测试电影.2020.2160p.BluRay.mkv</code>：选择「比较画质」时新版胜出，新版改名为 <code>测试电影 (2020).mkv</code> 进入媒体库，旧版移到存在目录。</p></section>
+        <section><h3>YAML 示例</h3><pre><code>默认洗版:
+  mode: replace
+  prefer:
+    max_pix: max
+    dv: prefer
+    size: small
+  old_version_target: existing
+
+电影1080p优先:
+  media_type: movie
+  category: 电影/动画电影
+  mode: replace
+  prefer:
+    max_pix: 1080p
+    size: small
+  old_version_target: existing</code></pre><p>顶层可以写多个带名字的策略，按从上到下顺序匹配；也可以写一条只包含 mode / prefer 的默认策略。media_type 支持 movie 或 tv；category 可用逗号写多个分类；省略 media_type 和 category 表示适用于全部。</p></section>
+        <section><h3>mode 字段</h3><ul><li><code>replace</code> / <code>better</code>：比较画质，新版更好才替换。</li><li><code>always</code>：总是用新版替换旧版。</li><li><code>coexist</code>：两份都保留，新版存入旧版去向目录。</li><li><code>skip</code>：总是保留旧版，新版存入旧版去向目录。</li></ul></section>
+        <section><h3>prefer 字段</h3><ul><li><code>max_pix</code>：<code>max</code> 表示分辨率越高越好；<code>1080p</code> 表示最高 1080p，4K 排在后面。</li><li><code>dv</code>：<code>prefer</code> 优先杜比视界，<code>any</code> 不比较，<code>avoid</code> 避开杜比视界。</li><li><code>size</code>：主要画质和片源相同时，<code>small</code> 优先小体积，<code>large</code> 优先大体积，<code>any</code> 不看体积并保留旧版。</li></ul></section>
+        <section><h3>其他字段</h3><ul><li><code>old_version_target</code>：<code>existing</code> 移到存在目录，<code>redundant</code> 移到冗余目录。</li><li>画质比较顺序：分辨率 → 片源 → DV → 同画质时体积；片源顺序为 REMUX &gt; BluRay &gt; WEB-DL &gt; WEBRip &gt; HDTV / DVDRip &gt; CAM。</li><li>同片或同集按全量同步媒体库中的文件名识别：电影按片名 + 年份，剧集按片名 + 季集匹配。</li></ul></section>
       </div>`;
     } else {
-      title = "二级分类规则规范";
-      subtitle = "分类目录与条件匹配方式";
+      title = "二级分类 YAML 说明";
+      subtitle = "MoviePilot 风格分类规则";
       body = `<div class="rule-doc">
-        <section><h3>规则格式</h3><p>每行一条规则：最前面是分类目录，后面用 <code>|</code> 分隔条件。条件支持 <code>type</code>、<code>genre</code>、<code>lang</code>、<code>country</code>；多个值用英文逗号分隔，同一行的多个条件是「且」关系。</p>
-        <pre><code>电影/动画电影 | type=movie | genre=动画,动漫
-电影/华语电影 | type=movie | lang=zh,cn
-电影/外语电影 | type=movie | lang=en,ja,ko
-电影/未分类 | type=movie
-电视剧/国产剧 | type=tv | lang=zh,cn
-电视剧/未分类 | type=tv</code></pre></section>
-        <section><h3>字段说明</h3><ul><li><code>type</code>：媒体类型，只能是 <code>movie</code>（电影）或 <code>tv</code>（剧集）。</li><li><code>genre</code>：题材类型，来自 TMDB 或 AI，使用中文名称匹配，例如 动画、科幻、动作。</li><li><code>lang</code>：原始语言代码，例如 <code>zh</code>、<code>en</code>、<code>ja</code>、<code>ko</code>。</li><li><code>country</code>：出品国家或地区代码，例如 <code>CN</code>、<code>US</code>、<code>JP</code>。</li></ul></section>
-        <section><h3>匹配顺序与示例</h3><ul><li>从上到下读取，第一条所有条件都命中的规则生效；后面的规则不会再检查。</li><li>建议最后放一条只包含 <code>type</code> 的兜底规则，例如 <code>电影/未分类 | type=movie</code>。</li><li>以 <code>#</code> 开头的行是注释，空行会忽略。</li><li>没有 TMDB 或 AI 的题材、语言信息时，带 <code>genre</code>、<code>lang</code>、<code>country</code> 条件的规则不会命中，文件会使用最后的兜底分类。</li><li>示例：类型为电影、题材为动画、语言为日语的文件会命中第一条「电影/动画电影」；如果题材未知、语言未知，则会落到「电影/未分类」。</li></ul></section>
+        <section><h3>YAML 示例</h3><pre><code>movie:
+  动画电影:
+    genre_ids: '16'
+  华语电影:
+    original_language: 'zh,cn,bo,za'
+  外语电影:
+
+tv:
+  国漫:
+    genre_ids: '16'
+    origin_country: 'CN,TW,HK'
+  日番:
+    genre_ids: '16'
+    origin_country: 'JP'
+  国产剧:
+    origin_country: 'CN,TW,HK'
+  未分类:</code></pre><p>顶层固定为 <code>movie</code> 和 <code>tv</code>；每个二级分类名就是目录名，电影最终放在 <code>电影/分类名</code>，剧集放在 <code>电视剧/分类名</code>。从上到下匹配第一条，最后一个没有条件的分类可作为兜底。</p></section>
+        <section><h3>支持的条件</h3><ul><li><code>genre_ids</code>：TMDB 题材数字 ID，多个值用英文逗号分隔；动画是 16，纪录片是 99，儿童是 10762，综艺是 10764、10767。</li><li><code>original_language</code>：原始语言代码，例如 <code>zh</code>、<code>en</code>、<code>ja</code>、<code>ko</code>。</li><li><code>origin_country</code> / <code>production_countries</code>：出品国家或地区代码，例如 <code>CN</code>、<code>TW</code>、<code>HK</code>、<code>JP</code>、<code>US</code>。</li><li><code>release_year</code>：发行年份，支持单年份或范围，例如 <code>2020</code>、<code>2000-2010</code>。</li><li><code>genres</code>：中文题材名称，例如 <code>动画,科幻</code>，主要供 AI 识别结果使用。</li></ul></section>
+        <section><h3>匹配规则</h3><ul><li>同一分类下写多个条件时需要同时满足；一个条件写多个值时命中任意一个即可。</li><li>条件值前加 <code>!</code> 表示排除，例如 <code>original_language: '!zh'</code>。</li><li>以 <code>#</code> 开头的内容是注释，不会参与匹配。</li><li>没有对应 TMDB 或 AI 元数据时，依赖该字段的条件不会命中，文件会落到最后的兜底分类。</li></ul></section>
       </div>`;
     }
     return `<div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="modal-title">
@@ -2865,23 +2900,24 @@
         </form>
       </section>`;
 
-    } else if (tab === "category") {
+﻿    } else if (tab === "category") {
       content = `<section class="panel settings-card settings-card-wide">
         <div class="card-title-row">
           <div class="card-title">
             <span class="card-title-icon">${icon("film", 19)}</span>
-            <div><h2>二级分类</h2><p>在全量同步媒体库中，根据类型、题材和语言再分一层目录。</p></div>
+            <div><h2>二级分类</h2><p>使用 MoviePilot 风格 YAML 配置电影和剧集的二级分类目录。</p></div>
           </div>
         </div>
         <form id="organizer-category-form" class="form-stack" novalidate>
           <div class="field">
-            <label for="organizer-category-rules">分类规则</label>
-            <textarea id="organizer-category-rules" name="rules" rows="12" spellcheck="false">${esc(category.rules || "")}</textarea>
-            <span class="help">每行一条：<code>分类目录 | type=movie | genre=动画,动漫 | lang=zh,cn</code>。条件之间为「且」，按从上到下顺序命中第一条；最后放一条只有 type 的兜底规则。type 取 movie 或 tv，genre 来自 TMDB 或 AI，lang 使用语言代码。</span>
+            <label for="organizer-category-yaml">二级分类规则（YAML）</label>
+            <textarea id="organizer-category-yaml" class="yaml-editor" name="yaml" rows="20" spellcheck="false">${esc(category.yaml || data.defaults?.category_yaml || "")}</textarea>
+            <span class="help">顶层固定为 <code>movie</code> 和 <code>tv</code>，下一层键名就是二级分类目录名；条件支持 <code>genre_ids</code>、<code>original_language</code>、<code>origin_country</code>、<code>production_countries</code>、<code>release_year</code>。同一分类多个条件为「且」，同一条件多个值用英文逗号分隔，值前加 <code>!</code> 表示排除；从上到下命中第一条，空条件可作为兜底分类。</span>
           </div>
-          <div class="inline-note">${icon("info", 15)}<span>没有 TMDB / AI 题材和语言信息时，带 genre 或 lang 条件的规则不会命中，文件会落到最后的兜底分类。可在「AI 增强」中开启 AI 识别来补全。</span></div>
+          <div class="inline-note">${icon("info", 15)}<span>电影分类最终放在媒体库的 <code>电影/分类名</code>，剧集分类放在 <code>电视剧/分类名</code>。推荐使用 TMDB 的 <code>genre_ids</code> 和 <code>original_language</code>，例如动画是 <code>16</code>、动画电影可写成 <code>genre_ids: '16'</code>。</span></div>
           <div class="form-error" id="organizer-category-error" role="alert" hidden></div>
           <div class="form-actions">
+            <button class="btn btn-secondary" type="button" data-action="reset-organizer-yaml" data-kind="category">恢复默认</button>
             <button class="btn btn-secondary" type="button" data-action="show-organizer-rules" data-rule="category">${icon("info", 16)}规则规范</button>
             <button class="btn btn-primary" type="submit">${icon("save", 16)}保存二级分类</button>
           </div>
@@ -2892,51 +2928,25 @@
         <div class="card-title-row">
           <div class="card-title">
             <span class="card-title-icon">${icon("refresh", 19)}</span>
-            <div><h2>洗版策略</h2><p>当全量同步媒体库已经有同一部电影或同一集剧集时，决定保留哪一份。</p></div>
+            <div><h2>洗版策略</h2><p>使用 YAML 配置不同媒体类型或分类的洗版规则。</p></div>
           </div>
         </div>
         <form id="organizer-wash-form" class="form-stack" novalidate>
-          <div class="form-grid two">
-            <div class="field">
-              <label for="organizer-wash-mode">新版到来时</label>
-              <select id="organizer-wash-mode" name="mode">
-                <option value="better" ${wash.mode === "better" ? "selected" : ""}>比较画质，好的替换旧的</option>
-                <option value="always" ${wash.mode === "always" ? "selected" : ""}>总是用新版替换旧版</option>
-                <option value="coexist" ${wash.mode === "coexist" ? "selected" : ""}>两份都保留</option>
-                <option value="skip" ${wash.mode === "skip" ? "selected" : ""}>总是保留旧版</option>
-              </select>
-            </div>
-            <div class="field">
-              <label for="organizer-prefer-resolution">分辨率偏好</label>
-              <select id="organizer-prefer-resolution" name="prefer_resolution">
-                <option value="max" ${wash.prefer_resolution === "max" ? "selected" : ""}>越高越好（优先 4K）</option>
-                <option value="1080p" ${wash.prefer_resolution === "1080p" ? "selected" : ""}>最高 1080p（4K 排在后面）</option>
-              </select>
-            </div>
+          <div class="field">
+            <label for="organizer-wash-yaml">洗版策略（YAML）</label>
+            <textarea id="organizer-wash-yaml" class="yaml-editor" name="yaml" rows="18" spellcheck="false">${esc(wash.yaml || data.defaults?.wash_yaml || "")}</textarea>
+            <span class="help">支持 <code>mode</code>：<code>replace</code> / <code>better</code>（比较画质）、<code>always</code>、<code>coexist</code>、<code>skip</code>；<code>prefer.max_pix</code>：<code>max</code> 或 <code>1080p</code>；<code>prefer.dv</code>：<code>prefer</code> / <code>any</code> / <code>avoid</code>；<code>prefer.size</code>：<code>small</code> / <code>large</code> / <code>any</code>；<code>old_version_target</code>：<code>existing</code> 或 <code>redundant</code>。可用 <code>media_type</code> 和 <code>category</code> 限定策略，按从上到下匹配第一条。</span>
           </div>
-          <div class="form-grid two">
-            <div class="field">
-              <label for="organizer-tie-size">主要画质相同时</label>
-              <select id="organizer-tie-size" name="tie_size">
-                <option value="small" ${wash.tie_size === "small" ? "selected" : ""}>优先体积小的</option>
-                <option value="large" ${wash.tie_size === "large" ? "selected" : ""}>优先体积大的</option>
-                <option value="any" ${wash.tie_size === "any" ? "selected" : ""}>不看体积（保留旧版）</option>
-              </select>
-              <span class="help">主要画质由分辨率、片源、DV 综合判断。</span>
-            </div>
-            <div class="field">
-              <label>淘汰文件去向</label>
-              <div class="organizer-status-line">存在目录</div>
-              <span class="help">被替换的旧版和被挡下的新版会移入整理目录页填写的位置目录。</span>
-            </div>
-          </div>
+          <div class="inline-note">${icon("info", 15)}<span>没有写 <code>mode</code> 时默认按 <code>replace</code> 比较替换；最后建议保留一条不限定媒体类型和分类的兜底策略。旧版和被挡下的新版按 <code>old_version_target</code> 移入存在目录或冗余目录。</span></div>
           <div class="form-error" id="organizer-wash-error" role="alert" hidden></div>
           <div class="form-actions">
+            <button class="btn btn-secondary" type="button" data-action="reset-organizer-yaml" data-kind="wash">恢复默认</button>
             <button class="btn btn-secondary" type="button" data-action="show-organizer-rules" data-rule="wash">${icon("info", 16)}规则规范</button>
             <button class="btn btn-primary" type="submit">${icon("save", 16)}保存洗版策略</button>
           </div>
         </form>
       </section>`;
+
     } else if (tab === "ai") {
       content = `<section class="panel settings-card settings-card-wide">
         <div class="card-title-row">
@@ -4464,13 +4474,9 @@
         tv_file: value("tv_file"),
       };
     }
-    if (section === "category") return { rules: value("rules") };
+    if (section === "category") return { yaml: form.elements.yaml?.value || "" };
     if (section === "wash") {
-      return {
-        mode: value("mode"),
-        prefer_resolution: value("prefer_resolution"),
-        tie_size: value("tie_size"),
-      };
+      return { yaml: form.elements.yaml?.value || "" };
     }
     return {
       enabled: form.elements.enabled?.value === "true",
@@ -4915,6 +4921,9 @@
         break;
       case "reset-rename-template":
         resetOrganizerRenameTemplate(actionEl);
+        break;
+      case "reset-organizer-yaml":
+        resetOrganizerYaml(actionEl);
         break;
       case "show-logs":
         await openLogs(actionEl);

@@ -164,6 +164,128 @@ class OrganizerModuleTests(unittest.TestCase):
             organizer._render_template(folder_template, values), "钢铁侠"
         )
 
+    def test_moviepilot_category_yaml(self) -> None:
+        rules = organizer.parse_category_yaml(organizer.DEFAULT_CATEGORY_YAML)
+        movie = {
+            "media_type": "movie",
+            "genre_ids": [16],
+            "original_language": "en",
+            "origin_country": [],
+            "production_countries": [],
+            "year": 2024,
+        }
+        self.assertEqual(
+            organizer._select_category_yaml(movie, rules), "电影/动画电影"
+        )
+        movie["genre_ids"] = [28]
+        movie["original_language"] = "zh"
+        self.assertEqual(
+            organizer._select_category_yaml(movie, rules), "电影/华语电影"
+        )
+        movie["original_language"] = "en"
+        self.assertEqual(
+            organizer._select_category_yaml(movie, rules), "电影/外语电影"
+        )
+        tv = {
+            "media_type": "tv",
+            "genre_ids": [16],
+            "original_language": "ja",
+            "origin_country": ["JP"],
+            "production_countries": [],
+            "year": 2024,
+        }
+        self.assertEqual(
+            organizer._select_category_yaml(tv, rules), "电视剧/日番"
+        )
+        tv["genre_ids"] = [18]
+        tv["origin_country"] = ["US"]
+        self.assertEqual(
+            organizer._select_category_yaml(tv, rules), "电视剧/欧美剧"
+        )
+        custom = organizer.parse_category_yaml(
+            "movie:\n"
+            "  新片:\n"
+            "    release_year: '2020-2024'\n"
+            "    original_language: '!zh,en'\n"
+            "  其他:\n"
+        )
+        self.assertEqual(
+            organizer._select_category_yaml(
+                {
+                    "media_type": "movie",
+                    "year": 2022,
+                    "original_language": "ja",
+                },
+                custom,
+            ),
+            "电影/新片",
+        )
+        self.assertEqual(
+            organizer._select_category_yaml(
+                {
+                    "media_type": "movie",
+                    "year": 2022,
+                    "original_language": "zh",
+                },
+                custom,
+            ),
+            "电影/其他",
+        )
+
+    def test_wash_yaml_strategies(self) -> None:
+        yaml_text = """动画电影1080:
+  media_type: movie
+  category: 动画电影
+  mode: skip
+  prefer:
+    max_pix: 1080p
+    dv: avoid
+    size: large
+  old_version_target: redundant
+默认洗版:
+  mode: replace
+  prefer:
+    max_pix: max
+    dv: prefer
+    size: small
+  old_version_target: existing
+"""
+        strategies = organizer.parse_wash_yaml(yaml_text)
+        self.assertEqual(strategies[1]["mode"], "better")
+        selected = organizer._select_wash_strategy(
+            strategies,
+            {"media_type": "movie"},
+            "电影/动画电影",
+        )
+        self.assertEqual(selected["mode"], "skip")
+        self.assertEqual(selected["prefer_resolution"], "1080p")
+        self.assertEqual(selected["prefer_dv"], "avoid")
+        self.assertEqual(selected["tie_size"], "large")
+        self.assertEqual(selected["loser_dir"], "redundant")
+        selected_tv = organizer._select_wash_strategy(
+            strategies, {"media_type": "tv"}, "电视剧/国产剧"
+        )
+        self.assertEqual(selected_tv["mode"], "better")
+
+    def test_yaml_config_validation(self) -> None:
+        config = organizer.merge_organizer_config(
+            None,
+            {
+                "category": {"yaml": organizer.DEFAULT_CATEGORY_YAML},
+                "wash": {"yaml": organizer.DEFAULT_WASH_YAML},
+            },
+        )
+        self.assertIn("movie:", config["category"]["yaml"])
+        self.assertIn("mode: replace", config["wash"]["yaml"])
+        with self.assertRaises(ValueError):
+            organizer.merge_organizer_config(
+                config, {"category": {"yaml": "movie: [broken"}}
+            )
+        with self.assertRaises(ValueError):
+            organizer.merge_organizer_config(
+                config, {"wash": {"yaml": "默认:\n  mode: unknown\n"}}
+            )
+
     def test_ai_response_parsing(self) -> None:
         parsed = organizer.parse_media_filename("Unknown.Movie.mkv")
         response = {
@@ -201,6 +323,7 @@ class OrganizerRunTests(unittest.TestCase):
         self.strm = self.root / "STRM"
         self.source.mkdir()
         self.config = organizer.load_organizer_config(None)
+        self.config["category"]["yaml"] = "movie:\n  未分类:\ntv:\n  未分类:\n"
         self.config["directories"].update(
             {
                 "storage": "local",
@@ -531,6 +654,7 @@ class P115OrganizerTests(unittest.TestCase):
             ],
         )
         config = organizer.load_organizer_config(None)
+        config["category"]["yaml"] = "movie:\n  未分类:\ntv:\n  未分类:\n"
         config["directories"].update(
             {
                 "storage": "p115",
@@ -541,7 +665,7 @@ class P115OrganizerTests(unittest.TestCase):
                 "strm_output_dir": str(self.root / "strm"),
             }
         )
-        config["wash"]["mode"] = "skip"
+        config["wash"]["yaml"] = "默认洗版:\n  mode: skip\n  old_version_target: existing\n"
         result = organizer.run_p115_organizer(
             config,
             settings={
@@ -601,6 +725,7 @@ class P115OrganizerTests(unittest.TestCase):
             ],
         )
         config = organizer.load_organizer_config(None)
+        config["category"]["yaml"] = "movie:\n  未分类:\ntv:\n  未分类:\n"
         config["directories"].update(
             {
                 "storage": "p115",
