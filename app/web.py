@@ -1,0 +1,535 @@
+from __future__ import annotations
+
+import hmac
+import json
+import logging
+import re
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Callable
+
+from .config import Config
+from .security import SESSION_TTL_SECONDS
+from .service import AppService, ServiceError
+
+logger = logging.getLogger("strmbank.web")
+
+COOKIE_NAME = "strmbank_session"
+DEFAULT_BODY_LIMIT = 1_000_000
+LOGO_BODY_LIMIT = 3_500_000
+
+CONTENT_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".ico": "image/x-icon",
+    ".json": "application/json; charset=utf-8",
+    ".woff2": "font/woff2",
+}
+
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "X-Robots-Tag": "noindex, nofollow",
+    "Referrer-Policy": "no-referrer",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+    "Content-Security-Policy": (
+        "default-src 'self'; img-src 'self' data: blob:; style-src 'self'; "
+        "script-src 'self'; connect-src 'self'; font-src 'self'; object-src 'none'; "
+        "base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+    ),
+}
+
+
+class WebServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(self, server_address, handler_class, service: AppService, config: Config):
+        self.service = service
+        self.config = config
+        super().__init__(server_address, handler_class)
+
+
+class WebHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server_version = "Strmbank"
+    sys_version = ""
+
+    server: WebServer
+
+    # ------------------------------------------------------------------ plumbing
+    def log_message(self, fmt: str, *args) -> None:  # noqa: A003
+        logger.debug("%s - %s", self.address_string(), fmt % args)
+
+    def _send_bytes(
+        self,
+        status: int,
+        body: bytes,
+        content_type: str,
+        *,
+        headers: dict[str, str] | None = None,
+    ) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        for key, value in SECURITY_HEADERS.items():
+            self.send_header(key, value)
+        if headers:
+            for key, value in headers.items():
+                self.send_header(key, value)
+        self.end_headers()
+        if self.command != "HEAD" and body:
+            try:
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+    def _send_json(self, status: int, payload: dict, headers: dict[str, str] | None = None) -> None:
+        body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        extra = {"Cache-Control": "no-store"}
+        if headers:
+            extra.update(headers)
+        self._send_bytes(status, body, "application/json; charset=utf-8", headers=extra)
+
+    def _error(self, status: int, message: str, code: str = "error") -> None:
+        self._send_json(status, {"error": message, "code": code})
+
+    def _read_json(self, limit: int = DEFAULT_BODY_LIMIT) -> dict:
+        raw_length = self.headers.get("Content-Length")
+        if raw_length is None:
+            return {}
+        try:
+            length = int(raw_length)
+        except ValueError as exc:
+            raise ServiceError("请求长度有误") from exc
+        if length < 0:
+            raise ServiceError("请求长度有误")
+        if length > limit:
+            raise ServiceError("请求内容过大", 413, "payload_too_large")
+        if length == 0:
+            return {}
+        raw = self.rfile.read(length)
+        if len(raw) != length:
+            raise ServiceError("请求内容不完整")
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ServiceError("请求数据格式有误") from exc
+        if not isinstance(payload, dict):
+            raise ServiceError("请求数据格式有误")
+        return payload
+
+    def _session_token(self) -> str | None:
+        raw_cookie = self.headers.get("Cookie")
+        if not raw_cookie:
+            return None
+        for piece in raw_cookie.split(";"):
+            if "=" not in piece:
+                continue
+            key, value = piece.split("=", 1)
+            if key.strip() == COOKIE_NAME:
+                return value.strip() or None
+        return None
+
+    def _cookie_flags(self) -> str:
+        flags = "Path=/; HttpOnly; SameSite=Lax"
+        if self.server.config.cookie_secure:
+            flags += "; Secure"
+        return flags
+
+    def _set_session_cookie(self, token: str) -> str:
+        return (
+            f"{COOKIE_NAME}={token}; {self._cookie_flags()}; Max-Age={SESSION_TTL_SECONDS}"
+        )
+
+    def _clear_session_cookie(self) -> str:
+        return f"{COOKIE_NAME}=; {self._cookie_flags()}; Max-Age=0"
+
+    def _client_ip(self) -> str:
+        peer = self.client_address[0] if self.client_address else "unknown"
+        return peer or "unknown"
+
+    def _authenticate(self, require_csrf: bool) -> tuple[dict, str]:
+        token = self._session_token()
+        session = self.server.service.get_session(token)
+        if not session or not token:
+            raise ServiceError("请先登录", 401, "unauthenticated")
+        if require_csrf:
+            supplied = self.headers.get("X-CSRF-Token") or ""
+            if not hmac.compare_digest(supplied, session["csrf"]):
+                raise ServiceError("页面会话已过期，请刷新后重试", 403, "csrf_failed")
+        return session, token
+
+    # ------------------------------------------------------------------ methods
+    def do_GET(self) -> None:  # noqa: N802
+        self._dispatch("GET")
+
+    def do_HEAD(self) -> None:  # noqa: N802
+        self._dispatch("HEAD")
+
+    def do_POST(self) -> None:  # noqa: N802
+        self._dispatch("POST")
+
+    def do_PUT(self) -> None:  # noqa: N802
+        self._dispatch("PUT")
+
+    def do_DELETE(self) -> None:  # noqa: N802
+        self._dispatch("DELETE")
+
+    def do_PATCH(self) -> None:  # noqa: N802
+        self._send_json(405, {"error": "请求方法未启用", "code": "method_not_allowed"})
+
+    def _dispatch(self, method: str) -> None:
+        parsed = urllib.parse.urlsplit(self.path)
+        path = parsed.path
+        try:
+            if path == "/healthz":
+                if method not in {"GET", "HEAD"}:
+                    self._error(405, "请求方法未启用", "method_not_allowed")
+                    return
+                self._handle_health()
+                return
+            if path.startswith("/api/"):
+                if method == "HEAD":
+                    self._error(405, "请求方法未启用", "method_not_allowed")
+                    return
+                self._handle_api(method, path, parsed.query)
+                return
+            if path == "/" or path == "/index.html":
+                if method not in {"GET", "HEAD"}:
+                    self._error(405, "请求方法未启用", "method_not_allowed")
+                    return
+                self._serve_index()
+                return
+            if path.startswith("/static/"):
+                if method not in {"GET", "HEAD"}:
+                    self._error(405, "请求方法未启用", "method_not_allowed")
+                    return
+                self._serve_static(path[len("/static/"):])
+                return
+            if path.startswith("/logo/"):
+                if method not in {"GET", "HEAD"}:
+                    self._error(405, "请求方法未启用", "method_not_allowed")
+                    return
+                self._serve_logo(path[len("/logo/"):])
+                return
+            self._error(404, "页面不存在", "not_found")
+        except ServiceError as exc:
+            self._error(exc.status, exc.message, exc.code)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception:  # noqa: BLE001
+            logger.exception("处理请求时出现异常：%s %s", method, path)
+            try:
+                self._error(500, "服务内部异常，请稍后重试", "internal_error")
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+    # ------------------------------------------------------------------ public pages / files
+    def _handle_health(self) -> None:
+        try:
+            with self.server.service.db() as conn:
+                conn.execute("SELECT 1").fetchone()
+            healthy = True
+        except Exception:  # noqa: BLE001
+            healthy = False
+        payload = {
+            "status": "ok" if healthy else "degraded",
+            "service": "strmbank",
+            "version": self.server.config.version,
+        }
+        self._send_json(200 if healthy else 503, payload)
+
+    def _serve_index(self) -> None:
+        index = self.server.config.static_dir / "index.html"
+        if not index.is_file():
+            self._error(500, "前端资源缺失", "missing_frontend")
+            return
+        self._send_bytes(
+            200,
+            index.read_bytes(),
+            "text/html; charset=utf-8",
+            headers={"Cache-Control": "no-cache"},
+        )
+
+    def _serve_static(self, name: str) -> None:
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,90}", name):
+            self._error(404, "资源不存在", "not_found")
+            return
+        static_root = self.server.config.static_dir.resolve()
+        candidate = static_root / name
+        try:
+            resolved = candidate.resolve()
+            resolved.relative_to(static_root)
+        except (OSError, ValueError):
+            self._error(404, "资源不存在", "not_found")
+            return
+        if not resolved.is_file():
+            self._error(404, "资源不存在", "not_found")
+            return
+        content_type = CONTENT_TYPES.get(resolved.suffix.lower(), "application/octet-stream")
+        self._send_bytes(
+            200,
+            resolved.read_bytes(),
+            content_type,
+            headers={"Cache-Control": "no-cache"},
+        )
+
+    def _serve_logo(self, name: str) -> None:
+        decoded = urllib.parse.unquote(name)
+        target = self.server.service.logo_disk_path(decoded)
+        if not target:
+            self._error(404, "Logo 不存在", "not_found")
+            return
+        content_type = CONTENT_TYPES.get(target.suffix.lower(), "application/octet-stream")
+        self._send_bytes(
+            200,
+            target.read_bytes(),
+            content_type,
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
+
+    # ------------------------------------------------------------------ API
+    def _handle_api(self, method: str, path: str, query: str) -> None:
+        service = self.server.service
+
+        if path == "/api/bootstrap":
+            if method != "GET":
+                self._error(405, "请求方法未启用", "method_not_allowed")
+                return
+            self._send_json(200, service.bootstrap())
+            return
+
+        if path == "/api/setup":
+            if method != "POST":
+                self._error(405, "请求方法未启用", "method_not_allowed")
+                return
+            payload = self._read_json()
+            service.setup(payload)
+            session = service.create_session()
+            settings = service.get_settings(str(payload.get("username", "")).strip())
+            self._send_json(
+                201,
+                {
+                    "user": {"username": settings["admin_username"]},
+                    "csrf": session["csrf"],
+                    "settings": settings,
+                },
+                headers={"Set-Cookie": self._set_session_cookie(session["token"])},
+            )
+            return
+
+        if path == "/api/login":
+            if method != "POST":
+                self._error(405, "请求方法未启用", "method_not_allowed")
+                return
+            payload = self._read_json()
+            user = service.login(payload.get("username"), payload.get("password"), self._client_ip())
+            session = service.create_session()
+            settings = service.get_settings(user["username"])
+            self._send_json(
+                200,
+                {"user": user, "csrf": session["csrf"], "settings": settings},
+                headers={"Set-Cookie": self._set_session_cookie(session["token"])},
+            )
+            return
+
+        mutating = method in {"POST", "PUT", "DELETE"}
+        session, token = self._authenticate(require_csrf=mutating)
+        handler = self._match_api(method, path)
+        if handler is None:
+            self._error(404, "接口不存在", "not_found")
+            return
+        handler(self, service, session, token, method, path, query)
+
+    def _match_api(
+        self, method: str, path: str
+    ) -> Callable | None:
+        def allow(routes: dict[str, Callable]) -> Callable | None:
+            return routes.get(method)
+
+        if path == "/api/logout":
+            return allow({"POST": WebHandler._api_logout})
+        if path == "/api/me":
+            return allow({"GET": WebHandler._api_me})
+        if path == "/api/dashboard":
+            return allow({"GET": WebHandler._api_dashboard})
+        if path == "/api/settings":
+            return allow({"GET": WebHandler._api_settings_get, "PUT": WebHandler._api_settings_put})
+        if path == "/api/settings/password":
+            return allow({"POST": WebHandler._api_password})
+        if path == "/api/logo":
+            return allow({"POST": WebHandler._api_logo_upload, "DELETE": WebHandler._api_logo_reset})
+        if path == "/api/backups":
+            return allow({"GET": WebHandler._api_backups, "POST": WebHandler._api_backup_create})
+        if path == "/api/libraries":
+            return allow(
+                {"GET": WebHandler._api_libraries, "POST": WebHandler._api_library_create}
+            )
+        library_match = re.fullmatch(r"/api/libraries/(\d+)", path)
+        if library_match:
+            return allow(
+                {
+                    "GET": WebHandler._api_library_get,
+                    "PUT": WebHandler._api_library_update,
+                    "DELETE": WebHandler._api_library_delete,
+                }
+            )
+        if re.fullmatch(r"/api/libraries/\d+/run", path):
+            return allow({"POST": WebHandler._api_library_run})
+        if path == "/api/runs":
+            return allow({"GET": WebHandler._api_runs})
+        if re.fullmatch(r"/api/runs/\d+", path):
+            return allow({"GET": WebHandler._api_run_get})
+        backup_download = re.fullmatch(r"/api/backups/([^/]+)/download", path)
+        if backup_download:
+            return allow({"GET": WebHandler._api_backup_download})
+        backup_item = re.fullmatch(r"/api/backups/([^/]+)", path)
+        if backup_item:
+            return allow({"DELETE": WebHandler._api_backup_delete})
+        return None
+
+    @staticmethod
+    def _path_int(path: str, pattern: str) -> int:
+        match = re.fullmatch(pattern, path)
+        if not match:
+            raise ServiceError("接口地址有误", 404, "not_found")
+        return int(match.group(1))
+
+    # ------------------------------------------------------------------ API handlers
+    def _api_logout(self, service, session, token, method, path, query) -> None:
+        service.logout(token)
+        self._send_json(200, {"ok": True}, headers={"Set-Cookie": self._clear_session_cookie()})
+
+    def _api_me(self, service, session, token, method, path, query) -> None:
+        self._send_json(
+            200,
+            {
+                "user": {"username": session["username"]},
+                "csrf": session["csrf"],
+                "settings": service.get_settings(session["username"]),
+            },
+        )
+
+    def _api_dashboard(self, service, session, token, method, path, query) -> None:
+        self._send_json(200, service.dashboard())
+
+    def _api_libraries(self, service, session, token, method, path, query) -> None:
+        self._send_json(
+            200,
+            {"libraries": service.list_libraries(), "active_run_id": service.active_run_id},
+        )
+
+    def _api_library_create(self, service, session, token, method, path, query) -> None:
+        payload = self._read_json()
+        library = service.create_library(payload)
+        self._send_json(201, {"library": library})
+
+    def _api_library_get(self, service, session, token, method, path, query) -> None:
+        library_id = self._path_int(path, r"/api/libraries/(\d+)")
+        library = service.get_library(library_id)
+        if not library:
+            raise ServiceError("媒体库不存在", 404, "not_found")
+        self._send_json(200, {"library": library})
+
+    def _api_library_update(self, service, session, token, method, path, query) -> None:
+        library_id = self._path_int(path, r"/api/libraries/(\d+)")
+        payload = self._read_json()
+        library = service.update_library(library_id, payload)
+        self._send_json(200, {"library": library})
+
+    def _api_library_delete(self, service, session, token, method, path, query) -> None:
+        library_id = self._path_int(path, r"/api/libraries/(\d+)")
+        service.delete_library(library_id)
+        self._send_json(200, {"ok": True})
+
+    def _api_library_run(self, service, session, token, method, path, query) -> None:
+        library_id = self._path_int(path, r"/api/libraries/(\d+)/run")
+        payload = self._read_json()
+        dry_run = payload.get("dry_run", False)
+        if not isinstance(dry_run, bool):
+            raise ServiceError("dry_run 需为布尔值")
+        run_id = service.start_run(library_id, dry_run, trigger="manual")
+        self._send_json(202, {"run_id": run_id, "status": "running"})
+
+    def _api_runs(self, service, session, token, method, path, query) -> None:
+        params = urllib.parse.parse_qs(query)
+        raw_limit = (params.get("limit") or ["50"])[0]
+        try:
+            limit = int(raw_limit)
+        except ValueError as exc:
+            raise ServiceError("limit 参数有误") from exc
+        self._send_json(200, {"runs": service.list_runs(limit)})
+
+    def _api_run_get(self, service, session, token, method, path, query) -> None:
+        run_id = self._path_int(path, r"/api/runs/(\d+)")
+        run = service.get_run(run_id)
+        if not run:
+            raise ServiceError("任务不存在", 404, "not_found")
+        self._send_json(200, {"run": run})
+
+    def _api_settings_get(self, service, session, token, method, path, query) -> None:
+        self._send_json(200, {"settings": service.get_settings(session["username"])})
+
+    def _api_settings_put(self, service, session, token, method, path, query) -> None:
+        payload = self._read_json()
+        settings = service.update_settings(payload)
+        self._send_json(200, {"settings": settings})
+
+    def _api_password(self, service, session, token, method, path, query) -> None:
+        payload = self._read_json()
+        service.change_password(payload.get("current_password"), payload.get("new_password"))
+        new_session = service.create_session()
+        self._send_json(
+            200,
+            {"ok": True, "csrf": new_session["csrf"]},
+            headers={"Set-Cookie": self._set_session_cookie(new_session["token"])},
+        )
+
+    def _api_logo_upload(self, service, session, token, method, path, query) -> None:
+        payload = self._read_json(LOGO_BODY_LIMIT)
+        settings = service.upload_logo(payload.get("data_url"))
+        self._send_json(200, {"settings": settings})
+
+    def _api_logo_reset(self, service, session, token, method, path, query) -> None:
+        settings = service.reset_logo()
+        self._send_json(200, {"settings": settings})
+
+    def _api_backups(self, service, session, token, method, path, query) -> None:
+        self._send_json(200, {"backups": service.list_backups()})
+
+    def _api_backup_create(self, service, session, token, method, path, query) -> None:
+        backup = service.create_backup()
+        self._send_json(201, {"backup": backup, "backups": service.list_backups()})
+
+    def _api_backup_delete(self, service, session, token, method, path, query) -> None:
+        match = re.fullmatch(r"/api/backups/([^/]+)", path)
+        name = urllib.parse.unquote(match.group(1)) if match else ""
+        service.delete_backup(name)
+        self._send_json(200, {"ok": True})
+
+    def _api_backup_download(self, service, session, token, method, path, query) -> None:
+        match = re.fullmatch(r"/api/backups/([^/]+)/download", path)
+        name = urllib.parse.unquote(match.group(1)) if match else ""
+        target = service.backup_download_path(name)
+        self._send_bytes(
+            200,
+            target.read_bytes(),
+            "application/octet-stream",
+            headers={
+                "Content-Disposition": f'attachment; filename="{target.name}"',
+                "Cache-Control": "no-store",
+            },
+        )
+
+
+def create_web_server(config: Config, service: AppService) -> WebServer:
+    return WebServer((config.host, config.web_port), WebHandler, service, config)

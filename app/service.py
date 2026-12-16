@@ -1,0 +1,1004 @@
+from __future__ import annotations
+
+import base64
+import binascii
+import json
+import logging
+import os
+import re
+import sqlite3
+import threading
+import time
+import uuid
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+
+from .config import Config
+from .db import connect, init_db, parse_utc, utc_in, utc_now
+from .generator import (
+    DEFAULT_EXTENSIONS,
+    GenerationError,
+    generate_library,
+    normalize_extensions,
+    normalize_http_url,
+    normalize_patterns,
+    normalize_query,
+    resolve_under,
+    summarize_result,
+)
+from .security import (
+    DUMMY_PASSWORD_HASH,
+    SESSION_TTL_SECONDS,
+    hash_password,
+    new_token,
+    token_hash,
+    validate_password,
+    validate_username,
+    verify_password,
+)
+
+logger = logging.getLogger("strmbank")
+
+MAX_LOGO_BYTES = 2 * 1024 * 1024
+MAX_BACKUPS = 20
+
+
+class ServiceError(Exception):
+    def __init__(self, message: str, status: int = 400, code: str = "bad_request"):
+        super().__init__(message)
+        self.message = message
+        self.status = status
+        self.code = code
+
+
+def _iso_from_timestamp(timestamp: float) -> str:
+    return (
+        datetime.fromtimestamp(timestamp, timezone.utc)
+        .isoformat(timespec="seconds")
+        .replace("+00:00", "Z")
+    )
+
+
+def _meta(conn: sqlite3.Connection) -> dict[str, str]:
+    return {row["key"]: row["value"] for row in conn.execute("SELECT key, value FROM meta")}
+
+
+def _set_meta(conn: sqlite3.Connection, key: str, value: str) -> None:
+    conn.execute(
+        "INSERT INTO meta (key, value) VALUES (?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (key, value),
+    )
+
+
+def _service_error(exc: Exception) -> ServiceError:
+    if isinstance(exc, ServiceError):
+        return exc
+    if isinstance(exc, (GenerationError, ValueError)):
+        return ServiceError(str(exc))
+    return ServiceError("操作未完成，请稍后重试", 500, "internal_error")
+
+
+class AppService:
+    def __init__(self, config: Config):
+        self.config = config
+        for directory in (
+            config.config_dir,
+            config.media_root,
+            config.source_root,
+            config.logo_dir,
+            config.backup_dir,
+        ):
+            directory.mkdir(parents=True, exist_ok=True)
+        init_db(config.db_path)
+        self.run_lock = threading.Lock()
+        self._state_lock = threading.Lock()
+        self._login_lock = threading.Lock()
+        self._login_guard: dict[str, dict] = {}
+        self.active_library_id: int | None = None
+        self.active_run_id: int | None = None
+        self.stop_event = threading.Event()
+        self._scheduler_thread: threading.Thread | None = None
+        self._recover_interrupted()
+        self._auto_initialize()
+
+    # ------------------------------------------------------------------ database
+    @contextmanager
+    def db(self):
+        conn = connect(self.config.db_path)
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    # ------------------------------------------------------------------ startup
+    def _recover_interrupted(self) -> None:
+        with self.db() as conn:
+            running = conn.execute(
+                "SELECT id FROM runs WHERE status = 'running'"
+            ).fetchall()
+            if not running:
+                return
+            now = utc_now()
+            conn.execute(
+                "UPDATE runs SET status = 'failed', finished_at = ?, "
+                "message = '服务重启，任务已中断，请重新执行生成' WHERE status = 'running'",
+                (now,),
+            )
+            conn.execute(
+                "UPDATE libraries SET last_status = 'failed', "
+                "last_message = '服务重启，任务已中断，请重新执行生成' "
+                "WHERE last_status = 'running'"
+            )
+            logger.warning("已回收 %s 个中断的生成任务", len(running))
+
+    def _auto_initialize(self) -> None:
+        with self.db() as conn:
+            has_user = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0] > 0
+        if has_user or not self.config.admin_password:
+            return
+        username_raw = self.config.admin_username or "admin"
+        try:
+            username = validate_username(username_raw)
+            password = validate_password(self.config.admin_password)
+        except (ValueError, GenerationError) as exc:
+            logger.warning("首次管理员环境变量未生效：%s", exc)
+            return
+        gateway = ""
+        if self.config.gateway_public_url:
+            try:
+                gateway = normalize_http_url(self.config.gateway_public_url, "播放网关地址")
+            except GenerationError as exc:
+                logger.warning("播放网关初始地址未生效：%s", exc)
+        now = utc_now()
+        try:
+            with self.db() as conn:
+                if conn.execute("SELECT COUNT(*) FROM users").fetchone()[0] > 0:
+                    return
+                conn.execute(
+                    "INSERT INTO users (id, username, password_hash, created_at, updated_at) "
+                    "VALUES (1, ?, ?, ?, ?)",
+                    (username, hash_password(password), now, now),
+                )
+                _set_meta(conn, "site_name", "影栈")
+                _set_meta(conn, "gateway_public_url", gateway)
+                _set_meta(conn, "logo_file", "")
+                _set_meta(conn, "created_at", now)
+        except sqlite3.IntegrityError:
+            return
+        logger.info("已根据环境变量创建首次管理员：%s", username)
+
+    def close(self) -> None:
+        self.stop_event.set()
+        if self._scheduler_thread and self._scheduler_thread.is_alive():
+            self._scheduler_thread.join(timeout=3)
+
+    # ------------------------------------------------------------------ public bootstrap
+    def bootstrap(self) -> dict:
+        with self.db() as conn:
+            initialized = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0] > 0
+            meta = _meta(conn)
+        gateway_default = meta.get("gateway_public_url") or self.config.gateway_public_url
+        return {
+            "initialized": initialized,
+            "site_name": meta.get("site_name") or "影栈",
+            "logo_url": self._logo_url(meta.get("logo_file", "")),
+            "defaults": {
+                "username": self.config.admin_username or "admin",
+                "gateway_public_url": gateway_default,
+                "site_name": "影栈",
+            },
+        }
+
+    # ------------------------------------------------------------------ setup
+    def setup(self, payload: dict) -> None:
+        with self.db() as conn:
+            if conn.execute("SELECT COUNT(*) FROM users").fetchone()[0] > 0:
+                raise ServiceError("站点已完成初始化，请直接登录", 409, "already_initialized")
+        try:
+            username = validate_username(payload.get("username"))
+            password = validate_password(payload.get("password"))
+        except ValueError as exc:
+            raise ServiceError(str(exc)) from exc
+        site_name = self._validate_site_name(payload.get("site_name") or "影栈")
+        gateway = self._clean_gateway(payload.get("gateway_public_url"))
+        now = utc_now()
+        try:
+            with self.db() as conn:
+                if conn.execute("SELECT COUNT(*) FROM users").fetchone()[0] > 0:
+                    raise ServiceError("站点已完成初始化，请直接登录", 409, "already_initialized")
+                conn.execute(
+                    "INSERT INTO users (id, username, password_hash, created_at, updated_at) "
+                    "VALUES (1, ?, ?, ?, ?)",
+                    (username, hash_password(password), now, now),
+                )
+                _set_meta(conn, "site_name", site_name)
+                _set_meta(conn, "gateway_public_url", gateway)
+                _set_meta(conn, "logo_file", "")
+                _set_meta(conn, "created_at", now)
+        except sqlite3.IntegrityError as exc:
+            raise ServiceError("站点已完成初始化，请直接登录", 409, "already_initialized") from exc
+        logger.info("站点初始化完成，管理员：%s", username)
+
+    # ------------------------------------------------------------------ auth
+    def login(self, username: object, password: object, client_ip: str) -> dict:
+        if not isinstance(username, str) or not isinstance(password, str):
+            raise ServiceError("请输入用户名和密码")
+        username = username.strip()[:64]
+        guard_key = client_ip or "unknown"
+        now_mono = time.monotonic()
+        with self._login_lock:
+            record = self._login_guard.get(guard_key)
+            if record and record["locked_until"] > now_mono:
+                remaining = max(1, int(record["locked_until"] - now_mono))
+                raise ServiceError(
+                    f"登录尝试过于频繁，请 {remaining} 秒后重试", 429, "rate_limited"
+                )
+            if record and record["locked_until"] and record["locked_until"] <= now_mono:
+                self._login_guard.pop(guard_key, None)
+
+        with self.db() as conn:
+            user = conn.execute(
+                "SELECT username, password_hash FROM users WHERE id = 1"
+            ).fetchone()
+        candidate = password if len(password) <= 128 else "oversized-password-input"
+        if user:
+            valid = verify_password(candidate, user["password_hash"])
+        else:
+            verify_password(candidate, DUMMY_PASSWORD_HASH)
+            valid = False
+        if valid and user:
+            with self._login_lock:
+                self._login_guard.pop(guard_key, None)
+            return {"username": user["username"]}
+
+        with self._login_lock:
+            record = self._login_guard.get(guard_key) or {
+                "failures": 0,
+                "locked_until": 0.0,
+            }
+            record["failures"] += 1
+            if record["failures"] >= 8:
+                record["failures"] = 0
+                record["locked_until"] = time.monotonic() + 300
+                self._login_guard[guard_key] = record
+                raise ServiceError("登录尝试过于频繁，请 300 秒后重试", 429, "rate_limited")
+            self._login_guard[guard_key] = record
+        raise ServiceError("用户名或密码有误", 401, "invalid_credentials")
+
+    def create_session(self) -> dict:
+        token = new_token(32)
+        csrf = new_token(24)
+        now = utc_now()
+        with self.db() as conn:
+            conn.execute("DELETE FROM sessions WHERE expires_at <= ?", (now,))
+            conn.execute(
+                "INSERT INTO sessions (token_hash, csrf_token, created_at, expires_at) "
+                "VALUES (?, ?, ?, ?)",
+                (token_hash(token), csrf, now, utc_in(SESSION_TTL_SECONDS)),
+            )
+        return {"token": token, "csrf": csrf}
+
+    def get_session(self, token: str | None) -> dict | None:
+        if not token:
+            return None
+        with self.db() as conn:
+            row = conn.execute(
+                "SELECT s.csrf_token, s.expires_at, u.username FROM sessions s "
+                "JOIN users u ON u.id = 1 WHERE s.token_hash = ?",
+                (token_hash(token),),
+            ).fetchone()
+            if not row:
+                return None
+            if row["expires_at"] <= utc_now():
+                conn.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash(token),))
+                return None
+            return {"csrf": row["csrf_token"], "username": row["username"]}
+
+    def logout(self, token: str | None) -> None:
+        if not token:
+            return
+        with self.db() as conn:
+            conn.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash(token),))
+
+    def change_password(self, current_password: object, new_password: object) -> None:
+        if not isinstance(current_password, str) or not isinstance(new_password, str):
+            raise ServiceError("请填写当前密码与新密码")
+        with self.db() as conn:
+            user = conn.execute(
+                "SELECT password_hash FROM users WHERE id = 1"
+            ).fetchone()
+        if not user or not verify_password(current_password[:256], user["password_hash"]):
+            raise ServiceError("当前密码有误", 400, "invalid_current_password")
+        try:
+            validated = validate_password(new_password)
+        except ValueError as exc:
+            raise ServiceError(str(exc)) from exc
+        if verify_password(validated, user["password_hash"]):
+            raise ServiceError("新密码请与当前密码区分")
+        now = utc_now()
+        with self.db() as conn:
+            conn.execute(
+                "UPDATE users SET password_hash = ?, updated_at = ? WHERE id = 1",
+                (hash_password(validated), now),
+            )
+            conn.execute("DELETE FROM sessions")
+
+    # ------------------------------------------------------------------ settings / logo
+    @staticmethod
+    def _validate_site_name(value: object) -> str:
+        if not isinstance(value, str):
+            raise ServiceError("请填写站点名称")
+        text = value.strip()
+        if not 1 <= len(text) <= 40:
+            raise ServiceError("站点名称长度需为 1–40 个字符")
+        return text
+
+    @staticmethod
+    def _clean_gateway(value: object) -> str:
+        raw = str(value or "").strip()
+        if not raw:
+            return ""
+        try:
+            return normalize_http_url(raw, "播放网关地址")
+        except GenerationError as exc:
+            raise ServiceError(str(exc)) from exc
+
+    @staticmethod
+    def _logo_url(filename: str) -> str | None:
+        return f"/logo/{filename}" if filename else None
+
+    def get_settings(self, username: str | None = None) -> dict:
+        with self.db() as conn:
+            meta = _meta(conn)
+            if username is None:
+                row = conn.execute("SELECT username FROM users WHERE id = 1").fetchone()
+                username = row["username"] if row else ""
+        logo_file = meta.get("logo_file", "")
+        return {
+            "site_name": meta.get("site_name") or "影栈",
+            "gateway_public_url": meta.get("gateway_public_url", ""),
+            "logo_file": logo_file,
+            "logo_url": self._logo_url(logo_file),
+            "admin_username": username,
+            "web_port": self.config.web_port,
+            "gateway_port": self.config.gateway_port,
+            "version": self.config.version,
+            "paths": {
+                "config": str(self.config.config_dir),
+                "media": str(self.config.media_root),
+                "source": str(self.config.source_root),
+                "logo": str(self.config.logo_dir),
+                "backups": str(self.config.backup_dir),
+            },
+        }
+
+    def update_settings(self, payload: dict) -> dict:
+        with self.db() as conn:
+            meta = _meta(conn)
+            site_name = self._validate_site_name(payload.get("site_name", meta.get("site_name", "影栈")))
+            gateway = self._clean_gateway(
+                payload.get("gateway_public_url", meta.get("gateway_public_url", ""))
+            )
+            _set_meta(conn, "site_name", site_name)
+            _set_meta(conn, "gateway_public_url", gateway)
+        return self.get_settings()
+
+    def upload_logo(self, data_url: object) -> dict:
+        if not isinstance(data_url, str):
+            raise ServiceError("请选择图片文件")
+        match = re.fullmatch(
+            r"data:image/(png|jpeg|webp|gif);base64,([A-Za-z0-9+/=\r\n]+)", data_url
+        )
+        if not match:
+            raise ServiceError("仅支持 PNG、JPG、WebP、GIF 图片")
+        mime = match.group(1)
+        encoded = match.group(2)
+        if len(encoded) > int(MAX_LOGO_BYTES * 1.5):
+            raise ServiceError("图片大小请控制在 2 MB 以内", 413, "logo_too_large")
+        try:
+            data = base64.b64decode(encoded, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise ServiceError("图片数据有误") from exc
+        if not data:
+            raise ServiceError("图片数据为空")
+        if len(data) > MAX_LOGO_BYTES:
+            raise ServiceError("图片大小请控制在 2 MB 以内", 413, "logo_too_large")
+
+        magic_ok = {
+            "png": data.startswith(b"\x89PNG\r\n\x1a\n"),
+            "jpeg": data.startswith(b"\xff\xd8\xff"),
+            "gif": data.startswith((b"GIF87a", b"GIF89a")),
+            "webp": len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP",
+        }
+        if not magic_ok[mime]:
+            raise ServiceError("图片内容与格式不符")
+        suffix = {"png": ".png", "jpeg": ".jpg", "webp": ".webp", "gif": ".gif"}[mime]
+        filename = f"logo-{uuid.uuid4().hex[:10]}{suffix}"
+        target = self.config.logo_dir / filename
+        target.write_bytes(data)
+
+        with self.db() as conn:
+            previous = _meta(conn).get("logo_file", "")
+            _set_meta(conn, "logo_file", filename)
+        if previous and previous != filename:
+            self._remove_logo_file(previous)
+        return self.get_settings()
+
+    def reset_logo(self) -> dict:
+        with self.db() as conn:
+            previous = _meta(conn).get("logo_file", "")
+            _set_meta(conn, "logo_file", "")
+        if previous:
+            self._remove_logo_file(previous)
+        return self.get_settings()
+
+    def _remove_logo_file(self, filename: str) -> None:
+        try:
+            target = self.logo_disk_path(filename)
+            if target:
+                target.unlink(missing_ok=True)
+        except OSError:
+            logger.warning("清理旧 Logo 文件未完成：%s", filename)
+
+    def logo_disk_path(self, filename: str) -> Path | None:
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,90}\.(?:png|jpg|jpeg|webp|gif)", filename):
+            return None
+        root = self.config.logo_dir.resolve()
+        candidate = root / filename
+        try:
+            if not candidate.exists() or not candidate.is_file():
+                return None
+            resolved = candidate.resolve()
+            resolved.relative_to(root)
+            return resolved
+        except (OSError, ValueError):
+            return None
+
+    # ------------------------------------------------------------------ backups
+    @staticmethod
+    def _backup_name_valid(name: str) -> bool:
+        return bool(re.fullmatch(r"strmbank-\d{8}-\d{6}(?:-\d+)?\.db", name))
+
+    def _backup_path(self, name: str) -> Path:
+        if not self._backup_name_valid(name):
+            raise ServiceError("备份文件名称有误")
+        target = self.config.backup_dir / name
+        try:
+            target.resolve().relative_to(self.config.backup_dir.resolve())
+        except ValueError as exc:
+            raise ServiceError("备份文件名称有误") from exc
+        return target
+
+    def _list_backups(self) -> list[dict]:
+        backups: list[dict] = []
+        if not self.config.backup_dir.exists():
+            return backups
+        for path in self.config.backup_dir.iterdir():
+            if not path.is_file() or not self._backup_name_valid(path.name):
+                continue
+            stat = path.stat()
+            backups.append(
+                {
+                    "name": path.name,
+                    "size": stat.st_size,
+                    "created_at": _iso_from_timestamp(stat.st_mtime),
+                }
+            )
+        backups.sort(key=lambda item: item["created_at"], reverse=True)
+        return backups
+
+    def list_backups(self) -> list[dict]:
+        return self._list_backups()
+
+    def create_backup(self) -> dict:
+        self.config.backup_dir.mkdir(parents=True, exist_ok=True)
+        base = "strmbank-" + datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+        target = self.config.backup_dir / f"{base}.db"
+        counter = 2
+        while target.exists():
+            target = self.config.backup_dir / f"{base}-{counter}.db"
+            counter += 1
+        source = connect(self.config.db_path)
+        destination = sqlite3.connect(str(target))
+        try:
+            source.backup(destination)
+        finally:
+            destination.close()
+            source.close()
+        backups = self._list_backups()
+        for stale in backups[MAX_BACKUPS:]:
+            try:
+                self._backup_path(stale["name"]).unlink(missing_ok=True)
+            except (OSError, ServiceError):
+                pass
+        logger.info("数据库备份已创建：%s", target.name)
+        return next(item for item in self._list_backups() if item["name"] == target.name)
+
+    def delete_backup(self, name: str) -> None:
+        target = self._backup_path(name)
+        if not target.exists():
+            raise ServiceError("备份文件不存在", 404, "not_found")
+        target.unlink()
+
+    def backup_download_path(self, name: str) -> Path:
+        target = self._backup_path(name)
+        if not target.is_file():
+            raise ServiceError("备份文件不存在", 404, "not_found")
+        return target
+
+    # ------------------------------------------------------------------ libraries
+    def _active_ids(self) -> tuple[int | None, int | None]:
+        with self._state_lock:
+            return self.active_library_id, self.active_run_id
+
+    def _public_library(self, row: sqlite3.Row | dict, active_id: int | None) -> dict:
+        data = dict(row)
+        library_id = data["id"]
+        for key in ("overwrite", "delete_orphans", "enabled"):
+            data[key] = bool(data.get(key, 0))
+        data["artifact_count"] = int(data.get("artifact_count", 0))
+        data["is_running"] = library_id == active_id
+        return data
+
+    def list_libraries(self) -> list[dict]:
+        active_id, _ = self._active_ids()
+        with self.db() as conn:
+            rows = conn.execute(
+                "SELECT l.*, (SELECT COUNT(*) FROM artifacts a WHERE a.library_id = l.id) "
+                "AS artifact_count FROM libraries l ORDER BY l.id DESC"
+            ).fetchall()
+        return [self._public_library(row, active_id) for row in rows]
+
+    def get_library(self, library_id: int) -> dict | None:
+        active_id, _ = self._active_ids()
+        with self.db() as conn:
+            row = conn.execute(
+                "SELECT l.*, (SELECT COUNT(*) FROM artifacts a WHERE a.library_id = l.id) "
+                "AS artifact_count FROM libraries l WHERE l.id = ?",
+                (library_id,),
+            ).fetchone()
+        return self._public_library(row, active_id) if row else None
+
+    def _normalize_library(self, payload: dict, existing: dict | None) -> dict:
+        if not isinstance(payload, dict):
+            raise ServiceError("提交的数据格式有误")
+
+        def field(key: str, default=None):
+            if key in payload:
+                return payload[key]
+            if existing is not None:
+                return existing.get(key, default)
+            return default
+
+        name_raw = field("name")
+        if not isinstance(name_raw, str):
+            raise ServiceError("请填写媒体库名称")
+        name = name_raw.strip()
+        if not 1 <= len(name) <= 80:
+            raise ServiceError("媒体库名称长度需为 1–80 个字符")
+
+        try:
+            source_dir = resolve_under(self.config.source_root, field("source_dir"), "源目录")
+            output_dir = resolve_under(self.config.media_root, field("output_dir"), "STRM 输出目录")
+            base_url = normalize_http_url(field("base_url"), "媒体源地址")
+            query_string = normalize_query(field("query_string", ""))
+            extensions = normalize_extensions(field("extensions", DEFAULT_EXTENSIONS))
+            patterns = normalize_patterns(field("exclude_patterns", ""))
+        except GenerationError as exc:
+            raise ServiceError(str(exc)) from exc
+
+        url_mode = field("url_mode", "direct")
+        if url_mode not in {"direct", "gateway"}:
+            raise ServiceError("链接模式有误")
+
+        flags: dict[str, bool] = {}
+        for key, default in (
+            ("overwrite", True),
+            ("delete_orphans", False),
+            ("enabled", True),
+        ):
+            value = field(key, default)
+            if not isinstance(value, bool):
+                raise ServiceError(f"字段 {key} 需为布尔值")
+            flags[key] = value
+
+        interval_raw = field("interval_minutes", 0)
+        if isinstance(interval_raw, bool):
+            raise ServiceError("自动生成周期需为整数分钟")
+        if isinstance(interval_raw, int):
+            interval = interval_raw
+        elif isinstance(interval_raw, str) and interval_raw.strip().isdigit():
+            interval = int(interval_raw.strip())
+        else:
+            raise ServiceError("自动生成周期需为整数分钟")
+        if not 0 <= interval <= 10080:
+            raise ServiceError("自动生成周期需在 0–10080 分钟之间")
+
+        current_id = existing["id"] if existing else None
+        normalized_output = os.path.normcase(os.path.normpath(str(output_dir)))
+        with self.db() as conn:
+            rows = conn.execute("SELECT id, name, output_dir FROM libraries").fetchall()
+        for row in rows:
+            if row["id"] == current_id:
+                continue
+            other = os.path.normcase(os.path.normpath(row["output_dir"]))
+            if other == normalized_output:
+                raise ServiceError(
+                    f"该输出目录已被媒体库「{row['name']}」使用，请为每个媒体库分配独立目录",
+                    409,
+                    "output_conflict",
+                )
+
+        return {
+            "name": name,
+            "source_dir": str(source_dir),
+            "output_dir": str(output_dir),
+            "base_url": base_url,
+            "query_string": query_string,
+            "url_mode": url_mode,
+            "extensions": extensions,
+            "exclude_patterns": "\n".join(patterns),
+            "overwrite": flags["overwrite"],
+            "delete_orphans": flags["delete_orphans"],
+            "enabled": flags["enabled"],
+            "interval_minutes": interval,
+        }
+
+    def create_library(self, payload: dict) -> dict:
+        data = self._normalize_library(payload, None)
+        now = utc_now()
+        with self.db() as conn:
+            cursor = conn.execute(
+                "INSERT INTO libraries (name, source_dir, output_dir, base_url, query_string, "
+                "url_mode, extensions, exclude_patterns, overwrite, delete_orphans, enabled, "
+                "interval_minutes, last_status, last_message, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'never', '', ?, ?)",
+                (
+                    data["name"],
+                    data["source_dir"],
+                    data["output_dir"],
+                    data["base_url"],
+                    data["query_string"],
+                    data["url_mode"],
+                    data["extensions"],
+                    data["exclude_patterns"],
+                    int(data["overwrite"]),
+                    int(data["delete_orphans"]),
+                    int(data["enabled"]),
+                    data["interval_minutes"],
+                    now,
+                    now,
+                ),
+            )
+            library_id = int(cursor.lastrowid)
+        library = self.get_library(library_id)
+        assert library is not None
+        return library
+
+    def update_library(self, library_id: int, payload: dict) -> dict:
+        existing = self.get_library(library_id)
+        if not existing:
+            raise ServiceError("媒体库不存在", 404, "not_found")
+        if existing["is_running"]:
+            raise ServiceError("该媒体库正在生成，请等待当前任务完成", 409, "library_running")
+        data = self._normalize_library(payload, existing)
+        now = utc_now()
+        with self.db() as conn:
+            conn.execute(
+                "UPDATE libraries SET name = ?, source_dir = ?, output_dir = ?, base_url = ?, "
+                "query_string = ?, url_mode = ?, extensions = ?, exclude_patterns = ?, "
+                "overwrite = ?, delete_orphans = ?, enabled = ?, interval_minutes = ?, "
+                "updated_at = ? WHERE id = ?",
+                (
+                    data["name"],
+                    data["source_dir"],
+                    data["output_dir"],
+                    data["base_url"],
+                    data["query_string"],
+                    data["url_mode"],
+                    data["extensions"],
+                    data["exclude_patterns"],
+                    int(data["overwrite"]),
+                    int(data["delete_orphans"]),
+                    int(data["enabled"]),
+                    data["interval_minutes"],
+                    now,
+                    library_id,
+                ),
+            )
+            if data["output_dir"] != existing["output_dir"]:
+                conn.execute("DELETE FROM artifacts WHERE library_id = ?", (library_id,))
+        library = self.get_library(library_id)
+        assert library is not None
+        return library
+
+    def delete_library(self, library_id: int) -> None:
+        existing = self.get_library(library_id)
+        if not existing:
+            raise ServiceError("媒体库不存在", 404, "not_found")
+        if existing["is_running"]:
+            raise ServiceError("该媒体库正在生成，请等待当前任务完成", 409, "library_running")
+        with self.db() as conn:
+            conn.execute("DELETE FROM libraries WHERE id = ?", (library_id,))
+
+    # ------------------------------------------------------------------ runs
+    def start_run(self, library_id: int, dry_run: bool, trigger: str = "manual") -> int:
+        if not self.run_lock.acquire(blocking=False):
+            raise ServiceError("已有生成任务在运行，请等待当前任务完成", 409, "run_busy")
+        run_id: int | None = None
+        try:
+            with self.db() as conn:
+                library = conn.execute(
+                    "SELECT id, name, enabled, interval_minutes FROM libraries WHERE id = ?",
+                    (library_id,),
+                ).fetchone()
+                if not library:
+                    raise ServiceError("媒体库不存在", 404, "not_found")
+                if trigger == "schedule" and (
+                    not library["enabled"] or not library["interval_minutes"]
+                ):
+                    raise ServiceError("该媒体库未启用定时生成")
+                now = utc_now()
+                cursor = conn.execute(
+                    "INSERT INTO runs (library_id, library_name, mode, status, \"trigger\", started_at) "
+                    "VALUES (?, ?, ?, 'running', ?, ?)",
+                    (
+                        library_id,
+                        library["name"],
+                        "dry_run" if dry_run else "generate",
+                        trigger,
+                        now,
+                    ),
+                )
+                run_id = int(cursor.lastrowid)
+                if not dry_run:
+                    conn.execute(
+                        "UPDATE libraries SET last_run_at = ?, last_status = 'running', "
+                        "last_message = '' WHERE id = ?",
+                        (now, library_id),
+                    )
+            with self._state_lock:
+                self.active_library_id = library_id
+                self.active_run_id = run_id
+            worker = threading.Thread(
+                target=self._run_worker,
+                args=(run_id, library_id, dry_run),
+                name=f"strmbank-run-{run_id}",
+                daemon=True,
+            )
+            worker.start()
+            return run_id
+        except Exception:
+            with self._state_lock:
+                self.active_library_id = None
+                self.active_run_id = None
+            if run_id is not None:
+                try:
+                    with self.db() as conn:
+                        conn.execute(
+                            "UPDATE runs SET status = 'failed', finished_at = ?, "
+                            "message = '任务未能启动' WHERE id = ?",
+                            (utc_now(), run_id),
+                        )
+                        if not dry_run:
+                            conn.execute(
+                                "UPDATE libraries SET last_status = 'failed', "
+                                "last_message = '任务未能启动' WHERE id = ?",
+                                (library_id,),
+                            )
+                except sqlite3.Error:
+                    pass
+            self.run_lock.release()
+            raise
+
+    def _run_worker(self, run_id: int, library_id: int, dry_run: bool) -> None:
+        try:
+            with self.db() as conn:
+                lib_row = conn.execute(
+                    "SELECT * FROM libraries WHERE id = ?", (library_id,)
+                ).fetchone()
+                if not lib_row:
+                    raise ServiceError("媒体库不存在", 404, "not_found")
+                library = dict(lib_row)
+                previous = [
+                    row["rel_path"]
+                    for row in conn.execute(
+                        "SELECT rel_path FROM artifacts WHERE library_id = ? AND output_dir = ?",
+                        (library_id, library["output_dir"]),
+                    ).fetchall()
+                ]
+                gateway_public_url = _meta(conn).get("gateway_public_url", "")
+
+            result = generate_library(
+                self.config, library, gateway_public_url, previous, dry_run=dry_run
+            )
+            status = "success"
+            if result["failed"] > 0:
+                touched = (
+                    result["created"]
+                    + result["updated"]
+                    + result["skipped"]
+                    + result["deleted"]
+                )
+                status = "partial" if touched > 0 else "failed"
+            message = summarize_result(result)
+            issues = result["issues"][:60]
+            now = utc_now()
+
+            with self.db() as conn:
+                conn.execute(
+                    "UPDATE runs SET status = ?, finished_at = ?, total = ?, created = ?, "
+                    "updated = ?, skipped = ?, conflicts = ?, deleted = ?, failed = ?, "
+                    "message = ?, errors_json = ? WHERE id = ?",
+                    (
+                        status,
+                        now,
+                        result["total"],
+                        result["created"],
+                        result["updated"],
+                        result["skipped"],
+                        result["conflicts"],
+                        result["deleted"],
+                        result["failed"],
+                        message,
+                        json.dumps(issues, ensure_ascii=False),
+                        run_id,
+                    ),
+                )
+                if not dry_run:
+                    conn.execute(
+                        "UPDATE libraries SET last_status = ?, last_message = ? WHERE id = ?",
+                        (status, message, library_id),
+                    )
+                    for artifact in result["artifacts"]:
+                        conn.execute(
+                            "INSERT INTO artifacts (library_id, output_dir, rel_path, source_rel, "
+                            "url, generated_at) VALUES (?, ?, ?, ?, ?, ?) "
+                            "ON CONFLICT(library_id, rel_path) DO UPDATE SET "
+                            "output_dir = excluded.output_dir, source_rel = excluded.source_rel, "
+                            "url = excluded.url, generated_at = excluded.generated_at",
+                            (
+                                library_id,
+                                result["output_dir"],
+                                artifact["rel_path"],
+                                artifact["source_rel"],
+                                artifact["url"],
+                                now,
+                            ),
+                        )
+                    for rel_path in result["removed_artifacts"]:
+                        conn.execute(
+                            "DELETE FROM artifacts WHERE library_id = ? AND output_dir = ? "
+                            "AND rel_path = ?",
+                            (library_id, result["output_dir"], rel_path),
+                        )
+                conn.execute(
+                    "DELETE FROM runs WHERE id NOT IN "
+                    "(SELECT id FROM runs ORDER BY id DESC LIMIT 500)"
+                )
+            logger.info(
+                "任务 #%s %s：%s（%s）",
+                run_id,
+                library["name"],
+                message,
+                "试运行" if dry_run else "正式生成",
+            )
+        except Exception as exc:  # noqa: BLE001 - a failed run must be recorded
+            if isinstance(exc, ServiceError):
+                detail = exc.message
+            else:
+                logger.exception("任务 #%s 执行异常", run_id)
+                detail = str(exc).strip() or exc.__class__.__name__
+            message = f"任务失败：{detail}"[:500]
+            try:
+                with self.db() as conn:
+                    conn.execute(
+                        "UPDATE runs SET status = 'failed', finished_at = ?, message = ?, "
+                        "errors_json = ? WHERE id = ?",
+                        (utc_now(), message, json.dumps([message], ensure_ascii=False), run_id),
+                    )
+                    if not dry_run:
+                        conn.execute(
+                            "UPDATE libraries SET last_status = 'failed', last_message = ? "
+                            "WHERE id = ?",
+                            (message, library_id),
+                        )
+            except sqlite3.Error:
+                logger.exception("任务 #%s 的失败状态未能写入", run_id)
+        finally:
+            with self._state_lock:
+                self.active_library_id = None
+                self.active_run_id = None
+            self.run_lock.release()
+
+    @staticmethod
+    def _public_run(row: sqlite3.Row | dict) -> dict:
+        data = dict(row)
+        try:
+            errors = json.loads(data.pop("errors_json", "[]") or "[]")
+        except json.JSONDecodeError:
+            errors = []
+        data["errors"] = errors if isinstance(errors, list) else []
+        data["dry_run"] = data.get("mode") == "dry_run"
+        return data
+
+    def list_runs(self, limit: int = 50) -> list[dict]:
+        limit = max(1, min(int(limit), 200))
+        with self.db() as conn:
+            rows = conn.execute(
+                "SELECT * FROM runs ORDER BY id DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [self._public_run(row) for row in rows]
+
+    def get_run(self, run_id: int) -> dict | None:
+        with self.db() as conn:
+            row = conn.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
+        return self._public_run(row) if row else None
+
+    def dashboard(self) -> dict:
+        active_id, active_run_id = self._active_ids()
+        with self.db() as conn:
+            stats = {
+                "libraries": conn.execute("SELECT COUNT(*) FROM libraries").fetchone()[0],
+                "enabled_libraries": conn.execute(
+                    "SELECT COUNT(*) FROM libraries WHERE enabled = 1"
+                ).fetchone()[0],
+                "artifacts": conn.execute("SELECT COUNT(*) FROM artifacts").fetchone()[0],
+                "runs": conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0],
+                "running": conn.execute(
+                    "SELECT COUNT(*) FROM runs WHERE status = 'running'"
+                ).fetchone()[0],
+            }
+            library_rows = conn.execute(
+                "SELECT l.*, (SELECT COUNT(*) FROM artifacts a WHERE a.library_id = l.id) "
+                "AS artifact_count FROM libraries l ORDER BY l.id DESC LIMIT 5"
+            ).fetchall()
+            run_rows = conn.execute("SELECT * FROM runs ORDER BY id DESC LIMIT 6").fetchall()
+        return {
+            "stats": stats,
+            "libraries": [self._public_library(row, active_id) for row in library_rows],
+            "runs": [self._public_run(row) for row in run_rows],
+            "active_run_id": active_run_id,
+        }
+
+    # ------------------------------------------------------------------ scheduler
+    def start_scheduler(self) -> None:
+        if self._scheduler_thread and self._scheduler_thread.is_alive():
+            return
+        self._scheduler_thread = threading.Thread(
+            target=self._scheduler_loop, name="strmbank-scheduler", daemon=True
+        )
+        self._scheduler_thread.start()
+
+    def _scheduler_loop(self) -> None:
+        while not self.stop_event.wait(4):
+            try:
+                now = datetime.now(timezone.utc)
+                with self.db() as conn:
+                    libraries = conn.execute(
+                        "SELECT id, last_run_at, interval_minutes FROM libraries "
+                        "WHERE enabled = 1 AND interval_minutes > 0 AND last_status != 'running' "
+                        "ORDER BY id"
+                    ).fetchall()
+                for library in libraries:
+                    if self.stop_event.is_set():
+                        break
+                    last = parse_utc(library["last_run_at"])
+                    due = last is None or (
+                        now - last
+                    ).total_seconds() >= library["interval_minutes"] * 60
+                    if not due or self.run_lock.locked():
+                        continue
+                    try:
+                        self.start_run(int(library["id"]), False, "schedule")
+                    except ServiceError as exc:
+                        logger.warning("定时任务未启动：%s", exc.message)
+                    break
+            except Exception:  # noqa: BLE001 - keep the scheduler alive
+                logger.exception("定时调度检查异常")

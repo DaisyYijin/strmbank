@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0b0c10">
+  <meta name="description" content="Strmbank｜影栈 — 自托管的 STRM 媒体库生成工具">
+  <title>Strmbank｜影栈</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <div id="app">
+    <div class="boot-screen">
+      <div class="boot-brand">
+        <span class="brand-mark lg" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="28" height="28" fill="none">
+            <path d="M16 4 28 10.5 16 17 4 10.5 16 4Z" fill="currentColor"/>
+            <path d="m4 15.5 12 6.5 12-6.5M4 20.5 16 27l12-6.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity=".72"/>
+          </svg>
+        </span>
+        <div class="boot-wordmark"><strong>Strmbank</strong><span>影栈</span></div>
+      </div>
+      <div class="boot-progress"><span></span></div>
+      <p>正在整理你的影栈…</p>
+    </div>
+  </div>
+  <div id="modal-root"></div>
+  <div id="toast-root" class="toast-root" aria-live="polite" aria-atomic="false"></div>
+  <noscript>
+    <div class="fatal-screen"><div class="fatal-card"><h1>请启用 JavaScript</h1><p>管理后台需要 JavaScript 才能运行。</p></div></div>
+  </noscript>
+  <script src="/static/app.js" defer></script>
+</body>
+</html>

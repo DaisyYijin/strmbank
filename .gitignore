@@ -1,0 +1,17 @@
+.env
+data/
+config/
+media/
+source/
+logo/
+backups/
+__pycache__/
+*.py[cod]
+*.log
+.venv/
+venv/
+node_modules/
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
