@@ -297,6 +297,68 @@ class OrganizerModuleTests(unittest.TestCase):
                 config, {"wash": {"yaml": "默认:\n  mode: unknown\n"}}
             )
 
+    def test_organizer_directories_save_without_strm_output(self) -> None:
+        config = organizer.merge_organizer_config(
+            None,
+            {
+                "directories": {
+                    "storage": "p115",
+                    "source_dirs": ["/影视整理/等待整理"],
+                    "existing_dir": "/影视整理/存在目录",
+                    "redundant_dir": "/影视整理/冗余目录",
+                }
+            },
+        )
+        self.assertEqual(
+            config["directories"]["source_dirs"], ["/影视整理/等待整理"]
+        )
+        self.assertEqual(config["directories"]["existing_dir"], "/影视整理/存在目录")
+        self.assertEqual(config["directories"]["redundant_dir"], "/影视整理/冗余目录")
+        saved = organizer.merge_organizer_config(
+            config, {"directories": {"strm_output_dir": ""}}
+        )
+        self.assertEqual(saved["directories"]["strm_output_dir"], "")
+
+    def test_one_click_creates_three_organizer_directories(self) -> None:
+        calls = []
+
+        class FakeBackend:
+            def __init__(self, client, iter_files, get_id):
+                self.client = client
+
+            def _cid(self, path, *, create=False):
+                calls.append((path, create))
+                return len(calls)
+
+        with (
+            patch.object(organizer, "P115OrganizerBackend", FakeBackend),
+            patch("app.cloud._new_p115_client", return_value=object()),
+            patch(
+                "app.cloud._load_p115client",
+                return_value=(object(), object(), object()),
+            ),
+        ):
+            result = organizer.ensure_p115_organizer_directories("fake-cookie")
+        self.assertEqual(
+            result["directories"],
+            [
+                "/影视整理/等待整理",
+                "/影视整理/存在目录",
+                "/影视整理/冗余目录",
+            ],
+        )
+        self.assertEqual(result["source_dirs"], ["/影视整理/等待整理"])
+        self.assertEqual(result["existing_dir"], "/影视整理/存在目录")
+        self.assertEqual(result["redundant_dir"], "/影视整理/冗余目录")
+        self.assertEqual(
+            calls,
+            [
+                ("/影视整理/等待整理", True),
+                ("/影视整理/存在目录", True),
+                ("/影视整理/冗余目录", True),
+            ],
+        )
+
     def test_ai_response_parsing(self) -> None:
         parsed = organizer.parse_media_filename("Unknown.Movie.mkv")
         response = {
@@ -463,6 +525,29 @@ class OrganizerServiceTests(unittest.TestCase):
         self.service = AppService(self.config)
         self.addCleanup(self.service.close)
         self.addCleanup(self._tmp.cleanup)
+
+    def test_create_organizer_directories_uses_115_account(self) -> None:
+        payload = {
+            "base": "/影视整理",
+            "source_dirs": ["/影视整理/等待整理"],
+            "existing_dir": "/影视整理/存在目录",
+            "redundant_dir": "/影视整理/冗余目录",
+            "directories": [
+                "/影视整理/等待整理",
+                "/影视整理/存在目录",
+                "/影视整理/冗余目录",
+            ],
+        }
+        with (
+            patch.object(self.service, "p115_cookies", return_value="fake-cookie"),
+            patch(
+                "app.service.organizer.ensure_p115_organizer_directories",
+                return_value=payload,
+            ) as create,
+        ):
+            result = self.service.create_organizer_directories()
+        self.assertEqual(result, payload)
+        create.assert_called_once_with("fake-cookie")
 
     def test_update_organizer_and_dry_run(self) -> None:
         source = Path(self._tmp.name) / "source"

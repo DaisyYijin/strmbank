@@ -3371,8 +3371,9 @@ code.inline {
 
 .toast-root {
   position: fixed;
+  top: 18px;
   right: 22px;
-  bottom: 22px;
+  bottom: auto;
   z-index: 250;
   display: flex;
   flex-direction: column;
@@ -3386,9 +3387,9 @@ code.inline {
   align-items: flex-start;
   gap: 10px;
   width: fit-content;
-  min-width: 260px;
-  max-width: min(430px, calc(100vw - 32px));
-  padding: 12px 14px;
+  min-width: 0;
+  max-width: min(360px, calc(100vw - 32px));
+  padding: 10px 13px;
   color: var(--text-soft);
   font-size: 13px;
   line-height: 1.55;
@@ -3406,7 +3407,16 @@ code.inline {
 
 .toast-icon {
   flex: none;
-  margin-top: 2px;
+  margin-top: 1px;
+}
+
+.toast-text {
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .toast.success .toast-icon {
@@ -3476,7 +3486,7 @@ code.inline {
 @keyframes toastIn {
   from {
     opacity: 0;
-    transform: translateY(10px) scale(0.98);
+    transform: translateY(-8px) scale(0.98);
   }
   to {
     opacity: 1;
@@ -3487,7 +3497,7 @@ code.inline {
 @keyframes toastOut {
   to {
     opacity: 0;
-    transform: translateY(6px) scale(0.98);
+    transform: translateY(-4px) scale(0.98);
   }
 }
 
@@ -3770,15 +3780,16 @@ code.inline {
   }
 
   .toast-root {
+    top: 12px;
     right: 12px;
-    bottom: 12px;
-    left: 12px;
-    align-items: stretch;
+    bottom: auto;
+    left: auto;
+    align-items: flex-end;
   }
 
   .toast {
-    width: 100%;
-    max-width: none;
+    width: auto;
+    max-width: min(340px, calc(100vw - 24px));
     min-width: 0;
   }
 }

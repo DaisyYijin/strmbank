@@ -10,7 +10,7 @@
     libraries: { title: "媒体库", subtitle: "管理网盘来源、STRM 输出位置与链接模式" },
     sync: { title: "媒体同步", subtitle: "依托 115 生活日志同步媒体并生成 STRM" },
     p115: { title: "账号登陆", subtitle: "扫码登录 115 网盘，查看会员与存储容量" },
-    runs: { title: "任务记录", subtitle: "每一次正式生成与试运行都有迹可循" },
+  runs: { title: "任务记录", subtitle: "每一次生成、同步与整理都有迹可循" },
     organizer: { title: "媒体整理", subtitle: "整理目录、重命名、二级分类、洗版策略与 AI 增强" },
     notifications: { title: "消息通知", subtitle: "Telegram、企业微信、QQ、Emby 与通知教程" },
     settings: { title: "设置", subtitle: "TMDB、项目代理、STRM 域名与管理员安全" },
@@ -291,13 +291,13 @@
   function modeLabel(run) {
     if (run.mode === "sync_full") return "全量同步";
     if (run.mode === "sync_incremental") return "增量同步";
-    return run.dry_run ? "试运行" : "正式生成";
+    return "生成任务";
   }
 
   function modeBadgeLabel(run) {
     if (run.mode === "sync_full") return "全量同步";
     if (run.mode === "sync_incremental") return "增量同步";
-    return run.dry_run ? "试运行" : "正式";
+    return "生成";
   }
 
   function triggerLabel(trigger) {
@@ -394,13 +394,21 @@
   function showToast(message, type = "success") {
     const root = document.getElementById("toast-root");
     if (!root) return;
-    while (root.children.length >= 4) root.firstElementChild.remove();
+    const fullText = String(message ?? "").trim();
+    if (!fullText) return;
+    const signature = `${type}|${fullText}`;
+    if ([...root.children].some((item) => item.dataset.signature === signature && !item.classList.contains("is-leaving"))) {
+      return;
+    }
+    while (root.children.length >= 2) root.firstElementChild.remove();
     const toast = document.createElement("div");
     toast.className = `toast ${type}`;
+    toast.dataset.signature = signature;
+    toast.title = fullText;
     toast.setAttribute("role", type === "error" ? "alert" : "status");
     const iconName = { success: "check", error: "alert", warning: "alert", info: "info" }[type] || "info";
     toast.innerHTML = `<span class="toast-icon">${icon(iconName, 17)}</span><span class="toast-text"></span>`;
-    toast.querySelector(".toast-text").textContent = message;
+    toast.querySelector(".toast-text").textContent = fullText.length > 96 ? `${fullText.slice(0, 95)}…` : fullText;
     root.appendChild(toast);
     const remove = () => {
       if (!toast.isConnected) return;
@@ -1046,7 +1054,7 @@
       : emptyStateHtml({
           iconName: "pulse",
           title: "还没有任务记录",
-          text: "生成或试运行媒体库后，结果会显示在这里。",
+        text: "生成媒体库后，结果会显示在这里。",
           compact: true,
         });
     return `<section class="hero panel">
@@ -1082,7 +1090,7 @@
         </section>
         <section class="panel">
           <div class="panel-head">
-            <div><h3>最近任务</h3><p>正式生成与试运行的执行结果</p></div>
+          <div><h3>最近任务</h3><p>媒体库生成任务的执行结果</p></div>
             <a class="text-link" href="#/runs">查看全部 ${icon("arrowRight", 13)}</a>
           </div>
           <div class="panel-body">${runList}</div>
@@ -1167,7 +1175,6 @@
       ${message}
       <div class="lib-actions">
         <button class="btn btn-primary btn-sm" type="button" data-action="run-library" data-id="${lib.id}" data-dry="false" ${running ? "disabled" : ""}>${running ? '<span class="spinner"></span>生成中' : `${icon("play", 14)}立即生成`}</button>
-        <button class="btn btn-secondary btn-sm" type="button" data-action="run-library" data-id="${lib.id}" data-dry="true" ${running ? "disabled" : ""}>${icon("flask", 15)}试运行</button>
         <span class="spacer"></span>
         <button class="btn btn-ghost btn-sm" type="button" data-action="edit-library" data-id="${lib.id}" ${running ? "disabled" : ""}>${icon("pencil", 14)}编辑</button>
       </div>
@@ -2088,7 +2095,7 @@
       return `<section class="panel">${emptyStateHtml({
         iconName: "pulse",
         title: "还没有任务记录",
-        text: "前往媒体库点击「立即生成」或「试运行」，执行结果会出现在这里。",
+        text: "前往媒体库点击「立即生成」，执行结果会出现在这里。",
         actions: `<a class="btn btn-primary" href="#/libraries">${icon("film", 16)}前往媒体库</a>`,
       })}</section>`;
     }
@@ -2681,17 +2688,17 @@ tv:
 
   function organizerRunHtml(run) {
     if (!run) {
-      return `<div class="empty-state"><p>还没有整理记录。</p><span>在「整理目录」填写来源与目标目录后，可以先试运行查看结果。</span></div>`;
+      return `<div class="empty-state"><p>还没有整理记录。</p><span>在「整理目录」填写来源与目标目录后，点击「开始整理」查看结果。</span></div>`;
     }
     const actionLabels = {
       move: "已移动",
-      would_move: "待移动（试运行）",
+      would_move: "待移动",
       replace: "已替换旧版",
-      would_replace: "待替换（试运行）",
+      would_replace: "待替换",
       skip: "保留旧版",
-      would_skip: "保留旧版（试运行）",
+      would_skip: "保留旧版",
       coexist: "已并存",
-      would_coexist: "待并存（试运行）",
+      would_coexist: "待并存",
       unrecognized: "移到冗余目录",
       error: "失败",
     };
@@ -2749,7 +2756,7 @@ tv:
       <div class="card-title-row">
         <div class="card-title">
           <span class="card-title-icon">${icon("pulse", 19)}</span>
-          <div><h2>${run.dry_run ? "最近一次试运行" : "最近一次正式整理"}</h2><p>${esc(when)}${run.dry_run ? " · 试运行未移动任何文件" : ""}</p></div>
+          <div><h2>最近一次整理</h2><p>${esc(when)}</p></div>
         </div>
       </div>
       <div class="organizer-stats">${summary}</div>
@@ -2795,7 +2802,7 @@ tv:
             <div><h2>整理目录</h2><p>等待整理、存在目录、冗余目录三级工作区；整理只处理 115 网盘文件，STRM 由全量同步配置处理。</p></div>
           </div>
         </div>
-        <div class="inline-note">${icon("info", 15)}<span>这是 115 网盘文件整理：等待整理、存在目录、冗余目录都选择 115 网盘目录，可通过右侧按钮浏览选择。</span></div>
+        <div class="inline-note">${icon("info", 15)}<span>这是 115 网盘文件整理：等待整理、存在目录、冗余目录都选择 115 网盘目录，可通过右侧按钮浏览选择。点击「一键创建整理目录」会在 115 创建 <code>/影视整理/等待整理</code>、<code>/影视整理/存在目录</code>、<code>/影视整理/冗余目录</code> 并自动填入保存。</span></div>
         <form id="organizer-directories-form" class="form-stack" novalidate>
           <input type="hidden" name="storage" value="p115">
           <div class="field">
@@ -2824,7 +2831,7 @@ tv:
           </div>
           <div class="form-error" id="organizer-directories-error" role="alert" hidden></div>
           <div class="form-actions">
-            <button class="btn btn-secondary" type="button" data-action="organizer-dry-run">${icon("flask", 16)}试运行</button>
+            <button class="btn btn-secondary" type="button" data-action="organizer-create-dirs">${icon("folder", 16)}一键创建整理目录</button>
             <button class="btn btn-secondary" type="button" data-action="organizer-run">${icon("play", 16)}开始整理</button>
             <button class="btn btn-primary" type="submit">${icon("save", 16)}保存目录设置</button>
           </div>
@@ -4060,14 +4067,14 @@ tv:
   }
 
   async function startLibraryRun(libraryId, dryRun, button) {
-    setButtonBusy(button, true, dryRun ? "预演中…" : "启动中…");
+    setButtonBusy(button, true, "启动中…");
     try {
       const result = await api(`/api/libraries/${libraryId}/run`, {
         method: "POST",
         body: { dry_run: dryRun },
       });
       watchRun(result.run_id);
-      showToast(dryRun ? "试运行已启动" : "生成任务已启动", "info");
+      showToast("生成任务已启动", "info");
       await reloadAfterChange();
     } catch (error) {
       if (error.status !== 401) {
@@ -4461,10 +4468,6 @@ tv:
         source_dirs: value("source_dirs"),
         existing_dir: value("existing_dir"),
         redundant_dir: value("redundant_dir"),
-        strm_output_dir: value("strm_output_dir"),
-        strm_enabled: form.elements.strm_enabled?.value === "true",
-        extensions: value("extensions"),
-        recursive: form.elements.recursive?.value === "true",
       };
     }
     if (section === "rename") {
@@ -4507,12 +4510,39 @@ tv:
     }
   }
 
-  async function runOrganizerAction(dryRun, button) {
-    if (button) setButtonBusy(button, true, dryRun ? "试运行中…" : "整理中…");
+  async function createOrganizerDirectories(button) {
+    if (button) setButtonBusy(button, true, "创建中…");
+    try {
+      const result = await api("/api/organizer/directories/create", {
+        method: "POST",
+        body: {},
+      });
+      const form = document.getElementById("organizer-directories-form");
+      if (!form) return;
+      form.elements.source_dirs.value =
+        (result.source_dirs || [])[0] || (result.directories || [])[0] || "";
+      form.elements.existing_dir.value = result.existing_dir || "";
+      form.elements.redundant_dir.value = result.redundant_dir || "";
+      const data = await api("/api/organizer", {
+        method: "PUT",
+        body: { directories: organizerSectionFromForm(form, "directories") },
+      });
+      state.organizer = data;
+      showToast("整理目录已创建并保存", "success");
+      render();
+    } catch (error) {
+      if (error.status !== 401) showToast(error.message, "error");
+    } finally {
+      if (button && document.body.contains(button)) setButtonBusy(button, false);
+    }
+  }
+
+  async function runOrganizerAction(button) {
+    if (button) setButtonBusy(button, true, "整理中…");
     try {
       const data = await api("/api/organizer/run", {
         method: "POST",
-        body: { dry_run: Boolean(dryRun) },
+        body: { dry_run: false },
       });
       state.organizer = {
         ...(state.organizer || {}),
@@ -4520,7 +4550,7 @@ tv:
         last_run: data.last_run,
       };
       state.organizerTab = "records";
-      showToast(dryRun ? "试运行完成" : "媒体整理完成", "success");
+      showToast("媒体整理完成", "success");
       render();
     } catch (error) {
       if (error.status !== 401) showToast(error.message, "error");
@@ -4902,11 +4932,11 @@ tv:
       case "copy-notification-url":
         await copyNotificationUrl(actionEl.dataset.target || "");
         break;
-      case "organizer-dry-run":
-        await runOrganizerAction(true, actionEl);
+      case "organizer-create-dirs":
+        await createOrganizerDirectories(actionEl);
         break;
       case "organizer-run":
-        await runOrganizerAction(false, actionEl);
+        await runOrganizerAction(actionEl);
         break;
       case "organizer-test-ai":
         await testOrganizerAi(actionEl);

@@ -1639,7 +1639,18 @@ class AppService:
             self.add_log(f"AI 接口连接测试失败：{exc}", "error", "organizer")
             raise ServiceError(str(exc), 502, "organizer_ai_failed") from exc
 
-    def run_organizer(self, dry_run: bool = True) -> dict:
+    def create_organizer_directories(self) -> dict:
+        cookies = self.p115_cookies()
+        if not cookies:
+            raise ServiceError(
+                "请先在左侧「账号登陆」中登录 115 账号", 409, "p115_not_logged_in"
+            )
+        try:
+            return organizer.ensure_p115_organizer_directories(cookies)
+        except organizer.OrganizerError as exc:
+            raise ServiceError(str(exc), 502, "organizer_create_dirs_failed") from exc
+
+    def run_organizer(self, dry_run: bool = False) -> dict:
         if not self.organizer_lock.acquire(blocking=False):
             raise ServiceError("已有整理任务在运行，请稍后再试", 409, "organizer_busy")
         try:

@@ -626,13 +626,14 @@ def merge_organizer_config(current: dict | None, payload: object) -> dict:
             ("target_dir", "目标媒体目录"),
             ("existing_dir", "存在目录"),
             ("redundant_dir", "冗余目录"),
-            ("strm_output_dir", "STRM 输出目录"),
         ):
             if key in update:
                 value = _clean_text(update[key], 500, label)
                 if not value:
                     raise ValueError(f"请填写{label}")
                 section[key] = value
+        if "strm_output_dir" in update:
+            section["strm_output_dir"] = str(update["strm_output_dir"] or "").strip()[:500]
         if "extensions" in update:
             raw = str(update["extensions"] or "").strip()
             if not raw:
@@ -2034,6 +2035,41 @@ def _cloud_target_relative(category: str, folder: str, filename: str) -> str:
             pieces.append(part)
     pieces.append(filename)
     return "/".join(pieces)
+
+
+ORGANIZER_DIRECTORY_BASE = "/影视整理"
+ORGANIZER_DIRECTORY_NAMES = ("等待整理", "存在目录", "冗余目录")
+
+
+def ensure_p115_organizer_directories(cookies: str) -> dict:
+    cookies = str(cookies or "").strip()
+    if not cookies:
+        raise OrganizerError("请先在左侧「账号登陆」中登录 115 账号")
+    try:
+        from .cloud import _load_p115client, _new_p115_client
+
+        client = _new_p115_client(cookies)
+        _, get_id, _ = _load_p115client()
+    except Exception as exc:  # noqa: BLE001
+        raise OrganizerError(str(exc)) from exc
+    backend = P115OrganizerBackend(client, lambda *args, **kwargs: iter(()), get_id)
+    paths: list[str] = []
+    for name in ORGANIZER_DIRECTORY_NAMES:
+        path = f"{ORGANIZER_DIRECTORY_BASE}/{name}"
+        try:
+            backend._cid(path, create=True)
+        except OrganizerError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise OrganizerError(f"创建 115 目录失败：{path}（{_p115_error(exc)}）") from exc
+        paths.append(path)
+    return {
+        "base": ORGANIZER_DIRECTORY_BASE,
+        "source_dirs": [paths[0]],
+        "existing_dir": paths[1],
+        "redundant_dir": paths[2],
+        "directories": paths,
+    }
 
 
 def run_p115_organizer(

@@ -500,6 +500,8 @@ class WebHandler(BaseHTTPRequestHandler):
             )
         if path == "/api/organizer/ai/test":
             return allow({"POST": WebHandler._api_organizer_ai_test})
+        if path == "/api/organizer/directories/create":
+            return allow({"POST": WebHandler._api_organizer_create_dirs})
         if path == "/api/organizer/run":
             return allow({"POST": WebHandler._api_organizer_run})
         if path == "/api/logs":
@@ -809,7 +811,12 @@ class WebHandler(BaseHTTPRequestHandler):
         self, service, session, token, method, path, query
     ) -> None:
         payload = self._read_json()
-        self._send_json(200, service.run_organizer(bool(payload.get("dry_run", True))))
+        self._send_json(200, service.run_organizer(bool(payload.get("dry_run", False))))
+
+    def _api_organizer_create_dirs(
+        self, service, session, token, method, path, query
+    ) -> None:
+        self._send_json(200, service.create_organizer_directories())
 
     def _api_logs_get(
         self, service, session, token, method, path, query
