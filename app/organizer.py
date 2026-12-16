@@ -1,0 +1,1177 @@
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import time
+import ipaddress
+from copy import deepcopy
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+import urllib.parse
+import urllib.request
+
+from . import notifications
+from .generator import GenerationError, normalize_http_url
+
+
+class OrganizerError(Exception):
+    """A local media organizing operation failed."""
+
+
+DEFAULT_ORGANIZER_CONFIG = {
+    "directories": {
+        "source_dirs": [],
+        "target_dir": "/media/媒体库",
+        "existing_dir": "/media/已存在",
+        "redundant_dir": "/media/冗余",
+        "extensions": ".mkv,.mp4,.avi,.mov,.wmv,.ts,.m2ts,.flv,.webm,.rmvb,.iso",
+        "recursive": True,
+    },
+    "rename": {
+        "movie_folder": "{title} ({year})",
+        "movie_file": "{title} ({year})",
+        "tv_folder": "{title} ({year})/Season {season:02d}",
+        "tv_file": "{title} - S{season:02d}E{episode:02d}",
+    },
+    "category": {
+        "rules": (
+            "电影/动画电影 | type=movie | genre=动画,动漫\n"
+            "电影/华语电影 | type=movie | lang=zh,cn\n"
+            "电影/外语电影 | type=movie | lang=en,ja,ko,fr,de,es,it,ru,pt,hi,th\n"
+            "电影/未分类 | type=movie\n"
+            "电视剧/国漫 | type=tv | genre=动画,动漫 | lang=zh,cn\n"
+            "电视剧/日番 | type=tv | genre=动画,动漫 | lang=ja\n"
+            "电视剧/国产剧 | type=tv | lang=zh,cn\n"
+            "电视剧/日韩剧 | type=tv | lang=ja,ko\n"
+            "电视剧/未分类 | type=tv"
+        ),
+    },
+    "wash": {
+        "mode": "better",
+        "prefer_resolution": "max",
+        "tie_size": "small",
+        "loser_dir": "existing",
+    },
+    "ai": {
+        "enabled": False,
+        "api_url": "https://api.openai.com/v1",
+        "api_key": "",
+        "model": "",
+    },
+}
+
+SIDECAR_EXTENSIONS = {
+    ".srt",
+    ".ass",
+    ".ssa",
+    ".sub",
+    ".idx",
+    ".vtt",
+    ".nfo",
+    ".jpg",
+    ".jpeg",
+    ".png",
+    ".webp",
+    ".gif",
+}
+
+TEMPLATE_VARIABLES = {
+    "title": "识别后的片名",
+    "year": "上映年份",
+    "season": "季号，可写 {season:02d}",
+    "episode": "集号，可写 {episode:02d}",
+    "resolution": "分辨率，如 1080p / 2160p",
+    "source": "片源，如 BluRay / WEB-DL",
+    "codec": "视频编码，如 x265",
+    "group": "发布组",
+    "tmdb_id": "TMDB ID",
+    "original_name": "原文件名（不含扩展名）",
+    "ext": "扩展名，含点",
+}
+
+
+def load_organizer_config(raw: str | dict | None) -> dict:
+    config = deepcopy(DEFAULT_ORGANIZER_CONFIG)
+    if isinstance(raw, str) and raw.strip():
+        try:
+            raw = json.loads(raw)
+        except json.JSONDecodeError:
+            raw = None
+    if not isinstance(raw, dict):
+        return config
+    for section in ("directories", "rename", "category", "wash", "ai"):
+        value = raw.get(section)
+        if isinstance(value, dict):
+            config[section].update(value)
+    if not isinstance(config["directories"].get("source_dirs"), list):
+        config["directories"]["source_dirs"] = []
+    return config
+
+
+def _as_bool(value: object, label: str) -> bool:
+    if isinstance(value, bool):
+        return value
+    text = str(value or "").strip().lower()
+    if text in {"1", "true", "yes", "on"}:
+        return True
+    if text in {"0", "false", "no", "off", ""}:
+        return False
+    raise ValueError(f"{label}选项有误")
+
+
+def _clean_text(value: object, max_length: int, label: str) -> str:
+    text = str(value or "").strip()
+    if len(text) > max_length:
+        raise ValueError(f"{label}过长")
+    return text
+
+
+def _clean_template(value: object, label: str, *, allow_slash: bool) -> str:
+    template = _clean_text(value, 300, label)
+    if not template:
+        raise ValueError(f"请填写{label}")
+    if template.startswith("/") or "\\" in template:
+        raise ValueError(f"{label}需使用相对路径")
+    parts = template.split("/")
+    if any(part in {".", ".."} or not part.strip() for part in parts):
+        raise ValueError(f"{label}路径无效")
+    if not allow_slash and len(parts) > 1:
+        raise ValueError(f"{label}只填写文件名")
+    return template
+
+
+def _safe_category(value: str) -> str:
+    category = value.strip().strip("/")
+    if not category:
+        raise ValueError("请填写分类名称")
+    parts = category.split("/")
+    if "\\" in category or any(part in {"", ".", ".."} for part in parts):
+        raise ValueError(f"分类名称无效：{value}")
+    return "/".join(part.strip() for part in parts)
+
+
+def parse_category_rules(text: object) -> list[dict]:
+    rules: list[dict] = []
+    for index, raw_line in enumerate(str(text or "").splitlines(), start=1):
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = [part.strip() for part in line.split("|")]
+        category = _safe_category(parts[0])
+        rule: dict[str, Any] = {
+            "category": category,
+            "type": "",
+            "genres": [],
+            "languages": [],
+            "countries": [],
+        }
+        for condition in parts[1:]:
+            if not condition:
+                continue
+            if "=" not in condition:
+                raise ValueError(f"二级分类第 {index} 行条件格式有误")
+            key, value = condition.split("=", 1)
+            key = key.strip().lower()
+            values = [item.strip() for item in value.split(",") if item.strip()]
+            if key in {"type", "media_type"}:
+                if len(values) != 1 or values[0] not in {"movie", "tv"}:
+                    raise ValueError(f"二级分类第 {index} 行 type 需为 movie 或 tv")
+                rule["type"] = values[0]
+            elif key in {"genre", "genres"}:
+                rule["genres"] = [item.lower() for item in values]
+            elif key in {"lang", "language"}:
+                rule["languages"] = [item.lower() for item in values]
+            elif key in {"country", "origin_country"}:
+                rule["countries"] = [item.upper() for item in values]
+            else:
+                raise ValueError(f"二级分类第 {index} 行使用了未知条件：{key}")
+        rules.append(rule)
+    return rules
+
+
+def merge_organizer_config(current: dict | None, payload: object) -> dict:
+    if not isinstance(payload, dict):
+        raise ValueError("提交的数据格式有误")
+    config = load_organizer_config(current)
+    if "directories" in payload:
+        update = payload["directories"]
+        if not isinstance(update, dict):
+            raise ValueError("整理目录配置格式有误")
+        section = config["directories"]
+        if "source_dirs" in update:
+            raw_dirs = update["source_dirs"]
+            if isinstance(raw_dirs, str):
+                source_dirs = raw_dirs.splitlines()
+            elif isinstance(raw_dirs, list):
+                source_dirs = [str(item) for item in raw_dirs]
+            else:
+                raise ValueError("来源目录格式有误")
+            section["source_dirs"] = list(
+                dict.fromkeys(item.strip() for item in source_dirs if item.strip())
+            )
+        for key, label in (
+            ("target_dir", "目标媒体目录"),
+            ("existing_dir", "已存在目录"),
+            ("redundant_dir", "冗余目录"),
+        ):
+            if key in update:
+                value = _clean_text(update[key], 500, label)
+                if not value:
+                    raise ValueError(f"请填写{label}")
+                section[key] = value
+        if "extensions" in update:
+            raw = str(update["extensions"] or "").strip()
+            if not raw:
+                raw = DEFAULT_ORGANIZER_CONFIG["directories"]["extensions"]
+            extensions = []
+            for item in re.split(r"[,\s，]+", raw):
+                token = item.strip().lower()
+                if not token:
+                    continue
+                if not token.startswith("."):
+                    token = "." + token
+                if not re.fullmatch(r"\.[a-z0-9]{1,10}", token):
+                    raise ValueError(f"视频扩展名格式有误：{item}")
+                extensions.append(token)
+            section["extensions"] = ",".join(dict.fromkeys(extensions))
+        if "recursive" in update:
+            section["recursive"] = _as_bool(update["recursive"], "递归扫描")
+    if "rename" in payload:
+        update = payload["rename"]
+        if not isinstance(update, dict):
+            raise ValueError("重命名规则格式有误")
+        for key, label in (
+            ("movie_folder", "电影文件夹模板"),
+            ("movie_file", "电影文件模板"),
+            ("tv_folder", "剧集文件夹模板"),
+            ("tv_file", "剧集文件模板"),
+        ):
+            if key in update:
+                config["rename"][key] = _clean_template(
+                    update[key],
+                    label,
+                    allow_slash=key.endswith("_folder"),
+                )
+    if "category" in payload:
+        update = payload["category"]
+        if not isinstance(update, dict) or "rules" not in update:
+            raise ValueError("二级分类配置格式有误")
+        rules = str(update["rules"] or "").strip()
+        if rules:
+            parse_category_rules(rules)
+        config["category"]["rules"] = rules
+    if "wash" in payload:
+        update = payload["wash"]
+        if not isinstance(update, dict):
+            raise ValueError("洗版策略格式有误")
+        section = config["wash"]
+        if "mode" in update:
+            mode = _clean_text(update["mode"], 32, "洗版模式")
+            if mode not in {"better", "always", "coexist", "skip"}:
+                raise ValueError("洗版模式选项有误")
+            section["mode"] = mode
+        if "prefer_resolution" in update:
+            value = _clean_text(update["prefer_resolution"], 32, "分辨率偏好")
+            if value not in {"max", "1080p"}:
+                raise ValueError("分辨率偏好选项有误")
+            section["prefer_resolution"] = value
+        if "tie_size" in update:
+            value = _clean_text(update["tie_size"], 32, "同画质体积偏好")
+            if value not in {"small", "large", "any"}:
+                raise ValueError("同画质体积偏好选项有误")
+            section["tie_size"] = value
+        if "loser_dir" in update:
+            value = _clean_text(update["loser_dir"], 32, "旧版去向")
+            if value not in {"existing", "redundant"}:
+                raise ValueError("旧版去向选项有误")
+            section["loser_dir"] = value
+    if "ai" in payload:
+        update = payload["ai"]
+        if not isinstance(update, dict):
+            raise ValueError("AI 配置格式有误")
+        section = config["ai"]
+        for key, label, limit in (
+            ("api_url", "AI API 地址", 500),
+            ("api_key", "AI API 密钥", 512),
+            ("model", "AI 模型名称", 256),
+        ):
+            if key in update:
+                section[key] = _clean_text(update[key], limit, label)
+        if section["api_url"]:
+            try:
+                section["api_url"] = normalize_http_url(
+                    section["api_url"], "AI API 地址"
+                )
+            except GenerationError as exc:
+                raise ValueError(str(exc)) from exc
+        else:
+            section["api_url"] = DEFAULT_ORGANIZER_CONFIG["ai"]["api_url"]
+        if "enabled" in update:
+            section["enabled"] = _as_bool(update["enabled"], "AI 启用状态")
+        if section["enabled"] and not section["model"]:
+            raise ValueError("启用 AI 增强后请填写模型名称")
+    return config
+
+
+def _render_template(template: str, values: dict[str, Any]) -> str:
+    pattern = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_]*)(?::0(\d)d)?\}")
+
+    def replace(match: re.Match) -> str:
+        name = match.group(1)
+        width = match.group(2)
+        value = values.get(name, "")
+        if value is None:
+            value = ""
+        if width and str(value).isdigit():
+            return f"{int(value):0{int(width)}d}"
+        return str(value)
+
+    rendered = pattern.sub(replace, template)
+    rendered = re.sub(r"\(\s*\)|\[\s*\]", "", rendered)
+    rendered = re.sub(r"\s*/\s*", "/", rendered)
+    rendered = re.sub(r"[ \t]+", " ", rendered).strip(" ._-")
+    return rendered
+
+
+def _safe_target(target_root: Path, category: str, folder: str, filename: str) -> Path:
+    folder_parts = [part.strip() for part in folder.replace("\\", "/").split("/") if part.strip()]
+    if any(part in {".", ".."} for part in folder_parts):
+        raise OrganizerError("整理后的目录包含非法路径")
+    category_parts = [part for part in category.split("/") if part]
+    if any(part in {".", ".."} for part in category_parts):
+        raise OrganizerError("二级分类包含非法路径")
+    return target_root.joinpath(*category_parts, *folder_parts, filename)
+
+
+def _quality_info(stem: str) -> dict:
+    lowered = stem.lower()
+    resolution = ""
+    for candidate, normalized in (
+        ("2160p", "2160"),
+        ("4k", "2160"),
+        ("1080p", "1080"),
+        ("720p", "720"),
+        ("480p", "480"),
+    ):
+        if candidate in lowered:
+            resolution = normalized
+            break
+    source = ""
+    for candidate, normalized in (
+        ("remux", "remux"),
+        ("blu-ray", "bluray"),
+        ("bluray", "bluray"),
+        ("web-dl", "web-dl"),
+        ("webdl", "web-dl"),
+        ("webrip", "webrip"),
+        ("hdtv", "hdtv"),
+        ("dvdrip", "dvdrip"),
+        ("cam", "cam"),
+    ):
+        if candidate in lowered:
+            source = normalized
+            break
+    codec = ""
+    for candidate, normalized in (
+        ("x265", "x265"),
+        ("h265", "H265"),
+        ("hevc", "HEVC"),
+        ("x264", "x264"),
+        ("h264", "H264"),
+        ("avc", "AVC"),
+        ("av1", "AV1"),
+    ):
+        if candidate in lowered:
+            codec = normalized
+            break
+    dv = bool(re.search(r"(?:^|[ ._-])(?:dv|dovi|dolby[ ._-]?vision)(?:[ ._-]|$)", lowered))
+    group_match = re.search(r"-([a-z0-9]+)$", stem.strip(), flags=re.I)
+    group = group_match.group(1) if group_match else ""
+    return {
+        "resolution": resolution,
+        "source": source,
+        "codec": codec,
+        "group": group,
+        "dv": dv,
+    }
+
+
+def _clean_title(text: str) -> str:
+    cleaned = re.sub(
+        r"(?i)\b(?:2160p|1080p|720p|480p|4k|remux|blu-?ray|web-?dl|webrip|hdtv|dvdrip|x264|x265|h264|h265|hevc|avc|av1|hdr10?|dv|dovi|atmos|truehd|dts|aac|remux)\b",
+        " ",
+        text,
+    )
+    cleaned = re.sub(r"[\[\]\(\)\{\}]", " ", cleaned)
+    cleaned = cleaned.replace(".", " ").replace("_", " ")
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" -_.")
+    return cleaned or "未识别"
+
+
+def parse_media_filename(filename: str) -> dict:
+    original_name = Path(filename).name
+    stem = Path(original_name).stem
+    lowered = stem
+    tv_match: re.Match | None = None
+    season = 1
+    episode: int | None = None
+    for pattern, kind in (
+        (r"(?i)(?:^|[ ._-])S(\d{1,2})[ ._-]?E(\d{1,3})(?:[ ._-]|$)", "se"),
+        (r"(?i)(?:^|[ ._-])(\d{1,2})x(\d{1,3})(?:[ ._-]|$)", "x"),
+        (r"第\s*(\d{1,2})\s*季.*?第\s*(\d{1,3})\s*集", "cn"),
+        (r"(?i)(?:^|[ ._-])EP?(\d{1,3})(?:[ ._-]|$)", "ep"),
+    ):
+        tv_match = re.search(pattern, stem)
+        if tv_match:
+            if kind == "ep":
+                season = 1
+                episode = int(tv_match.group(1))
+            else:
+                season = int(tv_match.group(1))
+                episode = int(tv_match.group(2))
+            break
+    media_type = "tv" if tv_match else "movie"
+    if tv_match:
+        prefix = stem[: tv_match.start()]
+    else:
+        prefix = stem
+    year_matches = list(
+        re.finditer(r"(?<!\d)((?:19|20)\d{2})(?!\d)", prefix)
+    )
+    year: int | None = None
+    title_text = prefix
+    if year_matches:
+        last = year_matches[-1]
+        year = int(last.group(1))
+        title_text = prefix[: last.start()]
+    elif not tv_match:
+        quality_at = re.search(
+            r"(?i)(?:[ ._-])(2160p|1080p|720p|480p|4k|remux|blu-?ray|web-?dl|webrip|hdtv|dvdrip)",
+            prefix,
+        )
+        if quality_at:
+            title_text = prefix[: quality_at.start()]
+    title = _clean_title(title_text)
+    info = _quality_info(stem)
+    return {
+        "title": title,
+        "year": year,
+        "media_type": media_type,
+        "season": season if media_type == "tv" else None,
+        "episode": episode,
+        "resolution": info["resolution"],
+        "source": info["source"],
+        "codec": info["codec"],
+        "group": info["group"],
+        "dv": info["dv"],
+        "original_name": stem,
+        "ext": Path(original_name).suffix,
+        "genres": [],
+        "original_language": "",
+        "origin_country": [],
+        "tmdb_id": "",
+    }
+
+
+def _request_json(
+    request: urllib.request.Request,
+    *,
+    proxy: str = "",
+    label: str = "",
+    timeout: float = 20,
+) -> dict:
+    try:
+        return notifications._request_json(
+            request, proxy=proxy, label=label, timeout=timeout
+        )
+    except notifications.NotificationError as exc:
+        raise OrganizerError(str(exc)) from exc
+
+
+def _tmdb_request(
+    path: str,
+    params: dict[str, Any],
+    settings: dict,
+    proxy: str,
+) -> dict:
+    api_key = str(settings.get("tmdb_api_key") or "").strip()
+    if not api_key:
+        raise OrganizerError("未配置 TMDB API Key")
+    base = str(settings.get("tmdb_base_url") or "https://api.themoviedb.org").rstrip("/")
+    if not base.endswith("/3"):
+        base += "/3"
+    query = dict(params)
+    headers = {"Accept": "application/json", "User-Agent": "Strmbank"}
+    if api_key.startswith("eyJ"):
+        headers["Authorization"] = f"Bearer {api_key}"
+    else:
+        query["api_key"] = api_key
+    request = urllib.request.Request(
+        f"{base}{path}?{urllib.parse.urlencode(query)}",
+        headers=headers,
+        method="GET",
+    )
+    return _request_json(request, proxy=proxy, label="TMDB")
+
+
+def _tmdb_genres(
+    media_type: str, settings: dict, proxy: str, cache: dict
+) -> dict[int, str]:
+    if media_type in cache:
+        return cache[media_type]
+    try:
+        data = _tmdb_request(
+            f"/genre/{media_type}/list",
+            {"language": settings.get("tmdb_language") or "zh-CN"},
+            settings,
+            proxy,
+        )
+        mapping = {
+            int(item.get("id")): str(item.get("name") or "")
+            for item in data.get("genres") or []
+            if isinstance(item, dict) and item.get("id") is not None
+        }
+    except OrganizerError:
+        mapping = {}
+    cache[media_type] = mapping
+    return mapping
+
+
+def _tmdb_lookup(
+    parsed: dict,
+    settings: dict,
+    proxy: str,
+    genre_cache: dict,
+) -> dict | None:
+    if not str(settings.get("tmdb_api_key") or "").strip():
+        return None
+    query = str(parsed.get("title") or "").strip()
+    if not query or query == "未识别":
+        return None
+    media_type = parsed.get("media_type") if parsed.get("media_type") in {"movie", "tv"} else "movie"
+    endpoint = "/search/tv" if media_type == "tv" else "/search/movie"
+    language = settings.get("tmdb_language") or "zh-CN"
+    attempts = []
+    if parsed.get("year"):
+        attempts.append(parsed["year"])
+    attempts.append(None)
+    result: dict | None = None
+    for year in attempts:
+        params: dict[str, Any] = {
+            "query": query,
+            "language": language,
+            "include_adult": "false",
+        }
+        if year:
+            params["first_air_date_year" if media_type == "tv" else "year"] = year
+        try:
+            data = _tmdb_request(endpoint, params, settings, proxy)
+        except OrganizerError:
+            return None
+        results = data.get("results") or []
+        if isinstance(results, list) and results:
+            result = results[0] if isinstance(results[0], dict) else None
+            if result:
+                break
+    if not result:
+        return None
+    genres_map = _tmdb_genres(media_type, settings, proxy, genre_cache)
+    genres = [
+        genres_map.get(int(genre_id), "")
+        for genre_id in result.get("genre_ids") or []
+        if str(genre_id).isdigit()
+    ]
+    year_value = (
+        result.get("release_date")
+        if media_type == "movie"
+        else result.get("first_air_date")
+    )
+    year_text = str(year_value or "")
+    year = int(year_text[:4]) if year_text[:4].isdigit() else parsed.get("year")
+    return {
+        "title": result.get("title" if media_type == "movie" else "name")
+        or result.get("original_title" if media_type == "movie" else "original_name")
+        or parsed.get("title"),
+        "year": year,
+        "media_type": media_type,
+        "genres": [genre for genre in genres if genre],
+        "original_language": str(result.get("original_language") or "").lower(),
+        "origin_country": [
+            str(country).upper()
+            for country in result.get("origin_country") or []
+            if country
+        ],
+        "tmdb_id": str(result.get("id") or ""),
+    }
+
+
+def _ai_endpoint(api_url: str) -> str:
+    base = str(api_url or "").strip().rstrip("/")
+    if base.endswith("/chat/completions"):
+        return base
+    return base + "/chat/completions"
+
+
+def _proxy_for_url(url: str, proxy: str) -> str:
+    if not proxy:
+        return ""
+    try:
+        host = urllib.parse.urlsplit(url).hostname or ""
+        if host in {"localhost", "host.docker.internal"}:
+            return ""
+        address = ipaddress.ip_address(host)
+        if address.is_private or address.is_loopback or address.is_link_local:
+            return ""
+    except ValueError:
+        pass
+    return proxy
+
+
+def test_ai(config: dict, proxy: str = "") -> dict:
+    if not isinstance(config, dict):
+        raise OrganizerError("AI 配置格式有误")
+    api_url = str(config.get("api_url") or "").strip()
+    model = str(config.get("model") or "").strip()
+    if not api_url or not model:
+        raise OrganizerError("请填写 AI API 地址和模型名称")
+    headers = {"Accept": "application/json", "Content-Type": "application/json", "User-Agent": "Strmbank"}
+    key = str(config.get("api_key") or "").strip()
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    payload = {
+        "model": model,
+        "messages": [{"role": "user", "content": "请只回复 OK"}],
+        "temperature": 0,
+        "max_tokens": 16,
+    }
+    try:
+        request = urllib.request.Request(
+            _ai_endpoint(api_url),
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        data = _request_json(
+            request,
+            proxy=_proxy_for_url(api_url, proxy),
+            label="AI 接口",
+            timeout=30,
+        )
+    except OrganizerError:
+        raise
+    if not isinstance(data.get("choices"), list):
+        raise OrganizerError("AI 接口返回内容格式有误")
+    return {"ok": True, "message": "AI 接口连接成功"}
+
+
+def _ai_identify(parsed: dict, config: dict, proxy: str = "") -> dict | None:
+    if not config.get("enabled"):
+        return None
+    api_url = str(config.get("api_url") or "").strip()
+    model = str(config.get("model") or "").strip()
+    if not api_url or not model:
+        return None
+    headers = {"Accept": "application/json", "Content-Type": "application/json", "User-Agent": "Strmbank"}
+    key = str(config.get("api_key") or "").strip()
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    prompt = (
+        "你是影视文件整理助手。根据文件名识别影视作品，只返回一个 JSON 对象，不要 Markdown：\n"
+        '{"title":"片名","year":2008,"media_type":"movie","season":null,"episode":null,'
+        '"genres":["类型"],"original_language":"zh"}\n'
+        "规则：media_type 只能是 movie 或 tv；电视剧填写 season 和 episode，电影填 null；"
+        "genres 使用中文类型名，例如 动画、科幻、动作；年份和类型不确定时填 null 或空数组。\n"
+        f"文件名：{parsed.get('original_name', '')}"
+    )
+    payload = {
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": 0.1,
+        "max_tokens": 500,
+    }
+    try:
+        request = urllib.request.Request(
+            _ai_endpoint(api_url),
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        data = _request_json(
+            request,
+            proxy=_proxy_for_url(api_url, proxy),
+            label="AI 接口",
+            timeout=35,
+        )
+        content = data["choices"][0]["message"]["content"]
+    except Exception:  # noqa: BLE001
+        return None
+    text = str(content or "").strip()
+    text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.I | re.S).strip()
+    match = re.search(r"\{.*\}", text, flags=re.S)
+    if not match:
+        return None
+    try:
+        result = json.loads(match.group(0))
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(result, dict) or not str(result.get("title") or "").strip():
+        return None
+    if result.get("media_type") not in {"movie", "tv"}:
+        result["media_type"] = parsed.get("media_type") or "movie"
+    return result
+
+
+def _needs_ai(parsed: dict) -> bool:
+    return (
+        parsed.get("title") == "未识别"
+        or not parsed.get("year")
+        or (parsed.get("media_type") == "tv" and not parsed.get("episode"))
+    )
+
+
+def _select_category(item: dict, rules: list[dict]) -> str:
+    genres = {str(value).lower() for value in item.get("genres") or []}
+    language = str(item.get("original_language") or "").lower()
+    countries = {str(value).upper() for value in item.get("origin_country") or []}
+    media_type = item.get("media_type") or "movie"
+    for rule in rules:
+        if rule.get("type") and rule["type"] != media_type:
+            continue
+        if rule.get("genres") and not genres.intersection(rule["genres"]):
+            continue
+        if rule.get("languages") and language not in rule["languages"]:
+            continue
+        if rule.get("countries") and not countries.intersection(rule["countries"]):
+            continue
+        return rule["category"]
+    return "电影/未分类" if media_type == "movie" else "电视剧/未分类"
+
+
+def _quality_score(filename: str, wash: dict) -> tuple[int, bool]:
+    info = _quality_info(Path(filename).stem)
+    resolution = info["resolution"]
+    if wash.get("prefer_resolution") == "1080p":
+        res_rank = {"2160": 1, "1080": 5, "720": 4, "480": 2}.get(resolution, 0)
+    else:
+        res_rank = {"2160": 5, "1080": 4, "720": 3, "480": 2}.get(resolution, 0)
+    source_rank = {
+        "remux": 5,
+        "bluray": 4,
+        "web-dl": 3,
+        "webrip": 2,
+        "hdtv": 1,
+        "dvdrip": 1,
+        "cam": 0,
+    }.get(info["source"], 0)
+    return res_rank * 100 + source_rank * 10 + (1 if info["dv"] else 0), info["dv"]
+
+
+def _decide_wash(
+    new_score: int,
+    old_score: int,
+    new_size: int,
+    old_size: int,
+    wash: dict,
+) -> str:
+    mode = wash.get("mode") or "better"
+    if mode == "always":
+        return "replace"
+    if mode == "skip":
+        return "skip"
+    if mode == "coexist":
+        return "coexist"
+    if new_score > old_score:
+        return "replace"
+    if new_score < old_score:
+        return "skip"
+    preference = wash.get("tie_size") or "any"
+    if preference == "small":
+        return "replace" if new_size < old_size else "skip"
+    if preference == "large":
+        return "replace" if new_size > old_size else "skip"
+    return "skip"
+
+
+def _media_identity(item: dict) -> tuple:
+    media_type = str(item.get("media_type") or "movie")
+    title = re.sub(r"\s+", " ", str(item.get("title") or "").strip().lower())
+    if media_type == "tv":
+        return (
+            "tv",
+            title,
+            int(item.get("season") or 1),
+            int(item.get("episode") or 0),
+        )
+    return ("movie", title, str(item.get("year") or ""))
+
+
+def _unique_path(path: Path) -> Path:
+    if not path.exists():
+        return path
+    for index in range(2, 10000):
+        candidate = path.with_name(f"{path.stem} [{index}]{path.suffix}")
+        if not candidate.exists():
+            return candidate
+    raise OrganizerError("目标名称冲突过多")
+
+
+def _relative_target(path: Path, root: Path) -> Path:
+    try:
+        return path.relative_to(root)
+    except ValueError:
+        return Path(path.name)
+
+
+def _is_under(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+        return True
+    except (ValueError, OSError):
+        return False
+
+
+def _sidecars_for(video: Path, files: list[Path]) -> list[Path]:
+    stem = video.stem.lower()
+    result: list[Path] = []
+    for candidate in files:
+        if candidate == video or candidate.suffix.lower() not in SIDECAR_EXTENSIONS:
+            continue
+        name = candidate.name.lower()
+        if name == stem + candidate.suffix.lower() or name.startswith(stem + "."):
+            result.append(candidate)
+    return result
+
+
+def _move_media(source: Path, target: Path, sidecars: list[Path]) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    final_target = _unique_path(target) if target.exists() else target
+    shutil.move(str(source), str(final_target))
+    for sidecar in sidecars:
+        suffix = sidecar.name[len(source.stem) :]
+        sidecar_target = final_target.with_name(final_target.stem + suffix)
+        sidecar_target = _unique_path(sidecar_target)
+        sidecar_target.parent.mkdir(parents=True, exist_ok=True)
+        if sidecar.exists():
+            shutil.move(str(sidecar), str(sidecar_target))
+
+
+def _move_loser(
+    source: Path,
+    loser_root: Path,
+    target_root: Path,
+    intended: Path,
+    sidecars: list[Path],
+) -> Path:
+    relative = _relative_target(intended, target_root)
+    destination = _unique_path(loser_root / relative)
+    _move_media(source, destination, sidecars)
+    return destination
+
+
+def run_organizer(
+    config: dict,
+    *,
+    settings: dict,
+    dry_run: bool = True,
+    proxy: str = "",
+) -> dict:
+    started_at = datetime.now(timezone.utc).isoformat()
+    dirs = config.get("directories") or {}
+    source_dirs = [Path(str(item)) for item in dirs.get("source_dirs") or [] if str(item).strip()]
+    if not source_dirs:
+        raise OrganizerError("请先在「整理目录」中填写来源目录")
+    target_root = Path(str(dirs.get("target_dir") or ""))
+    existing_root = Path(str(dirs.get("existing_dir") or ""))
+    redundant_root = Path(str(dirs.get("redundant_dir") or ""))
+    if not str(dirs.get("target_dir") or "").strip():
+        raise OrganizerError("请填写目标媒体目录")
+    if not str(dirs.get("existing_dir") or "").strip():
+        raise OrganizerError("请填写已存在目录")
+    if not str(dirs.get("redundant_dir") or "").strip():
+        raise OrganizerError("请填写冗余目录")
+    resolved_target = target_root.resolve()
+    if existing_root.resolve() == resolved_target or redundant_root.resolve() == resolved_target:
+        raise OrganizerError("目标媒体目录与已存在目录或冗余目录需分开")
+    extensions = {
+        token.strip().lower()
+        for token in str(dirs.get("extensions") or "").split(",")
+        if token.strip()
+    }
+    if not extensions:
+        raise OrganizerError("请填写视频扩展名")
+    missing = [str(source) for source in source_dirs if not source.is_dir()]
+    if missing:
+        raise OrganizerError("来源目录不存在：" + "、".join(missing))
+    skip_roots = {resolved_target, existing_root.resolve(), redundant_root.resolve()}
+    video_files: list[Path] = []
+    for source_root in source_dirs:
+        if bool(dirs.get("recursive", True)):
+            walker = os.walk(source_root, topdown=True, followlinks=False)
+        else:
+            walker = [(str(source_root), [], [item.name for item in source_root.iterdir() if item.is_file()])]
+        for current, dirnames, filenames in walker:
+            current_path = Path(current)
+            dirnames[:] = [
+                name
+                for name in dirnames
+                if not name.startswith(".")
+                and not any(_is_under(current_path / name, root) for root in skip_roots)
+            ]
+            for name in filenames:
+                path = current_path / name
+                if (
+                    path.suffix.lower() in extensions
+                    and not name.startswith(".")
+                    and not name.lower().endswith((".part", ".tmp", ".!qb"))
+                    and not any(_is_under(path, root) for root in skip_roots)
+                ):
+                    video_files.append(path)
+    video_files.sort(key=lambda item: str(item).lower())
+    rules = parse_category_rules((config.get("category") or {}).get("rules") or "")
+    rename = config.get("rename") or {}
+    wash = config.get("wash") or {}
+    ai_config = config.get("ai") or {}
+    tmdb_enabled = bool(str(settings.get("tmdb_api_key") or "").strip())
+    genre_cache: dict[str, dict[int, str]] = {}
+    planned: dict[str, dict] = {}
+    planned_versions: dict[tuple, list[dict]] = {}
+    items: list[dict] = []
+    counts = {
+        "scanned": len(video_files),
+        "moved": 0,
+        "replaced": 0,
+        "kept_existing": 0,
+        "coexisting": 0,
+        "unrecognized": 0,
+        "failed": 0,
+    }
+    if not dry_run:
+        target_root.mkdir(parents=True, exist_ok=True)
+        existing_root.mkdir(parents=True, exist_ok=True)
+        redundant_root.mkdir(parents=True, exist_ok=True)
+
+    def add_item(
+        source: Path,
+        target: Path | None,
+        action: str,
+        item: dict,
+        message: str = "",
+    ) -> None:
+        if len(items) >= 200:
+            return
+        items.append(
+            {
+                "source": str(source),
+                "target": str(target) if target else "",
+                "action": action,
+                "title": item.get("title") or "",
+                "year": item.get("year"),
+                "media_type": item.get("media_type") or "",
+                "season": item.get("season"),
+                "episode": item.get("episode"),
+                "category": item.get("category") or "",
+                "resolution": item.get("resolution") or "",
+                "source_type": item.get("source_type") or "",
+                "message": message,
+            }
+        )
+
+    for video in video_files:
+        try:
+            parsed = parse_media_filename(video.name)
+            metadata = dict(parsed)
+            source_type = "filename"
+            tmdb_meta = _tmdb_lookup(parsed, settings, proxy, genre_cache) if tmdb_enabled else None
+            if tmdb_meta:
+                metadata.update(tmdb_meta)
+                source_type = "tmdb"
+            elif ai_config.get("enabled"):
+                ai_meta = _ai_identify(parsed, ai_config, proxy)
+                if ai_meta:
+                    for key in ("title", "year", "media_type", "season", "episode"):
+                        if ai_meta.get(key) not in (None, ""):
+                            metadata[key] = ai_meta[key]
+                    metadata["genres"] = [
+                        str(value) for value in ai_meta.get("genres") or [] if value
+                    ]
+                    metadata["original_language"] = str(
+                        ai_meta.get("original_language") or ""
+                    ).lower()
+                    source_type = "ai"
+                    if tmdb_enabled:
+                        retry = _tmdb_lookup(metadata, settings, proxy, genre_cache)
+                        if retry:
+                            metadata.update(retry)
+                            source_type = "tmdb"
+            metadata["source_type"] = source_type
+            category = _select_category(metadata, rules)
+            metadata["category"] = category
+            title = str(metadata.get("title") or "").strip()
+            if not title or title == "未识别" or (
+                metadata.get("media_type") == "tv" and not metadata.get("episode")
+            ):
+                counts["unrecognized"] += 1
+                destination = _unique_path(redundant_root / video.name)
+                if not dry_run:
+                    _move_media(
+                        video,
+                        destination,
+                        _sidecars_for(video, [p for p in video.parent.iterdir() if p.is_file()]),
+                    )
+                add_item(video, destination, "unrecognized", metadata, "未能识别片名或集号")
+                continue
+            values = {
+                "title": title,
+                "year": metadata.get("year") or "",
+                "season": metadata.get("season") or 1,
+                "episode": metadata.get("episode") or "",
+                "resolution": metadata.get("resolution") or "",
+                "source": metadata.get("source") or metadata.get("source") or "",
+                "codec": metadata.get("codec") or "",
+                "group": metadata.get("group") or "",
+                "tmdb_id": metadata.get("tmdb_id") or "",
+                "original_name": metadata.get("original_name") or "",
+                "ext": metadata.get("ext") or video.suffix,
+            }
+            is_tv = metadata.get("media_type") == "tv"
+            folder_template = rename.get("tv_folder" if is_tv else "movie_folder") or ""
+            file_template = rename.get("tv_file" if is_tv else "movie_file") or ""
+            folder = _render_template(folder_template, values)
+            filename_stem = _render_template(file_template, values)
+            extension = video.suffix
+            filename = filename_stem if filename_stem.lower().endswith(extension.lower()) else filename_stem + extension
+            target = _safe_target(target_root, category, folder, filename)
+            sidecars = _sidecars_for(video, [p for p in video.parent.iterdir() if p.is_file()])
+            new_score, _ = _quality_score(video.name, wash)
+            new_size = video.stat().st_size
+            identity = _media_identity(metadata)
+            loser_root = existing_root if wash.get("loser_dir") == "existing" else redundant_root
+            candidates: list[dict] = []
+            if target.parent.is_dir():
+                for candidate in target.parent.iterdir():
+                    if (
+                        not candidate.is_file()
+                        or candidate.suffix.lower() not in extensions
+                        or candidate == video
+                    ):
+                        continue
+                    try:
+                        if _media_identity(parse_media_filename(candidate.name)) == identity:
+                            candidates.append(
+                                {
+                                    "path": str(candidate),
+                                    "name": candidate.name,
+                                    "size": candidate.stat().st_size,
+                                }
+                            )
+                    except OSError:
+                        continue
+            if dry_run:
+                existing_names = {candidate.get("name") for candidate in candidates}
+                for planned_info in planned_versions.get(identity, []):
+                    if planned_info.get("name") not in existing_names:
+                        candidates.append(planned_info)
+            old_info: dict | None = None
+            if candidates:
+                scored = []
+                for candidate in candidates:
+                    score, _ = _quality_score(str(candidate.get("name") or ""), wash)
+                    scored.append(
+                        (score, int(candidate.get("size") or 0), candidate)
+                    )
+                old_info = max(scored, key=lambda value: (value[0], value[1]))[2]
+            elif target.exists() or (dry_run and str(target) in planned):
+                if target.exists():
+                    old_info = {
+                        "path": str(target),
+                        "name": target.name,
+                        "size": target.stat().st_size if target.is_file() else 0,
+                    }
+                else:
+                    old_info = planned[str(target)]
+            if old_info is not None:
+                old_name = str(old_info.get("name") or target.name)
+                old_size = int(old_info.get("size") or 0)
+                old_score, _ = _quality_score(old_name, wash)
+                old_path = (
+                    Path(str(old_info["path"])) if old_info.get("path") else None
+                )
+                decision = _decide_wash(new_score, old_score, new_size, old_size, wash)
+                if decision == "skip":
+                    counts["kept_existing"] += 1
+                    if dry_run:
+                        action = "would_skip"
+                    else:
+                        action = "skip"
+                        destination = _move_loser(video, loser_root, target_root, target, sidecars)
+                        target = destination
+                    add_item(video, target, action, metadata, "保留画质更合适的现有版本")
+                    continue
+                if decision == "coexist":
+                    counts["coexisting"] += 1
+                    if dry_run:
+                        candidate = _unique_path(target)
+                        while str(candidate) in planned:
+                            candidate = candidate.with_name(f"{candidate.stem} [2]{candidate.suffix}")
+                        target = candidate
+                        action = "would_coexist"
+                    else:
+                        action = "coexist"
+                        target = _unique_path(target)
+                    planned[str(target)] = {"name": target.name, "size": new_size}
+                    planned_versions.setdefault(identity, []).append(
+                        {"name": target.name, "size": new_size}
+                    )
+                    if not dry_run:
+                        _move_media(video, target, sidecars)
+                    add_item(video, target, action, metadata, "保留两份")
+                    continue
+                counts["replaced"] += 1
+                if dry_run:
+                    action = "would_replace"
+                    planned[str(target)] = {"name": target.name, "size": new_size}
+                    planned_versions.setdefault(identity, []).append(
+                        {"name": target.name, "size": new_size}
+                    )
+                else:
+                    action = "replace"
+                    old_sidecars = (
+                        _sidecars_for(
+                            old_path,
+                            [p for p in old_path.parent.iterdir() if p.is_file()],
+                        )
+                        if old_path and old_path.exists()
+                        else []
+                    )
+                    if old_path and old_path.exists():
+                        _move_loser(old_path, loser_root, target_root, target, old_sidecars)
+                    _move_media(video, target, sidecars)
+                    planned_versions.setdefault(identity, []).append(
+                        {"name": target.name, "size": new_size}
+                    )
+                add_item(video, target, action, metadata, "用画质更好的新版替换旧版")
+                continue
+            counts["moved"] += 1
+            action = "would_move" if dry_run else "move"
+            planned[str(target)] = {"name": target.name, "size": new_size}
+            planned_versions.setdefault(identity, []).append(
+                {"name": target.name, "size": new_size}
+            )
+            if not dry_run:
+                _move_media(video, target, sidecars)
+            add_item(video, target, action, metadata, "")
+        except Exception as exc:  # noqa: BLE001
+            counts["failed"] += 1
+            logger_message = str(exc).strip() or exc.__class__.__name__
+            add_item(video, None, "error", {}, logger_message)
+    finished_at = datetime.now(timezone.utc).isoformat()
+    return {
+        "dry_run": bool(dry_run),
+        "started_at": started_at,
+        "finished_at": finished_at,
+        **counts,
+        "items": items,
+    }

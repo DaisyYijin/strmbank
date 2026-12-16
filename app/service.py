@@ -18,7 +18,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import notifications, p115_auth, p115_store, p115_sync
+from . import notifications, organizer, p115_auth, p115_store, p115_sync
 from .cloud import (
     SourceError,
     browse_p115_directories as browse_p115_directories_in_cloud,
@@ -159,6 +159,7 @@ class AppService:
         self.stop_event = threading.Event()
         self._scheduler_thread: threading.Thread | None = None
         self._notification_thread: threading.Thread | None = None
+        self.organizer_lock = threading.Lock()
         self._recover_interrupted()
         self._auto_initialize()
 
@@ -1504,6 +1505,93 @@ class AppService:
             "ignored": False,
             "category": event["category"],
         }
+
+    # ------------------------------------------------------------------ media organizer
+    def get_organizer(self) -> dict:
+        with self.db() as conn:
+            meta = _meta(conn)
+        last_run = None
+        raw_last = meta.get("organizer_last_run", "")
+        if raw_last:
+            try:
+                parsed_last = json.loads(raw_last)
+                if isinstance(parsed_last, dict):
+                    last_run = parsed_last
+            except json.JSONDecodeError:
+                last_run = None
+        return {
+            "config": organizer.load_organizer_config(meta.get("organizer_config", "")),
+            "last_run": last_run,
+            "variables": organizer.TEMPLATE_VARIABLES,
+        }
+
+    def update_organizer(self, payload: dict) -> dict:
+        with self.db() as conn:
+            current = organizer.load_organizer_config(
+                _meta(conn).get("organizer_config", "")
+            )
+        try:
+            config = organizer.merge_organizer_config(current, payload)
+        except ValueError as exc:
+            raise ServiceError(str(exc)) from exc
+        with self.db() as conn:
+            _set_meta(
+                conn,
+                "organizer_config",
+                json.dumps(config, ensure_ascii=False),
+            )
+        return self.get_organizer()
+
+    def test_organizer_ai(self, payload: object) -> dict:
+        if not isinstance(payload, dict):
+            raise ServiceError("AI 配置格式有误")
+        with self.db() as conn:
+            current = organizer.load_organizer_config(
+                _meta(conn).get("organizer_config", "")
+            )
+        section = dict(current["ai"])
+        section.update(payload)
+        section["enabled"] = True
+        try:
+            config = organizer.merge_organizer_config(current, {"ai": section})
+        except ValueError as exc:
+            raise ServiceError(str(exc)) from exc
+        try:
+            return organizer.test_ai(
+                config["ai"], proxy=self._notification_proxy()
+            )
+        except organizer.OrganizerError as exc:
+            raise ServiceError(str(exc), 502, "organizer_ai_failed") from exc
+
+    def run_organizer(self, dry_run: bool = True) -> dict:
+        if not self.organizer_lock.acquire(blocking=False):
+            raise ServiceError("已有整理任务在运行，请稍后再试", 409, "organizer_busy")
+        try:
+            with self.db() as conn:
+                config = organizer.load_organizer_config(
+                    _meta(conn).get("organizer_config", "")
+                )
+            settings = self.get_settings()
+            try:
+                last_run = organizer.run_organizer(
+                    config,
+                    settings=settings,
+                    dry_run=bool(dry_run),
+                    proxy=str(settings.get("project_proxy") or ""),
+                )
+            except (organizer.OrganizerError, ValueError) as exc:
+                raise ServiceError(
+                    str(exc), 400, "organizer_failed"
+                ) from exc
+            with self.db() as conn:
+                _set_meta(
+                    conn,
+                    "organizer_last_run",
+                    json.dumps(last_run, ensure_ascii=False),
+                )
+            return {"config": config, "last_run": last_run}
+        finally:
+            self.organizer_lock.release()
 
     def upload_logo(self, data_url: object) -> dict:
         if not isinstance(data_url, str):

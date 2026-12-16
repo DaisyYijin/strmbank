@@ -11,6 +11,7 @@
     sync: { title: "媒体同步", subtitle: "依托 115 生活日志同步媒体并生成 STRM" },
     p115: { title: "账号登陆", subtitle: "扫码登录 115 网盘，查看会员与存储容量" },
     runs: { title: "任务记录", subtitle: "每一次正式生成与试运行都有迹可循" },
+    organizer: { title: "媒体整理", subtitle: "整理目录、重命名、二级分类、洗版策略与 AI 增强" },
     notifications: { title: "消息通知", subtitle: "Telegram、企业微信、QQ、Emby 与通知教程" },
     settings: { title: "设置", subtitle: "TMDB、项目代理、STRM 域名与管理员安全" },
   };
@@ -93,6 +94,8 @@
     settingsTab: "tmdb",
     notifications: null,
     notificationsTab: "telegram",
+    organizer: null,
+    organizerTab: "directories",
     runs: [],
     librarySearch: "",
     p115: null,
@@ -871,6 +874,7 @@
     const items = [
       ["dashboard", "dashboard", "概览"],
       ["libraries", "film", "媒体库"],
+      ["organizer", "folder", "媒体整理"],
       ["sync", "refresh", "媒体同步"],
       ["p115", "user", "账号登陆"],
       ["runs", "pulse", "任务记录"],
@@ -951,6 +955,7 @@
     if (state.view === "sync") return syncViewHtml();
     if (state.view === "p115") return p115ViewHtml();
     if (state.view === "runs") return runsViewHtml();
+    if (state.view === "organizer") return organizerViewHtml();
     if (state.view === "notifications") return notificationsViewHtml();
     if (state.view === "settings") return settingsViewHtml();
     return dashboardViewHtml();
@@ -2352,6 +2357,348 @@
     </div>`;
   }
 
+  function organizerRunHtml(run) {
+    if (!run) {
+      return `<div class="empty-state"><p>还没有整理记录。</p><span>在「整理目录」填写来源与目标目录后，可以先试运行查看结果。</span></div>`;
+    }
+    const actionLabels = {
+      move: "已移动",
+      would_move: "待移动（试运行）",
+      replace: "已替换旧版",
+      would_replace: "待替换（试运行）",
+      skip: "保留旧版",
+      would_skip: "保留旧版（试运行）",
+      coexist: "已并存",
+      would_coexist: "待并存（试运行）",
+      unrecognized: "移到冗余目录",
+      error: "失败",
+    };
+    const itemTypeLabels = { movie: "电影", tv: "剧集" };
+    const summary = [
+      ["扫描视频", run.scanned ?? 0],
+      ["新入库", run.moved ?? 0],
+      ["替换旧版", run.replaced ?? 0],
+      ["保留旧版", run.kept_existing ?? 0],
+      ["并存", run.coexisting ?? 0],
+      ["移到冗余", run.unrecognized ?? 0],
+      ["失败", run.failed ?? 0],
+    ]
+      .map(
+        ([label, value]) =>
+          `<div class="organizer-stat"><span>${esc(label)}</span><strong>${esc(value)}</strong></div>`
+      )
+      .join("");
+    const items = (run.items || [])
+      .map((item) => {
+        const action = item.action || "move";
+        const label = actionLabels[action] || action;
+        const title =
+          item.title ||
+          (item.source ? String(item.source).split(/[\\/]/).pop() : "未识别文件");
+        const meta = [
+          itemTypeLabels[item.media_type] || "",
+          item.category || "",
+          item.year ? String(item.year) : "",
+          item.season && item.episode
+            ? `S${String(item.season).padStart(2, "0")}E${String(item.episode).padStart(2, "0")}`
+            : "",
+          item.resolution || "",
+          item.source_type ? `识别来源：${item.source_type}` : "",
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        const route = item.target
+          ? `<div class="organizer-route"><span>${esc(item.source || "")}</span><b>${icon("arrowRight", 14)}</b><span>${esc(item.target || "")}</span></div>`
+          : item.message
+          ? `<div class="organizer-route organizer-error-text">${esc(item.message)}</div>`
+          : "";
+        return `<div class="organizer-result-row">
+          <span class="organizer-action ${esc(action)}">${esc(label)}</span>
+          <div class="organizer-result-main">
+            <strong>${esc(title)}</strong>
+            ${meta ? `<small>${esc(meta)}</small>` : ""}
+            ${route}
+          </div>
+        </div>`;
+      })
+      .join("");
+    const when = run.finished_at ? String(run.finished_at).replace("T", " ").replace(/\.\d+Z$/, " UTC") : "";
+    return `<section class="panel settings-card settings-card-wide">
+      <div class="card-title-row">
+        <div class="card-title">
+          <span class="card-title-icon">${icon("pulse", 19)}</span>
+          <div><h2>${run.dry_run ? "最近一次试运行" : "最近一次正式整理"}</h2><p>${esc(when)}${run.dry_run ? " · 试运行未移动任何文件" : ""}</p></div>
+        </div>
+      </div>
+      <div class="organizer-stats">${summary}</div>
+      ${items ? `<div class="organizer-result-list">${items}</div>` : `<div class="empty-state"><p>没有需要处理的项目。</p></div>`}
+    </section>`;
+  }
+
+  function organizerViewHtml() {
+    const data = state.organizer;
+    if (!data) return loadingPanelHtml("正在加载整理配置…");
+    const config = data.config || {};
+    const dirs = config.directories || {};
+    const rename = config.rename || {};
+    const category = config.category || {};
+    const wash = config.wash || {};
+    const ai = config.ai || {};
+    const tabs = [
+      ["directories", "整理目录"],
+      ["rename", "重命名规则"],
+      ["category", "二级分类"],
+      ["wash", "洗版策略"],
+      ["ai", "AI 增强"],
+      ["records", "整理记录"],
+    ];
+    const tab = tabs.some(([key]) => key === state.organizerTab)
+      ? state.organizerTab
+      : "directories";
+    const tabsHtml = tabs
+      .map(
+        ([key, label]) =>
+          `<button class="sync-tab settings-tab ${tab === key ? "active" : ""}" type="button" role="tab" aria-selected="${tab === key}" data-action="switch-organizer-tab" data-tab="${key}"><span><strong>${esc(label)}</strong></span></button>`
+      )
+      .join("");
+    const boolOptions = (value) =>
+      `<option value="true" ${value ? "selected" : ""}>是</option><option value="false" ${!value ? "selected" : ""}>否</option>`;
+    let content = "";
+
+    if (tab === "directories") {
+      content = `<section class="panel settings-card settings-card-wide">
+        <div class="card-title-row">
+          <div class="card-title">
+            <span class="card-title-icon">${icon("folder", 19)}</span>
+            <div><h2>整理目录</h2><p>扫描本地来源目录，把视频文件整理到目标媒体目录。</p></div>
+          </div>
+        </div>
+        <div class="inline-note">${icon("info", 15)}<span>这是本地文件整理：只移动来源目录里的视频和附属字幕、图片、NFO，不修改 115 网盘文件。路径按容器内路径填写，例如 <code>/media/待整理</code>。</span></div>
+        <form id="organizer-directories-form" class="form-stack" novalidate>
+          <div class="field">
+            <label for="organizer-source-dirs">来源目录</label>
+            <textarea id="organizer-source-dirs" name="source_dirs" rows="4" placeholder="/media/待整理&#10;/media/下载" spellcheck="false">${esc((dirs.source_dirs || []).join("\n"))}</textarea>
+            <span class="help">每行一个来源目录；已经位于目标、已存在或冗余目录中的文件会跳过。</span>
+          </div>
+          <div class="form-grid two">
+            <div class="field">
+              <label for="organizer-target-dir">目标媒体目录</label>
+              <input id="organizer-target-dir" name="target_dir" type="text" value="${esc(dirs.target_dir || "")}" placeholder="/media/媒体库" spellcheck="false" autocomplete="off">
+              <span class="help">整理后的分类与重命名文件放在这里。</span>
+            </div>
+            <div class="field">
+              <label for="organizer-extensions">视频扩展名</label>
+              <input id="organizer-extensions" name="extensions" type="text" value="${esc(dirs.extensions || "")}" placeholder=".mkv,.mp4,.avi" spellcheck="false" autocomplete="off">
+              <span class="help">逗号分隔；用于识别需要整理的视频文件。</span>
+            </div>
+          </div>
+          <div class="form-grid two">
+            <div class="field">
+              <label for="organizer-existing-dir">旧版保留目录</label>
+              <input id="organizer-existing-dir" name="existing_dir" type="text" value="${esc(dirs.existing_dir || "")}" placeholder="/media/已存在" spellcheck="false" autocomplete="off">
+              <span class="help">洗版时留下的旧版，以及被保留旧版挡下的新版。</span>
+            </div>
+            <div class="field">
+              <label for="organizer-redundant-dir">冗余目录</label>
+              <input id="organizer-redundant-dir" name="redundant_dir" type="text" value="${esc(dirs.redundant_dir || "")}" placeholder="/media/冗余" spellcheck="false" autocomplete="off">
+              <span class="help">识别失败的视频会放在这里，避免直接丢弃。</span>
+            </div>
+          </div>
+          <div class="form-grid two">
+            <div class="field">
+              <label for="organizer-recursive">扫描子目录</label>
+              <select id="organizer-recursive" name="recursive">${boolOptions(dirs.recursive !== false)}</select>
+            </div>
+            <div class="field">
+              <label>当前 TMDB / AI 状态</label>
+              <div class="organizer-status-line">${state.settings?.tmdb_api_key ? "TMDB 已配置，识别时优先查询 TMDB。" : "TMDB 未配置，将按文件名识别。"}${ai.enabled ? " AI 增强已开启。" : ""}</div>
+            </div>
+          </div>
+          <div class="form-error" id="organizer-directories-error" role="alert" hidden></div>
+          <div class="form-actions">
+            <button class="btn btn-secondary" type="button" data-action="organizer-dry-run">${icon("flask", 16)}试运行</button>
+            <button class="btn btn-secondary" type="button" data-action="organizer-run">${icon("play", 16)}开始整理</button>
+            <button class="btn btn-primary" type="submit">${icon("save", 16)}保存目录设置</button>
+          </div>
+        </form>
+      </section>`;
+    } else if (tab === "rename") {
+      content = `<section class="panel settings-card settings-card-wide">
+        <div class="card-title-row">
+          <div class="card-title">
+            <span class="card-title-icon">${icon("pencil", 19)}</span>
+            <div><h2>重命名规则</h2><p>设置整理后的文件夹与文件名模板；支持电影和剧集分开配置。</p></div>
+          </div>
+        </div>
+        <form id="organizer-rename-form" class="form-stack" novalidate>
+          <div class="form-grid two">
+            <div class="field">
+              <label for="organizer-movie-folder">电影文件夹模板</label>
+              <input id="organizer-movie-folder" name="movie_folder" type="text" value="${esc(rename.movie_folder || "")}" spellcheck="false" autocomplete="off">
+              <span class="help">例如 <code>{title} ({year})</code>。</span>
+            </div>
+            <div class="field">
+              <label for="organizer-movie-file">电影文件模板</label>
+              <input id="organizer-movie-file" name="movie_file" type="text" value="${esc(rename.movie_file || "")}" spellcheck="false" autocomplete="off">
+              <span class="help">扩展名会自动补上；模板里也可以写 <code>{ext}</code>。</span>
+            </div>
+          </div>
+          <div class="form-grid two">
+            <div class="field">
+              <label for="organizer-tv-folder">剧集文件夹模板</label>
+              <input id="organizer-tv-folder" name="tv_folder" type="text" value="${esc(rename.tv_folder || "")}" spellcheck="false" autocomplete="off">
+              <span class="help">可包含子目录，例如 <code>{title} ({year})/Season {season:02d}</code>。</span>
+            </div>
+            <div class="field">
+              <label for="organizer-tv-file">剧集文件模板</label>
+              <input id="organizer-tv-file" name="tv_file" type="text" value="${esc(rename.tv_file || "")}" spellcheck="false" autocomplete="off">
+              <span class="help">例如 <code>{title} - S{season:02d}E{episode:02d}</code>。</span>
+            </div>
+          </div>
+          <div class="organizer-variable-box">
+            <strong>可用变量</strong>
+            <div class="organizer-variable-list">
+              ${Object.entries(data.variables || {})
+                .map(
+                  ([key, label]) =>
+                    `<span><code>{${esc(key)}}</code> ${esc(label)}</span>`
+                )
+                .join("")}
+            </div>
+            <p>缺失的年份等空值会自动清理括号；季集支持 <code>{season:02d}</code> 这类两位数字格式。</p>
+          </div>
+          <div class="form-error" id="organizer-rename-error" role="alert" hidden></div>
+          <div class="form-actions">
+            <button class="btn btn-primary" type="submit">${icon("save", 16)}保存重命名规则</button>
+          </div>
+        </form>
+      </section>`;
+    } else if (tab === "category") {
+      content = `<section class="panel settings-card settings-card-wide">
+        <div class="card-title-row">
+          <div class="card-title">
+            <span class="card-title-icon">${icon("film", 19)}</span>
+            <div><h2>二级分类</h2><p>在目标媒体目录下，根据类型、题材和语言再分一层目录。</p></div>
+          </div>
+        </div>
+        <form id="organizer-category-form" class="form-stack" novalidate>
+          <div class="field">
+            <label for="organizer-category-rules">分类规则</label>
+            <textarea id="organizer-category-rules" name="rules" rows="12" spellcheck="false">${esc(category.rules || "")}</textarea>
+            <span class="help">每行一条：<code>分类目录 | type=movie | genre=动画,动漫 | lang=zh,cn</code>。条件之间为「且」，按从上到下顺序命中第一条；最后放一条只有 type 的兜底规则。type 取 movie 或 tv，genre 来自 TMDB 或 AI，lang 使用语言代码。</span>
+          </div>
+          <div class="inline-note">${icon("info", 15)}<span>没有 TMDB / AI 题材和语言信息时，带 genre 或 lang 条件的规则不会命中，文件会落到最后的兜底分类。可在「AI 增强」中开启 AI 识别来补全。</span></div>
+          <div class="form-error" id="organizer-category-error" role="alert" hidden></div>
+          <div class="form-actions">
+            <button class="btn btn-primary" type="submit">${icon("save", 16)}保存二级分类</button>
+          </div>
+        </form>
+      </section>`;
+    } else if (tab === "wash") {
+      content = `<section class="panel settings-card settings-card-wide">
+        <div class="card-title-row">
+          <div class="card-title">
+            <span class="card-title-icon">${icon("refresh", 19)}</span>
+            <div><h2>洗版策略</h2><p>当目标位置已经有同一部电影或同一集剧集时，决定保留哪一份。</p></div>
+          </div>
+        </div>
+        <form id="organizer-wash-form" class="form-stack" novalidate>
+          <div class="form-grid two">
+            <div class="field">
+              <label for="organizer-wash-mode">新版到来时</label>
+              <select id="organizer-wash-mode" name="mode">
+                <option value="better" ${wash.mode === "better" ? "selected" : ""}>比较画质，好的替换旧的</option>
+                <option value="always" ${wash.mode === "always" ? "selected" : ""}>总是用新版替换旧版</option>
+                <option value="coexist" ${wash.mode === "coexist" ? "selected" : ""}>两份都保留</option>
+                <option value="skip" ${wash.mode === "skip" ? "selected" : ""}>总是保留旧版</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="organizer-prefer-resolution">分辨率偏好</label>
+              <select id="organizer-prefer-resolution" name="prefer_resolution">
+                <option value="max" ${wash.prefer_resolution === "max" ? "selected" : ""}>越高越好（优先 4K）</option>
+                <option value="1080p" ${wash.prefer_resolution === "1080p" ? "selected" : ""}>最高 1080p（4K 排在后面）</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-grid two">
+            <div class="field">
+              <label for="organizer-tie-size">主要画质相同时</label>
+              <select id="organizer-tie-size" name="tie_size">
+                <option value="small" ${wash.tie_size === "small" ? "selected" : ""}>优先体积小的</option>
+                <option value="large" ${wash.tie_size === "large" ? "selected" : ""}>优先体积大的</option>
+                <option value="any" ${wash.tie_size === "any" ? "selected" : ""}>不看体积（保留旧版）</option>
+              </select>
+              <span class="help">主要画质由分辨率、片源、DV 综合判断。</span>
+            </div>
+            <div class="field">
+              <label for="organizer-loser-dir">旧版和被挡下的新版去向</label>
+              <select id="organizer-loser-dir" name="loser_dir">
+                <option value="existing" ${wash.loser_dir === "existing" ? "selected" : ""}>旧版保留目录</option>
+                <option value="redundant" ${wash.loser_dir === "redundant" ? "selected" : ""}>冗余目录</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-error" id="organizer-wash-error" role="alert" hidden></div>
+          <div class="form-actions">
+            <button class="btn btn-primary" type="submit">${icon("save", 16)}保存洗版策略</button>
+          </div>
+        </form>
+      </section>`;
+    } else if (tab === "ai") {
+      content = `<section class="panel settings-card settings-card-wide">
+        <div class="card-title-row">
+          <div class="card-title">
+            <span class="card-title-icon">${icon("sparkles", 19)}</span>
+            <div><h2>AI 增强</h2><p>规则和 TMDB 都没拿到信息时，用 OpenAI 兼容接口补全片名、年份、类型与分类依据。</p></div>
+          </div>
+        </div>
+        <form id="organizer-ai-form" class="form-stack" novalidate>
+          <div class="field">
+            <label for="organizer-ai-enabled">启用 AI 增强</label>
+            <select id="organizer-ai-enabled" name="enabled">
+              <option value="true" ${ai.enabled ? "selected" : ""}>启用</option>
+              <option value="false" ${!ai.enabled ? "selected" : ""}>关闭</option>
+            </select>
+            <span class="help">只有开启后，整理流程才会调用模型；AI 结果用于补全识别信息，不会直接跳过洗版。</span>
+          </div>
+          <div class="form-grid two">
+            <div class="field">
+              <label for="organizer-ai-api-url">API 地址</label>
+              <input id="organizer-ai-api-url" name="api_url" type="url" value="${esc(ai.api_url || "")}" placeholder="https://api.openai.com/v1" spellcheck="false" autocomplete="off">
+              <span class="help">填写 OpenAI 兼容接口的 base URL，或完整的 <code>/chat/completions</code> 地址。</span>
+            </div>
+            <div class="field">
+              <label for="organizer-ai-model">模型名称</label>
+              <input id="organizer-ai-model" name="model" type="text" value="${esc(ai.model || "")}" placeholder="如 gpt-4o-mini / deepseek-chat / qwen-plus" spellcheck="false" autocomplete="off">
+            </div>
+          </div>
+          <div class="field">
+            <label for="organizer-ai-api-key">API 密钥</label>
+            <div class="input-wrap">
+              <input id="organizer-ai-api-key" name="api_key" type="password" maxlength="512" value="${esc(ai.api_key || "")}" autocomplete="off" placeholder="sk-... 或本地模型的占位串">
+              <button class="input-affix" type="button" data-action="toggle-password" data-target="organizer-ai-api-key" aria-label="显示 AI API 密钥">${icon("eye", 17)}</button>
+            </div>
+            <span class="help">本地 Ollama / vLLM 等服务可以不填密钥，或填一个占位串。</span>
+          </div>
+          <div class="form-error" id="organizer-ai-error" role="alert" hidden></div>
+          <div class="form-actions">
+            <button class="btn btn-secondary" type="button" data-action="organizer-test-ai">${icon("pulse", 16)}测试 AI 连接</button>
+            <button class="btn btn-primary" type="submit">${icon("save", 16)}保存 AI 配置</button>
+          </div>
+        </form>
+      </section>`;
+    } else {
+      content = organizerRunHtml(data.last_run);
+    }
+
+    return `<div class="settings-page">
+      <div class="sync-tabbar settings-tabbar organizer-tabs" role="tablist" aria-label="媒体整理分类">${tabsHtml}</div>
+      ${content}
+    </div>`;
+  }
+
+
   function notificationsViewHtml() {
     const data = state.notifications;
     if (!data) return loadingPanelHtml("正在加载通知配置…");
@@ -3071,6 +3418,9 @@
     } else if (view === "notifications") {
       const data = await api("/api/notifications");
       state.notifications = data;
+    } else if (view === "organizer") {
+      const data = await api("/api/organizer");
+      state.organizer = data;
     }
   }
 
@@ -3800,6 +4150,102 @@
     }
   }
 
+  function organizerSectionFromForm(form, section) {
+    const value = (name) => form.elements[name]?.value.trim() || "";
+    if (section === "directories") {
+      return {
+        source_dirs: value("source_dirs"),
+        target_dir: value("target_dir"),
+        existing_dir: value("existing_dir"),
+        redundant_dir: value("redundant_dir"),
+        extensions: value("extensions"),
+        recursive: form.elements.recursive?.value === "true",
+      };
+    }
+    if (section === "rename") {
+      return {
+        movie_folder: value("movie_folder"),
+        movie_file: value("movie_file"),
+        tv_folder: value("tv_folder"),
+        tv_file: value("tv_file"),
+      };
+    }
+    if (section === "category") return { rules: value("rules") };
+    if (section === "wash") {
+      return {
+        mode: value("mode"),
+        prefer_resolution: value("prefer_resolution"),
+        tie_size: value("tie_size"),
+        loser_dir: value("loser_dir"),
+      };
+    }
+    return {
+      enabled: form.elements.enabled?.value === "true",
+      api_url: value("api_url"),
+      api_key: value("api_key"),
+      model: value("model"),
+    };
+  }
+
+  async function saveOrganizerForm(form, section, errorId, successMessage) {
+    setFormError(errorId, "");
+    const button = form.querySelector('button[type="submit"]');
+    if (button) setButtonBusy(button, true, "保存中…");
+    try {
+      const data = await api("/api/organizer", {
+        method: "PUT",
+        body: { [section]: organizerSectionFromForm(form, section) },
+      });
+      state.organizer = data;
+      showToast(successMessage, "success");
+      render();
+    } catch (error) {
+      if (error.status !== 401) {
+        setFormError(errorId, error.message);
+        if (button && document.body.contains(button)) setButtonBusy(button, false);
+      }
+    }
+  }
+
+  async function runOrganizerAction(dryRun, button) {
+    if (button) setButtonBusy(button, true, dryRun ? "试运行中…" : "整理中…");
+    try {
+      const data = await api("/api/organizer/run", {
+        method: "POST",
+        body: { dry_run: Boolean(dryRun) },
+      });
+      state.organizer = {
+        ...(state.organizer || {}),
+        config: data.config,
+        last_run: data.last_run,
+      };
+      state.organizerTab = "records";
+      showToast(dryRun ? "试运行完成" : "媒体整理完成", "success");
+      render();
+    } catch (error) {
+      if (error.status !== 401) showToast(error.message, "error");
+    } finally {
+      if (button && document.body.contains(button)) setButtonBusy(button, false);
+    }
+  }
+
+  async function testOrganizerAi(button) {
+    const form = document.getElementById("organizer-ai-form");
+    if (!form) return;
+    if (button) setButtonBusy(button, true, "测试中…");
+    try {
+      const result = await api("/api/organizer/ai/test", {
+        method: "POST",
+        body: organizerSectionFromForm(form, "ai"),
+      });
+      showToast(result.message || "AI 接口连接成功", "success");
+    } catch (error) {
+      if (error.status !== 401) showToast(error.message, "error");
+    } finally {
+      if (button && document.body.contains(button)) setButtonBusy(button, false);
+    }
+  }
+
   function readFileAsDataUrl(file) {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
@@ -3917,6 +4363,10 @@
         break;
       case "switch-notifications-tab":
         state.notificationsTab = actionEl.dataset.tab || "telegram";
+        render();
+        break;
+      case "switch-organizer-tab":
+        state.organizerTab = actionEl.dataset.tab || "directories";
         render();
         break;
       case "save-sync-config":
@@ -4055,6 +4505,15 @@
       case "copy-notification-url":
         await copyNotificationUrl(actionEl.dataset.target || "");
         break;
+      case "organizer-dry-run":
+        await runOrganizerAction(true, actionEl);
+        break;
+      case "organizer-run":
+        await runOrganizerAction(false, actionEl);
+        break;
+      case "organizer-test-ai":
+        await testOrganizerAi(actionEl);
+        break;
       default:
         break;
     }
@@ -4099,6 +4558,41 @@
         "emby",
         "emby-notify-form-error",
         "Emby 通知配置已保存"
+      );
+    else if (form.id === "organizer-directories-form")
+      await saveOrganizerForm(
+        form,
+        "directories",
+        "organizer-directories-error",
+        "整理目录设置已保存"
+      );
+    else if (form.id === "organizer-rename-form")
+      await saveOrganizerForm(
+        form,
+        "rename",
+        "organizer-rename-error",
+        "重命名规则已保存"
+      );
+    else if (form.id === "organizer-category-form")
+      await saveOrganizerForm(
+        form,
+        "category",
+        "organizer-category-error",
+        "二级分类已保存"
+      );
+    else if (form.id === "organizer-wash-form")
+      await saveOrganizerForm(
+        form,
+        "wash",
+        "organizer-wash-error",
+        "洗版策略已保存"
+      );
+    else if (form.id === "organizer-ai-form")
+      await saveOrganizerForm(
+        form,
+        "ai",
+        "organizer-ai-error",
+        "AI 增强配置已保存"
       );
     else if (form.id === "password-form") await submitPassword(form);
     else if (form.id === "p115-qr-form") await submitP115Qr(form);
@@ -4220,7 +4714,7 @@
   window.addEventListener("hashchange", () => {
     if (!state.user) return;
     const raw = location.hash;
-    if (raw && !/^#\/(dashboard|libraries|sync|p115|runs|notifications|settings)$/.test(raw)) {
+    if (raw && !/^#\/(dashboard|libraries|organizer|sync|p115|runs|notifications|settings)$/.test(raw)) {
       history.replaceState(null, "", "#/dashboard");
     }
     const next = viewFromHash();

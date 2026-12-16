@@ -491,6 +491,17 @@ class WebHandler(BaseHTTPRequestHandler):
             )
         if path == "/api/notifications/test":
             return allow({"POST": WebHandler._api_notifications_test})
+        if path == "/api/organizer":
+            return allow(
+                {
+                    "GET": WebHandler._api_organizer_get,
+                    "PUT": WebHandler._api_organizer_put,
+                }
+            )
+        if path == "/api/organizer/ai/test":
+            return allow({"POST": WebHandler._api_organizer_ai_test})
+        if path == "/api/organizer/run":
+            return allow({"POST": WebHandler._api_organizer_run})
         if path == "/api/logo":
             return allow({"POST": WebHandler._api_logo_upload, "DELETE": WebHandler._api_logo_reset})
         if path == "/api/p115/account":
@@ -766,6 +777,27 @@ class WebHandler(BaseHTTPRequestHandler):
             payload.get("channel"), payload.get("config")
         )
         self._send_json(200, result)
+
+    def _api_organizer_get(
+        self, service, session, token, method, path, query
+    ) -> None:
+        self._send_json(200, service.get_organizer())
+
+    def _api_organizer_put(
+        self, service, session, token, method, path, query
+    ) -> None:
+        self._send_json(200, service.update_organizer(self._read_json()))
+
+    def _api_organizer_ai_test(
+        self, service, session, token, method, path, query
+    ) -> None:
+        self._send_json(200, service.test_organizer_ai(self._read_json()))
+
+    def _api_organizer_run(
+        self, service, session, token, method, path, query
+    ) -> None:
+        payload = self._read_json()
+        self._send_json(200, service.run_organizer(bool(payload.get("dry_run", True))))
 
     def _api_logo_upload(self, service, session, token, method, path, query) -> None:
         payload = self._read_json(LOGO_BODY_LIMIT)
