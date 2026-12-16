@@ -14,7 +14,12 @@ from urllib.request import Request, urlopen
 from . import prepare_p115client
 from .cloud import SourceError, normalize_source_path
 from .db import utc_now
-from .generator import GenerationError, normalize_http_url, normalize_patterns
+from .generator import (
+    GenerationError,
+    build_p115_direct_url,
+    normalize_http_url,
+    normalize_patterns,
+)
 
 logger = logging.getLogger("strmbank")
 
@@ -272,6 +277,9 @@ def sync_media(
     video_extensions: set[str],
     image_extensions: set[str],
     data_extensions: set[str],
+    strm_format: str = "legacy",
+    strm_keep_ext: bool = True,
+    strm_exist: str = "overwrite",
 ) -> dict:
     """Apply 115 life-log events to one media library.
 
@@ -284,6 +292,10 @@ def sync_media(
     source_root = normalize_source_path(config.get("source_path") or "/")
     patterns = normalize_patterns(config.get("exclude_patterns") or "")
     gateway = normalize_http_url(gateway_public_url, "播放网关地址")
+    if strm_format not in {"legacy", "pick_code", "pick_code_name"}:
+        raise GenerationError("STRM 直连格式有误")
+    if strm_exist not in {"overwrite", "skip"}:
+        raise GenerationError("本地已存在时选项有误")
     overwrite = bool(config.get("overwrite", True))
     try:
         output_root = Path(output_root).resolve()
@@ -504,13 +516,22 @@ def sync_media(
 
                 action = ""
                 if kind == "video":
-                    url = f"{gateway}/s/{quote(rel_path, safe='/')}"
+                    if strm_format in {"pick_code", "pick_code_name"}:
+                        url = build_p115_direct_url(
+                            gateway,
+                            pickcode,
+                            rel_path,
+                            strm_format,
+                            strm_keep_ext,
+                        )
+                    else:
+                        url = f"{gateway}/s/{quote(rel_path, safe='/')}"
                     expected = (url + "\n").encode("utf-8")
                     if target.exists():
                         existing_bytes = target.read_bytes()
                         if existing_bytes == expected:
                             action = "skipped"
-                        elif overwrite:
+                        elif overwrite and strm_exist != "skip":
                             _atomic_write(target, expected)
                             action = "updated"
                         else:

@@ -9,26 +9,30 @@ from app.config import load_config
 from app.service import AppService, ServiceError
 
 
-class FakeTMDBResponse:
-    status = 200
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, exc_type, exc, tb):
-        return False
-
-    def read(self, limit=-1):
-        return b'{"images": {}}'
-
-
 class FakeOpener:
-    def __init__(self):
+    def __init__(self, body: bytes = b'{"images": {}}', status: int = 200):
         self.request = None
+        self.body = body
+        self.status = status
 
     def open(self, request, timeout=0):
         self.request = request
-        return FakeTMDBResponse()
+        body = self.body
+        status = self.status
+
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+            def read(self, limit=-1):
+                return body
+
+        response = Response()
+        response.status = status
+        return response
 
 
 class SettingsServiceTests(unittest.TestCase):
@@ -52,13 +56,27 @@ class SettingsServiceTests(unittest.TestCase):
         result = self.service.update_settings(
             {
                 "tmdb_api_key": "tmdb-test-key",
+                "tmdb_base_url": "https://tmdb.example.com/3",
+                "tmdb_language": "ja-JP",
                 "project_proxy": "http://127.0.0.1:7890",
                 "gateway_public_url": "https://strm.example.com",
+                "strm_format": "pick_code",
+                "strm_keep_ext": "false",
+                "strm_exist": "skip",
+                "emby_url": "http://emby.local:8096",
+                "emby_api_key": "emby-key",
             }
         )
         self.assertEqual(result["tmdb_api_key"], "tmdb-test-key")
+        self.assertEqual(result["tmdb_base_url"], "https://tmdb.example.com/3")
+        self.assertEqual(result["tmdb_language"], "ja-JP")
         self.assertEqual(result["project_proxy"], "http://127.0.0.1:7890")
         self.assertEqual(result["gateway_public_url"], "https://strm.example.com")
+        self.assertEqual(result["strm_format"], "pick_code")
+        self.assertEqual(result["strm_keep_ext"], "false")
+        self.assertEqual(result["strm_exist"], "skip")
+        self.assertEqual(result["emby_url"], "http://emby.local:8096")
+        self.assertEqual(result["emby_api_key"], "emby-key")
         self.service.remember_gateway_url("http://127.0.0.1:6086")
         self.assertEqual(
             self.service.get_settings()["gateway_public_url"],
@@ -67,11 +85,25 @@ class SettingsServiceTests(unittest.TestCase):
 
         partial = self.service.update_settings({"site_name": "测试影栈"})
         self.assertEqual(partial["tmdb_api_key"], "tmdb-test-key")
+        self.assertEqual(partial["tmdb_language"], "ja-JP")
+        self.assertEqual(partial["strm_format"], "pick_code")
         self.assertEqual(partial["project_proxy"], "http://127.0.0.1:7890")
         with self.assertRaises(ServiceError):
             self.service.update_settings({"project_proxy": "not-a-url"})
         with self.assertRaises(ServiceError):
             self.service.update_settings({"gateway_public_url": "not-a-url"})
+        with self.assertRaises(ServiceError):
+            self.service.update_settings({"tmdb_base_url": "not-a-url"})
+        with self.assertRaises(ServiceError):
+            self.service.update_settings({"tmdb_language": "bad language!"})
+        with self.assertRaises(ServiceError):
+            self.service.update_settings({"strm_format": "legacy"})
+        with self.assertRaises(ServiceError):
+            self.service.update_settings({"strm_keep_ext": "maybe"})
+        with self.assertRaises(ServiceError):
+            self.service.update_settings({"strm_exist": "delete"})
+        with self.assertRaises(ServiceError):
+            self.service.update_settings({"emby_url": "not-a-url"})
 
     def test_default_media_directory_is_media_root(self) -> None:
         self.assertEqual(
@@ -130,13 +162,55 @@ class SettingsServiceTests(unittest.TestCase):
             result = self.service.test_tmdb_connection(
                 {
                     "tmdb_api_key": "tmdb-test-key",
+                    "tmdb_base_url": "https://tmdb.example.com/3",
+                    "tmdb_language": "ja-JP",
                     "project_proxy": "http://127.0.0.1:7890",
                 }
             )
         self.assertTrue(result["ok"])
+        self.assertTrue(
+            fake_opener.request.full_url.startswith(
+                "https://tmdb.example.com/3/configuration?"
+            )
+        )
         self.assertIn("api_key=tmdb-test-key", fake_opener.request.full_url)
+        self.assertEqual(fake_opener.request.get_header("Accept-language"), "ja-JP")
         with self.assertRaises(ServiceError):
             self.service.test_tmdb_connection({"tmdb_api_key": ""})
+
+    def test_project_proxy_connection(self) -> None:
+        fake_opener = FakeOpener()
+        with patch(
+            "app.service.urllib.request.build_opener",
+            return_value=fake_opener,
+        ):
+            result = self.service.test_project_proxy(
+                {"project_proxy": "http://127.0.0.1:7890"}
+            )
+        self.assertTrue(result["ok"])
+        self.assertIn("/configuration", fake_opener.request.full_url)
+        with self.assertRaises(ServiceError):
+            self.service.test_project_proxy({"project_proxy": ""})
+
+    def test_emby_connection(self) -> None:
+        fake_opener = FakeOpener(b'{"ServerName": "Home Emby"}')
+        with patch(
+            "app.service.urllib.request.build_opener",
+            return_value=fake_opener,
+        ):
+            result = self.service.test_emby_connection(
+                {
+                    "emby_url": "http://emby.local:8096",
+                    "emby_api_key": "emby-key",
+                }
+            )
+        self.assertTrue(result["ok"])
+        self.assertIn("Home Emby", result["message"])
+        self.assertTrue(
+            fake_opener.request.full_url.endswith("/System/Info")
+        )
+        with self.assertRaises(ServiceError):
+            self.service.test_emby_connection({"emby_url": ""})
 
 
 if __name__ == "__main__":

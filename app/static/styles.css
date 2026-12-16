@@ -2155,6 +2155,33 @@ code.inline {
   align-items: start;
 }
 
+.settings-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.settings-tabbar {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 10px;
+  margin-bottom: 0;
+}
+
+.settings-tab {
+  width: 100%;
+  justify-content: center;
+  padding: 12px 10px;
+}
+
+.settings-tab > span {
+  align-items: center;
+}
+
+.settings-card-wide {
+  width: 100%;
+}
+
 .settings-card {
   display: flex;
   flex-direction: column;
@@ -2165,6 +2192,27 @@ code.inline {
 
 .span-2 {
   grid-column: 1 / -1;
+}
+
+.strm-example-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.strm-example-row code {
+  flex: 1;
+  min-width: 0;
+  padding: 11px 13px;
+  color: var(--text-soft);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
 }
 
 .card-title-row {

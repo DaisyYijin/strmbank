@@ -99,6 +99,26 @@ class GatewayHandler(BaseHTTPRequestHandler):
         if parsed.path == "/":
             self._text(200, "Strmbank 播放网关 · 在线")
             return
+        direct_match = re.fullmatch(r"/d/([^/]+)(?:/.*)?", parsed.path)
+        if direct_match:
+            raw_code = urllib.parse.unquote(direct_match.group(1))
+            pickcode = raw_code.rsplit(".", 1)[0] if "." in raw_code else raw_code
+            if not re.fullmatch(r"[A-Za-z0-9_-]+", pickcode):
+                self._text(400, "STRM 提取码格式有误")
+                return
+            try:
+                p115_cookies = self.server.service.p115_cookies()
+                location = resolve_p115_download_url(
+                    {"source_password": p115_cookies},
+                    pickcode,
+                    self.headers.get("User-Agent") or "",
+                )
+            except SourceError as exc:
+                logger.warning("115 换链失败（STRM 直链）：%s", exc)
+                self._text(502, "115 下载链接获取失败，请先在「账号登陆」确认登录或稍后重试")
+                return
+            self._redirect(location)
+            return
         library_match = re.fullmatch(r"/p/(\d+)/(.+)", parsed.path)
         sync_match = re.fullmatch(r"/s/(.+)", parsed.path)
         if not library_match and not sync_match:

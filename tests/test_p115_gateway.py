@@ -101,6 +101,30 @@ class P115GatewayTests(unittest.TestCase):
         self.assertNotIn("source_password", self.library)
         self.assertTrue(self.library["source_password_set"])
 
+    def test_direct_pickcode_url_redirects_to_fresh_download_link(self) -> None:
+        calls = []
+
+        def fake_resolve(library, pickcode, user_agent):
+            calls.append((library, pickcode, user_agent))
+            return f"https://cdn.115.test/{pickcode}?fresh=1"
+
+        with patch(
+            "app.gateway.resolve_p115_download_url", side_effect=fake_resolve
+        ), patch.object(
+            self.service,
+            "p115_cookies",
+            return_value="UID=1; CID=2; SEID=3; KID=4",
+        ):
+            status, headers, _ = self._request(
+                "/d/abchrb6gnrw0hhh80.mkv?/Movie.mkv"
+            )
+        self.assertEqual(status, 302)
+        self.assertEqual(
+            headers["location"], "https://cdn.115.test/abchrb6gnrw0hhh80?fresh=1"
+        )
+        self.assertEqual(calls[0][1], "abchrb6gnrw0hhh80")
+        self.assertEqual(calls[0][2], "TestPlayer/1.0")
+
     def test_gateway_redirects_with_freshly_resolved_url(self) -> None:
         self._insert_artifact("电影/一号.mp4", "pc-001")
         calls = []

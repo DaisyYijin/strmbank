@@ -8,6 +8,7 @@ from app.config import load_config
 from app.generator import (
     DEFAULT_EXTENSIONS,
     GenerationError,
+    build_p115_direct_url,
     generate_library,
     normalize_extensions,
     normalize_http_url,
@@ -53,6 +54,9 @@ class GeneratorTests(unittest.TestCase):
         dry_run: bool = False,
         gateway: str = "http://gateway.local:6086",
         pickcodes: dict[str, str] | None = None,
+        strm_format: str = "legacy",
+        strm_keep_ext: bool = True,
+        strm_exist: str = "overwrite",
     ) -> dict:
         return generate_library(
             self.config,
@@ -62,6 +66,9 @@ class GeneratorTests(unittest.TestCase):
             previous or [],
             dry_run=dry_run,
             pickcodes=pickcodes,
+            strm_format=strm_format,
+            strm_keep_ext=strm_keep_ext,
+            strm_exist=strm_exist,
         )
 
     # ------------------------------------------------------------------ tests
@@ -143,6 +150,67 @@ class GeneratorTests(unittest.TestCase):
         )
         with self.assertRaises(GenerationError):
             self.run_generation(["剧集/第 1 集.mkv"], library, gateway="")
+
+    def test_p115_direct_url_formats(self) -> None:
+        self.assertEqual(
+            build_p115_direct_url(
+                "https://strm.example.com/",
+                "abchrb6gnrw0hhh80",
+                "电影/钢铁侠 (2008).mkv",
+                "pick_code_name",
+                True,
+            ),
+            "https://strm.example.com/d/abchrb6gnrw0hhh80.mkv"
+            "?/%E9%92%A2%E9%93%81%E4%BE%A0%20%282008%29.mkv",
+        )
+        self.assertEqual(
+            build_p115_direct_url(
+                "https://strm.example.com",
+                "abchrb6gnrw0hhh80",
+                "电影/钢铁侠 (2008).mkv",
+                "pick_code",
+                False,
+            ),
+            "https://strm.example.com/d/abchrb6gnrw0hhh80",
+        )
+        with self.assertRaises(GenerationError):
+            build_p115_direct_url(
+                "https://strm.example.com", "", "A.mkv", "pick_code", True
+            )
+
+    def test_p115_gateway_generation_uses_direct_format_and_existing_policy(self) -> None:
+        library = self.library(
+            source_type="p115",
+            url_mode="gateway",
+            id=5,
+            extensions=".mkv",
+        )
+        first = self.run_generation(
+            ["电影/钢铁侠.mkv"],
+            library,
+            pickcodes={"电影/钢铁侠.mkv": "pc-one"},
+            strm_format="pick_code_name",
+            strm_keep_ext=True,
+            strm_exist="overwrite",
+        )
+        self.assertEqual(first["created"], 1)
+        target = self.output / "电影" / "钢铁侠.strm"
+        self.assertEqual(
+            target.read_text(encoding="utf-8"),
+            "http://gateway.local:6086/d/pc-one.mkv"
+            "?/%E9%92%A2%E9%93%81%E4%BE%A0.mkv\n",
+        )
+        target.write_text("keep-me\n", encoding="utf-8")
+        skipped = self.run_generation(
+            ["电影/钢铁侠.mkv"],
+            library,
+            pickcodes={"电影/钢铁侠.mkv": "pc-one"},
+            strm_format="pick_code",
+            strm_keep_ext=False,
+            strm_exist="skip",
+        )
+        self.assertEqual(skipped["updated"], 0)
+        self.assertEqual(target.read_text(encoding="utf-8"), "keep-me\n")
 
     def test_dry_run_reports_changes_without_touching_files(self) -> None:
         result = self.run_generation(["A.mp4"], dry_run=True)

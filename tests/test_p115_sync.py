@@ -156,6 +156,51 @@ class P115LifeSyncTests(unittest.TestCase):
         self.assertEqual(second["failed"], 0)
         self.assertEqual(len(second["entries_upserted"]), 3)
 
+    def test_full_sync_uses_direct_format_and_respects_existing_skip(self) -> None:
+        source = self.full_source()
+        result = sync_media(
+            source,
+            self.sync_config,
+            [],
+            full=True,
+            checkpoint_time=0,
+            gateway_public_url="http://127.0.0.1:6086",
+            output_root=self.output,
+            video_extensions={".mp4", ".mkv"},
+            image_extensions={".jpg", ".png"},
+            data_extensions={".nfo", ".srt"},
+            strm_format="pick_code_name",
+            strm_keep_ext=True,
+            strm_exist="overwrite",
+        )
+        self.assertEqual(result["created"], 3)
+        strm = self.output / "科幻" / "a.strm"
+        self.assertEqual(
+            strm.read_text(encoding="utf-8"),
+            "http://127.0.0.1:6086/d/pv.mp4?/a.mp4\n",
+        )
+        strm.write_text("keep-local\n", encoding="utf-8")
+        second = sync_media(
+            self.full_source(),
+            self.sync_config,
+            result["entries_upserted"],
+            full=True,
+            checkpoint_time=0,
+            gateway_public_url="http://127.0.0.1:6086",
+            output_root=self.output,
+            video_extensions={".mp4", ".mkv"},
+            image_extensions={".jpg", ".png"},
+            data_extensions={".nfo", ".srt"},
+            strm_format="pick_code",
+            strm_keep_ext=False,
+            strm_exist="skip",
+        )
+        self.assertEqual(second["updated"], 0)
+        self.assertEqual(strm.read_text(encoding="utf-8"), "keep-local\n")
+        self.assertEqual(second["skipped"], 3)
+        self.assertEqual(second["failed"], 0)
+        self.assertEqual(len(second["entries_upserted"]), 3)
+
     def test_incremental_move_and_delete(self) -> None:
         first, _ = self.run_full()
         entries = first["entries_upserted"]

@@ -88,6 +88,7 @@
     libraries: [],
     sync: null,
     syncTab: "full",
+    settingsTab: "tmdb",
     runs: [],
     librarySearch: "",
     p115: null,
@@ -2099,61 +2100,211 @@
     </div>`;
   }
 
+  function strmExampleUrl(domain, format, keepExt) {
+    const base = String(domain || "").trim().replace(/\/+$/, "");
+    if (!base) return "";
+    const pickcode = "abchrb6gnrw0hhh80";
+    const id = `${pickcode}${keepExt === "true" ? ".mkv" : ""}`;
+    if (format === "pick_code") return `${base}/d/${id}`;
+    return `${base}/d/${id}?/钢铁侠.2008.1080p.BluRay.X264.DTS-TnT.mkv`;
+  }
+
   function settingsViewHtml() {
     const settings = state.settings;
     if (!settings) return loadingPanelHtml("正在加载设置…");
-    const paths = settings.paths || {};
+    const tabs = [
+      ["tmdb", "sparkles", "TMDB"],
+      ["proxy", "globe", "项目代理"],
+      ["strm", "link", "STRM"],
+      ["emby", "server", "Emby"],
+      ["admin", "shield", "管理员"],
+    ];
+    const knownTabs = tabs.map(([key]) => key);
+    const tab = knownTabs.includes(state.settingsTab) ? state.settingsTab : "tmdb";
+    const tabsHtml = tabs
+      .map(
+        ([key, iconName, label]) =>
+          `<button class="sync-tab settings-tab ${tab === key ? "active" : ""}" type="button" role="tab" aria-selected="${tab === key}" data-action="switch-settings-tab" data-tab="${key}">${icon(iconName, 16)}<span><strong>${esc(label)}</strong></span></button>`
+      )
+      .join("");
+    const languageValue = settings.tmdb_language || "zh-CN";
+    const languages = [
+      ["zh-CN", "简体中文"],
+      ["zh-TW", "繁體中文"],
+      ["zh-HK", "繁體中文（香港）"],
+      ["en-US", "English"],
+      ["ja-JP", "日本語"],
+      ["ko-KR", "한국어"],
+    ];
+    if (!languages.some(([value]) => value === languageValue)) {
+      languages.push([languageValue, languageValue]);
+    }
+    const languageOptions = languages
+      .map(
+        ([value, label]) =>
+          `<option value="${esc(value)}" ${value === languageValue ? "selected" : ""}>${esc(label)}</option>`
+      )
+      .join("");
+    const strmFormat = settings.strm_format || "pick_code_name";
+    const strmKeepExt = settings.strm_keep_ext || "true";
+    const strmExist = settings.strm_exist || "overwrite";
+    const strmExample = strmExampleUrl(
+      settings.gateway_public_url || "",
+      strmFormat,
+      strmKeepExt
+    );
     const username = settings.admin_username || state.user?.username || "admin";
-    const initial = Array.from(username)[0] || "A";
-    const gatewayValue = settings.gateway_public_url || "";
-    const tmdbKey = settings.tmdb_api_key || "";
-    const proxyValue = settings.project_proxy || "";
-    return `<div class="settings-grid">
-      <section class="panel settings-card span-2">
+    let content = "";
+
+    if (tab === "tmdb") {
+      content = `<section class="panel settings-card settings-card-wide">
         <div class="card-title-row">
           <div class="card-title">
             <span class="card-title-icon">${icon("sparkles", 19)}</span>
-            <div><h2>TMDB 与 STRM</h2><p>配置 TMDB API、项目代理，以及生成 STRM 时使用的公开访问域名。</p></div>
+            <div><h2>TMDB 设置</h2><p>填写 TMDB API 地址、API Key 与首选语言，并测试连接。</p></div>
           </div>
         </div>
-        <form id="settings-form" class="form-stack" novalidate>
+        <form id="tmdb-form" class="form-stack" novalidate>
           <div class="form-grid two">
             <div class="field">
-              <label for="tmdb-api-key">TMDB API Key</label>
-              <div class="input-wrap">
-                <input id="tmdb-api-key" name="tmdb_api_key" type="password" maxlength="512" value="${esc(tmdbKey)}" autocomplete="off" placeholder="TMDB v3 API Key 或 v4 Read Access Token">
-                <button class="input-affix" type="button" data-action="toggle-password" data-target="tmdb-api-key" aria-label="显示 TMDB API Key">${icon("eye", 17)}</button>
-              </div>
-              <span class="help">支持 TMDB v3 API Key 或 v4 Read Access Token；留空表示清除。</span>
+              <label for="tmdb-base-url">TMDB API 地址</label>
+              <input id="tmdb-base-url" name="tmdb_base_url" type="url" value="${esc(settings.tmdb_base_url || "https://api.themoviedb.org/3")}" placeholder="https://api.themoviedb.org/3" spellcheck="false" autocomplete="off">
+              <span class="help">TMDB API 的基地址，默认 <code>https://api.themoviedb.org/3</code>。</span>
             </div>
             <div class="field">
-              <label for="project-proxy">项目代理</label>
-              <input id="project-proxy" name="project_proxy" type="text" value="${esc(proxyValue)}" placeholder="http://192.168.1.10:7890" spellcheck="false" autocomplete="off">
-              <span class="help">TMDB 等外部接口请求使用的 HTTP/HTTPS 代理；留空表示直连。</span>
+              <label for="tmdb-language">TMDB 语言</label>
+              <select id="tmdb-language" name="tmdb_language">${languageOptions}</select>
+              <span class="help">用于 TMDB 请求的语言偏好。</span>
             </div>
           </div>
           <div class="field">
-            <label for="strm-direct-domain">STRM 直连域名</label>
-            <input id="strm-direct-domain" name="gateway_public_url" type="text" value="${esc(gatewayValue)}" placeholder="https://strm.example.com 或 http://192.168.1.10:6086" spellcheck="false" autocomplete="off">
-            <span class="help">用于播放网关模式与 115 媒体同步生成的 STRM；直链模式仍使用媒体库的媒体源地址。留空时自动识别当前播放网关地址。</span>
+            <label for="tmdb-api-key">TMDB API Key</label>
+            <div class="input-wrap">
+              <input id="tmdb-api-key" name="tmdb_api_key" type="password" maxlength="512" value="${esc(settings.tmdb_api_key || "")}" autocomplete="off" placeholder="TMDB v3 API Key 或 v4 Read Access Token">
+              <button class="input-affix" type="button" data-action="toggle-password" data-target="tmdb-api-key" aria-label="显示 TMDB API Key">${icon("eye", 17)}</button>
+            </div>
+            <span class="help">支持 TMDB v3 API Key 或 v4 Read Access Token；留空表示清除。</span>
           </div>
-          <div class="form-error" id="settings-form-error" role="alert" hidden></div>
+          <div class="form-error" id="tmdb-form-error" role="alert" hidden></div>
           <div class="form-actions">
-            <button class="btn btn-secondary" type="button" data-action="test-tmdb">${icon("pulse", 16)}测试 TMDB</button>
-            <button class="btn btn-primary" type="submit">${icon("save", 16)}保存接口设置</button>
+            <button class="btn btn-secondary" type="button" data-action="test-tmdb">${icon("pulse", 16)}测试连接</button>
+            <button class="btn btn-primary" type="submit">${icon("save", 16)}保存 TMDB 设置</button>
           </div>
         </form>
-      </section>
-      <section class="panel settings-card">
+      </section>`;
+    } else if (tab === "proxy") {
+      content = `<section class="panel settings-card settings-card-wide">
+        <div class="card-title-row">
+          <div class="card-title">
+            <span class="card-title-icon">${icon("globe", 19)}</span>
+            <div><h2>项目代理</h2><p>访问 TMDB 等外部接口时使用的 HTTP / HTTPS 代理。</p></div>
+          </div>
+        </div>
+        <form id="proxy-form" class="form-stack" novalidate>
+          <div class="field">
+            <label for="project-proxy">项目代理地址</label>
+            <input id="project-proxy" name="project_proxy" type="url" value="${esc(settings.project_proxy || "")}" placeholder="http://192.168.1.10:7890" spellcheck="false" autocomplete="off">
+            <span class="help">支持 HTTP/HTTPS 代理，例如 <code>http://192.168.1.10:7890</code>；留空表示直连。</span>
+          </div>
+          <div class="form-error" id="proxy-form-error" role="alert" hidden></div>
+          <div class="form-actions">
+            <button class="btn btn-secondary" type="button" data-action="test-proxy">${icon("pulse", 16)}测试连接</button>
+            <button class="btn btn-primary" type="submit">${icon("save", 16)}保存项目代理</button>
+          </div>
+        </form>
+      </section>`;
+    } else if (tab === "strm") {
+      content = `<section class="panel settings-card settings-card-wide">
+        <div class="card-title-row">
+          <div class="card-title">
+            <span class="card-title-icon">${icon("link", 19)}</span>
+            <div><h2>STRM 直连配置</h2><p>设置播放网关模式与 115 同步生成的 STRM 直链域名和直链格式。</p></div>
+          </div>
+        </div>
+        <form id="strm-form" class="form-stack" novalidate>
+          <div class="field">
+            <label for="strm-direct-domain">STRM 直连域名</label>
+            <input id="strm-direct-domain" name="gateway_public_url" type="url" value="${esc(settings.gateway_public_url || "")}" placeholder="http://192.168.1.10:6086" spellcheck="false" autocomplete="off">
+            <span class="help">用于播放网关模式与 115 媒体同步生成的 STRM；直链模式仍使用媒体库的媒体源地址。留空时自动识别当前播放网关地址。</span>
+          </div>
+          <div class="form-grid two">
+            <div class="field">
+              <label for="strm-format">STRM 直连格式</label>
+              <select id="strm-format" name="strm_format">
+                <option value="pick_code_name" ${strmFormat === "pick_code_name" ? "selected" : ""}>pick_code_name（直链带原文件名）</option>
+                <option value="pick_code" ${strmFormat === "pick_code" ? "selected" : ""}>pick_code（仅提取码）</option>
+              </select>
+              <span class="help">pick_code_name 便于播放器识别文件名，pick_code 链接更短。</span>
+            </div>
+            <div class="field">
+              <label for="strm-keep-ext">保留文件后缀</label>
+              <select id="strm-keep-ext" name="strm_keep_ext">
+                <option value="true" ${strmKeepExt === "true" ? "selected" : ""}>是</option>
+                <option value="false" ${strmKeepExt === "false" ? "selected" : ""}>否</option>
+              </select>
+              <span class="help">是：直链 ID 段带 <code>.mkv</code> 等后缀；否：仅提取码。</span>
+            </div>
+          </div>
+          <div class="form-grid two">
+            <div class="field">
+              <label for="strm-exist">本地已存在时</label>
+              <select id="strm-exist" name="strm_exist">
+                <option value="overwrite" ${strmExist === "overwrite" ? "selected" : ""}>覆盖</option>
+                <option value="skip" ${strmExist === "skip" ? "selected" : ""}>跳过</option>
+              </select>
+              <span class="help">本地已有同名 STRM：覆盖会重新生成，跳过只生成一次。</span>
+            </div>
+          </div>
+          <div class="field">
+            <label>STRM 直链示例</label>
+            <div class="strm-example-row">
+              <code id="strm-example">${esc(strmExample || "填写 STRM 直连域名后显示示例")}</code>
+              <button class="btn btn-secondary btn-sm" type="button" data-action="copy-strm-example">${icon("link", 14)}复制</button>
+            </div>
+            <span class="help">按当前域名、直连格式和文件后缀实时预览，示例提取码和文件名仅用于展示。</span>
+          </div>
+          <div class="form-error" id="strm-form-error" role="alert" hidden></div>
+          <div class="form-actions">
+            <button class="btn btn-primary" type="submit">${icon("save", 16)}保存 STRM 设置</button>
+          </div>
+        </form>
+      </section>`;
+    } else if (tab === "emby") {
+      content = `<section class="panel settings-card settings-card-wide">
+        <div class="card-title-row">
+          <div class="card-title">
+            <span class="card-title-icon">${icon("server", 19)}</span>
+            <div><h2>Emby 服务器</h2><p>填写 Emby 服务器地址和 API Key，并测试服务器连接。</p></div>
+          </div>
+        </div>
+        <form id="emby-form" class="form-stack" novalidate>
+          <div class="field">
+            <label for="emby-url">Emby 服务器地址</label>
+            <input id="emby-url" name="emby_url" type="url" value="${esc(settings.emby_url || "")}" placeholder="http://192.168.1.10:8096" spellcheck="false" autocomplete="off">
+            <span class="help">例如 <code>http://192.168.1.10:8096</code>。</span>
+          </div>
+          <div class="field">
+            <label for="emby-api-key">Emby API Key</label>
+            <div class="input-wrap">
+              <input id="emby-api-key" name="emby_api_key" type="password" maxlength="512" value="${esc(settings.emby_api_key || "")}" autocomplete="off" placeholder="在 Emby 控制台创建的 API Key">
+              <button class="input-affix" type="button" data-action="toggle-password" data-target="emby-api-key" aria-label="显示 Emby API Key">${icon("eye", 17)}</button>
+            </div>
+            <span class="help">在 Emby 控制台的 API Keys 页面创建密钥后填写。</span>
+          </div>
+          <div class="form-error" id="emby-form-error" role="alert" hidden></div>
+          <div class="form-actions">
+            <button class="btn btn-secondary" type="button" data-action="test-emby">${icon("pulse", 16)}测试连接</button>
+            <button class="btn btn-primary" type="submit">${icon("save", 16)}保存 Emby 设置</button>
+          </div>
+        </form>
+      </section>`;
+    } else {
+      content = `<section class="panel settings-card settings-card-wide">
         <div class="card-title-row">
           <div class="card-title">
             <span class="card-title-icon mint">${icon("shield", 19)}</span>
             <div><h2>管理员账号与密码</h2><p>修改管理员账号或密码；其他设备上的登录会话会立即失效。</p></div>
           </div>
-        </div>
-        <div class="admin-summary">
-          <div class="avatar" aria-hidden="true">${esc(initial)}</div>
-          <div class="admin-summary-copy"><strong>${esc(username)}</strong><small>管理员 · PBKDF2 密码哈希 · 7 天会话</small></div>
         </div>
         <form id="admin-form" class="form-stack" novalidate>
           <div class="field">
@@ -2179,42 +2330,12 @@
           <div class="form-error" id="admin-form-error" role="alert" hidden></div>
           <div class="form-actions"><button class="btn btn-primary" type="submit">${icon("key", 16)}保存账号与密码</button></div>
         </form>
-      </section>
-      <section class="panel settings-card">
-        <div class="card-title-row">
-          <div class="card-title">
-            <span class="card-title-icon gold">${icon("folder", 19)}</span>
-            <div><h2>目录映射</h2><p>在 compose.yaml 中挂载这些目录，容器升级后数据依旧保留。</p></div>
-          </div>
-        </div>
-        <div class="path-list">
-          ${pathItemHtml("database", "配置与数据库", paths.config || "/config", "必须")}
-          ${pathItemHtml("layers", "STRM 输出", paths.media || "/media", "必须")}
-          ${pathItemHtml("image", "自定义 Logo", paths.logo || "/logo", "可选")}
-        </div>
-        <p class="help">运行日志直接输出到 Docker 日志，使用 <code>docker logs strmbank</code> 查看，无需额外映射目录。</p>
-      </section>
-      <section class="panel settings-card span-2">
-        <div class="card-title-row">
-          <div class="card-title">
-            <span class="card-title-icon">${icon("image", 19)}</span>
-            <div><h2>品牌与 Logo</h2><p>站点名称固定为「影栈」。自定义 Logo 会显示在登录页与后台侧边栏。</p></div>
-          </div>
-        </div>
-        <div class="logo-editor">
-          <div class="logo-preview">${settings.logo_url ? `<img src="${esc(settings.logo_url)}" alt="当前站点 Logo">` : logoMark("xl")}</div>
-          <div class="logo-copy">
-            <strong>自定义站点 Logo</strong>
-            <p>支持 PNG、JPG、WebP、GIF，大小控制在 2 MB 以内。上传后会同步显示在登录页、侧边栏与这里。</p>
-            <div class="inline-actions">
-              <button class="btn btn-secondary btn-sm" type="button" data-action="pick-logo">${icon("upload", 15)}上传 Logo</button>
-              ${settings.logo_url ? `<button class="btn btn-ghost btn-sm btn-danger-ghost" type="button" data-action="reset-logo">${icon("trash", 15)}恢复默认</button>` : ""}
-            </div>
-          </div>
-        </div>
-        <input type="file" id="logo-file" class="sr-only" accept="image/png,image/jpeg,image/webp,image/gif" tabindex="-1">
-        <div class="inline-note spaced">${icon("globe", 15)}<span>当前 STRM 直连域名：<code>${esc(gatewayValue || "等待识别")}</code>。可在上方「TMDB 与 STRM」中修改。</span></div>
-      </section>
+      </section>`;
+    }
+
+    return `<div class="settings-page">
+      <div class="sync-tabbar settings-tabbar" role="tablist" aria-label="设置分类">${tabsHtml}</div>
+      ${content}
     </div>`;
   }
 
@@ -3014,40 +3135,71 @@
     }
   }
 
-  async function submitSettings(form) {
-    setFormError("settings-form-error", "");
-    const tmdb_api_key = form.elements.tmdb_api_key.value.trim();
-    const project_proxy = form.elements.project_proxy.value.trim();
-    const gateway_public_url = form.elements.gateway_public_url.value.trim();
-    if (tmdb_api_key.length > 512 || /\s/.test(tmdb_api_key)) {
-      return setFormError("settings-form-error", "TMDB API Key 格式有误");
-    }
-    if (project_proxy && !/^https?:\/\//i.test(project_proxy)) {
-      return setFormError("settings-form-error", "项目代理需以 http:// 或 https:// 开头");
-    }
-    if (gateway_public_url && !/^https?:\/\//i.test(gateway_public_url)) {
-      return setFormError("settings-form-error", "STRM 直连域名需以 http:// 或 https:// 开头");
+  async function saveSettingsSection(form, fields, errorId, successMessage) {
+    setFormError(errorId, "");
+    const body = {};
+    for (const fieldName of fields) {
+      const input = form.elements[fieldName];
+      if (!input) continue;
+      body[fieldName] = String(input.value || "").trim();
     }
     const button = form.querySelector('button[type="submit"]');
     if (button) setButtonBusy(button, true, "保存中…");
     try {
       const result = await api("/api/settings", {
         method: "PUT",
-        body: {
-          tmdb_api_key,
-          project_proxy,
-          gateway_public_url,
-        },
+        body,
       });
       setSettings(result.settings);
-      showToast("接口设置已保存", "success");
+      showToast(successMessage, "success");
       render();
     } catch (error) {
       if (error.status !== 401) {
-        setFormError("settings-form-error", error.message);
+        setFormError(errorId, error.message);
         if (button && document.body.contains(button)) setButtonBusy(button, false);
       }
     }
+  }
+
+  async function submitTmdb(form) {
+    await saveSettingsSection(
+      form,
+      ["tmdb_base_url", "tmdb_language", "tmdb_api_key"],
+      "tmdb-form-error",
+      "TMDB 设置已保存"
+    );
+  }
+
+  async function submitProxy(form) {
+    await saveSettingsSection(
+      form,
+      ["project_proxy"],
+      "proxy-form-error",
+      "项目代理已保存"
+    );
+  }
+
+  async function submitStrmConfig(form) {
+    await saveSettingsSection(
+      form,
+      [
+        "gateway_public_url",
+        "strm_format",
+        "strm_keep_ext",
+        "strm_exist",
+      ],
+      "strm-form-error",
+      "STRM 设置已保存"
+    );
+  }
+
+  async function submitEmbyConfig(form) {
+    await saveSettingsSection(
+      form,
+      ["emby_url", "emby_api_key"],
+      "emby-form-error",
+      "Emby 设置已保存"
+    );
   }
 
   async function submitAdmin(form) {
@@ -3111,10 +3263,12 @@
   }
 
   async function testTmdbSettings(button) {
-    const form = document.getElementById("settings-form");
+    const form = document.getElementById("tmdb-form");
     if (!form) return;
     const tmdb_api_key = form.elements.tmdb_api_key.value.trim();
-    const project_proxy = form.elements.project_proxy.value.trim();
+    const tmdb_base_url = form.elements.tmdb_base_url.value.trim();
+    const tmdb_language = form.elements.tmdb_language.value;
+    const project_proxy = state.settings?.project_proxy || "";
     if (!tmdb_api_key) {
       showToast("请先填写 TMDB API Key", "warning");
       return;
@@ -3123,13 +3277,91 @@
     try {
       const result = await api("/api/settings/tmdb/test", {
         method: "POST",
-        body: { tmdb_api_key, project_proxy },
+        body: {
+          tmdb_api_key,
+          tmdb_base_url,
+          tmdb_language,
+          project_proxy,
+        },
       });
       showToast(result.message || "TMDB 连接成功", "success");
     } catch (error) {
       if (error.status !== 401) showToast(error.message, "error");
     } finally {
       if (document.body.contains(button)) setButtonBusy(button, false);
+    }
+  }
+
+  async function testProxySettings(button) {
+    const form = document.getElementById("proxy-form");
+    if (!form) return;
+    const project_proxy = form.elements.project_proxy.value.trim();
+    if (!project_proxy) {
+      showToast("请先填写项目代理地址", "warning");
+      return;
+    }
+    setButtonBusy(button, true, "测试中…");
+    try {
+      const result = await api("/api/settings/proxy/test", {
+        method: "POST",
+        body: { project_proxy },
+      });
+      showToast(result.message || "项目代理连接成功", "success");
+    } catch (error) {
+      if (error.status !== 401) showToast(error.message, "error");
+    } finally {
+      if (document.body.contains(button)) setButtonBusy(button, false);
+    }
+  }
+
+  async function testEmbySettings(button) {
+    const form = document.getElementById("emby-form");
+    if (!form) return;
+    const emby_url = form.elements.emby_url.value.trim();
+    const emby_api_key = form.elements.emby_api_key.value.trim();
+    if (!emby_url) {
+      showToast("请先填写 Emby 服务器地址", "warning");
+      return;
+    }
+    setButtonBusy(button, true, "测试中…");
+    try {
+      const result = await api("/api/settings/emby/test", {
+        method: "POST",
+        body: { emby_url, emby_api_key },
+      });
+      showToast(result.message || "Emby 连接成功", "success");
+    } catch (error) {
+      if (error.status !== 401) showToast(error.message, "error");
+    } finally {
+      if (document.body.contains(button)) setButtonBusy(button, false);
+    }
+  }
+
+  function updateStrmExample() {
+    const form = document.getElementById("strm-form");
+    const exampleEl = document.getElementById("strm-example");
+    if (!form || !exampleEl) return;
+    const example = strmExampleUrl(
+      form.elements.gateway_public_url.value,
+      form.elements.strm_format.value,
+      form.elements.strm_keep_ext.value
+    );
+    exampleEl.textContent =
+      example || "填写 STRM 直连域名后显示示例";
+  }
+
+  async function copyStrmExample() {
+    const exampleEl = document.getElementById("strm-example");
+    const text = (exampleEl?.textContent || "").trim();
+    if (!text || text.startsWith("填写")) {
+      showToast("请先填写 STRM 直连域名", "warning");
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast("已复制 STRM 直链示例", "success");
+    } catch (error) {
+      showToast("复制失败，请手动选择文本", "error");
     }
   }
 
@@ -3244,6 +3476,10 @@
         state.syncTab = actionEl.dataset.tab === "incremental" ? "incremental" : "full";
         render();
         break;
+      case "switch-settings-tab":
+        state.settingsTab = actionEl.dataset.tab || "tmdb";
+        render();
+        break;
       case "save-sync-config":
         await saveSyncConfig();
         break;
@@ -3356,6 +3592,15 @@
       case "test-tmdb":
         await testTmdbSettings(actionEl);
         break;
+      case "test-proxy":
+        await testProxySettings(actionEl);
+        break;
+      case "test-emby":
+        await testEmbySettings(actionEl);
+        break;
+      case "copy-strm-example":
+        await copyStrmExample();
+        break;
       default:
         break;
     }
@@ -3368,7 +3613,10 @@
     if (form.id === "login-form") await submitLogin(form);
     else if (form.id === "setup-form") await submitSetup(form);
     else if (form.id === "library-form") await submitLibrary(form);
-    else if (form.id === "settings-form") await submitSettings(form);
+    else if (form.id === "tmdb-form") await submitTmdb(form);
+    else if (form.id === "proxy-form") await submitProxy(form);
+    else if (form.id === "strm-form") await submitStrmConfig(form);
+    else if (form.id === "emby-form") await submitEmbyConfig(form);
     else if (form.id === "admin-form") await submitAdmin(form);
     else if (form.id === "password-form") await submitPassword(form);
     else if (form.id === "p115-qr-form") await submitP115Qr(form);
@@ -3396,6 +3644,10 @@
       cronPreviewTimer = window.setTimeout(() => refreshCronPreview(), 350);
       return;
     }
+    if (target instanceof HTMLInputElement && target.id === "strm-direct-domain") {
+      updateStrmExample();
+      return;
+    }
     if (target instanceof HTMLInputElement && target.id === "library-search") {
       state.librarySearch = target.value;
       refreshLibraryResultsDom();
@@ -3416,6 +3668,10 @@
 
   document.addEventListener("change", async (event) => {
     const target = event.target;
+    if (target instanceof HTMLElement && target.closest("#strm-form")) {
+      updateStrmExample();
+      return;
+    }
     if (
       target instanceof HTMLInputElement &&
       target.name === "source_type" &&

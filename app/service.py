@@ -62,6 +62,11 @@ from .security import (
 logger = logging.getLogger("strmbank")
 
 MAX_LOGO_BYTES = 2 * 1024 * 1024
+DEFAULT_TMDB_API_BASE = "https://api.themoviedb.org/3"
+DEFAULT_TMDB_LANGUAGE = "zh-CN"
+DEFAULT_STRM_FORMAT = "pick_code_name"
+DEFAULT_STRM_KEEP_EXT = "true"
+DEFAULT_STRM_EXIST = "overwrite"
 
 
 class ServiceError(Exception):
@@ -474,6 +479,69 @@ class AppService:
             raise ServiceError(str(exc)) from exc
 
     @staticmethod
+    def _clean_tmdb_api_base(value: object) -> str:
+        raw = str(value or "").strip()
+        if not raw:
+            return DEFAULT_TMDB_API_BASE
+        try:
+            return normalize_http_url(raw, "TMDB API 地址")
+        except GenerationError as exc:
+            raise ServiceError(str(exc)) from exc
+
+    @staticmethod
+    def _clean_tmdb_language(value: object) -> str:
+        raw = str(value or "").strip()
+        if not raw:
+            return DEFAULT_TMDB_LANGUAGE
+        if len(raw) > 20 or not re.fullmatch(
+            r"[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*", raw
+        ):
+            raise ServiceError("TMDB 语言格式有误")
+        return raw
+
+    @staticmethod
+    def _clean_emby_url(value: object) -> str:
+        raw = str(value or "").strip()
+        if not raw:
+            return ""
+        try:
+            return normalize_http_url(raw, "Emby 服务器地址")
+        except GenerationError as exc:
+            raise ServiceError(str(exc)) from exc
+
+    @staticmethod
+    def _clean_emby_key(value: object) -> str:
+        raw = str(value or "").strip()
+        if not raw:
+            return ""
+        if len(raw) > 512 or any(ch.isspace() for ch in raw):
+            raise ServiceError("Emby API Key 格式有误")
+        return raw
+
+    @staticmethod
+    def _clean_strm_format(value: object) -> str:
+        raw = str(value or "").strip()
+        if raw not in {"pick_code_name", "pick_code"}:
+            raise ServiceError("STRM 直连格式有误")
+        return raw
+
+    @staticmethod
+    def _clean_strm_keep_ext(value: object) -> str:
+        if isinstance(value, bool):
+            return "true" if value else "false"
+        raw = str(value or "").strip().lower()
+        if raw not in {"true", "false"}:
+            raise ServiceError("保留文件后缀选项有误")
+        return raw
+
+    @staticmethod
+    def _clean_strm_exist(value: object) -> str:
+        raw = str(value or "").strip()
+        if raw not in {"overwrite", "skip"}:
+            raise ServiceError("本地已存在时选项有误")
+        return raw
+
+    @staticmethod
     def _logo_url(filename: str) -> str | None:
         return f"/logo/{filename}" if filename else None
 
@@ -488,7 +556,14 @@ class AppService:
             "site_name": meta.get("site_name") or "影栈",
             "gateway_public_url": meta.get("gateway_public_url", ""),
             "tmdb_api_key": meta.get("tmdb_api_key", ""),
+            "tmdb_base_url": meta.get("tmdb_base_url") or DEFAULT_TMDB_API_BASE,
+            "tmdb_language": meta.get("tmdb_language") or DEFAULT_TMDB_LANGUAGE,
             "project_proxy": meta.get("project_proxy", ""),
+            "strm_format": meta.get("strm_format") or DEFAULT_STRM_FORMAT,
+            "strm_keep_ext": meta.get("strm_keep_ext") or DEFAULT_STRM_KEEP_EXT,
+            "strm_exist": meta.get("strm_exist") or DEFAULT_STRM_EXIST,
+            "emby_url": meta.get("emby_url", ""),
+            "emby_api_key": meta.get("emby_api_key", ""),
             "logo_file": logo_file,
             "logo_url": self._logo_url(logo_file),
             "admin_username": username,
@@ -889,40 +964,76 @@ class AppService:
     def update_settings(self, payload: dict) -> dict:
         with self.db() as conn:
             meta = _meta(conn)
-            site_name = self._validate_site_name(payload.get("site_name", meta.get("site_name", "影栈")))
+            def provided(name: str, default: str) -> object:
+                return payload[name] if name in payload else meta.get(name, default)
+
+            site_name = self._validate_site_name(provided("site_name", "影栈"))
             gateway = self._clean_gateway(
-                payload.get("gateway_public_url", meta.get("gateway_public_url", ""))
+                provided("gateway_public_url", "")
             )
-            tmdb_api_key = self._clean_tmdb_key(
-                payload.get("tmdb_api_key", meta.get("tmdb_api_key", ""))
+            tmdb_api_key = self._clean_tmdb_key(provided("tmdb_api_key", ""))
+            tmdb_base_url = self._clean_tmdb_api_base(
+                provided("tmdb_base_url", DEFAULT_TMDB_API_BASE)
+            )
+            tmdb_language = self._clean_tmdb_language(
+                provided("tmdb_language", DEFAULT_TMDB_LANGUAGE)
             )
             project_proxy = self._clean_project_proxy(
-                payload.get("project_proxy", meta.get("project_proxy", ""))
+                provided("project_proxy", "")
             )
+            strm_format = self._clean_strm_format(
+                provided("strm_format", DEFAULT_STRM_FORMAT)
+            )
+            strm_keep_ext = self._clean_strm_keep_ext(
+                provided("strm_keep_ext", DEFAULT_STRM_KEEP_EXT)
+            )
+            strm_exist = self._clean_strm_exist(
+                provided("strm_exist", DEFAULT_STRM_EXIST)
+            )
+            emby_url = self._clean_emby_url(provided("emby_url", ""))
+            emby_api_key = self._clean_emby_key(provided("emby_api_key", ""))
             _set_meta(conn, "site_name", site_name)
             _set_meta(conn, "gateway_public_url", gateway)
             _set_meta(conn, "tmdb_api_key", tmdb_api_key)
+            _set_meta(conn, "tmdb_base_url", tmdb_base_url)
+            _set_meta(conn, "tmdb_language", tmdb_language)
             _set_meta(conn, "project_proxy", project_proxy)
+            _set_meta(conn, "strm_format", strm_format)
+            _set_meta(conn, "strm_keep_ext", strm_keep_ext)
+            _set_meta(conn, "strm_exist", strm_exist)
+            _set_meta(conn, "emby_url", emby_url)
+            _set_meta(conn, "emby_api_key", emby_api_key)
         return self.get_settings()
 
     def test_tmdb_connection(self, payload: dict) -> dict:
         if not isinstance(payload, dict):
             raise ServiceError("提交的数据格式有误")
-        api_key = self._clean_tmdb_key(payload.get("tmdb_api_key", ""))
+        with self.db() as conn:
+            meta = _meta(conn)
+        api_key = self._clean_tmdb_key(
+            payload.get("tmdb_api_key", meta.get("tmdb_api_key", ""))
+        )
         if not api_key:
             raise ServiceError("请填写 TMDB API Key")
-        proxy = self._clean_project_proxy(payload.get("project_proxy", ""))
+        base_url = self._clean_tmdb_api_base(
+            payload.get("tmdb_base_url", meta.get("tmdb_base_url", DEFAULT_TMDB_API_BASE))
+        ).rstrip("/")
+        language = self._clean_tmdb_language(
+            payload.get("tmdb_language", meta.get("tmdb_language", DEFAULT_TMDB_LANGUAGE))
+        )
+        proxy = self._clean_project_proxy(
+            payload.get("project_proxy", meta.get("project_proxy", ""))
+        )
         headers = {
             "Accept": "application/json",
+            "Accept-Language": language,
             "User-Agent": "Strmbank",
         }
+        url = f"{base_url}/configuration"
         if api_key.startswith("eyJ") and api_key.count(".") >= 2:
             headers["Authorization"] = f"Bearer {api_key}"
-            url = "https://api.themoviedb.org/3/configuration"
         else:
-            url = "https://api.themoviedb.org/3/configuration?" + urllib.parse.urlencode(
-                {"api_key": api_key}
-            )
+            url += "?" + urllib.parse.urlencode({"api_key": api_key})
         handlers = []
         if proxy:
             handlers.append(
@@ -961,6 +1072,103 @@ class AppService:
         if not isinstance(data, dict):
             raise ServiceError("TMDB 返回内容格式有误")
         return {"ok": True, "message": "TMDB 连接成功"}
+
+    def test_project_proxy(self, payload: dict) -> dict:
+        if not isinstance(payload, dict):
+            raise ServiceError("提交的数据格式有误")
+        with self.db() as conn:
+            meta = _meta(conn)
+        proxy = self._clean_project_proxy(
+            payload.get("project_proxy", meta.get("project_proxy", ""))
+        )
+        if not proxy:
+            raise ServiceError("请填写项目代理")
+        base_url = self._clean_tmdb_api_base(
+            meta.get("tmdb_base_url", DEFAULT_TMDB_API_BASE)
+        ).rstrip("/")
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({"http": proxy, "https": proxy})
+        )
+        request = urllib.request.Request(
+            f"{base_url}/configuration",
+            headers={"Accept": "application/json", "User-Agent": "Strmbank"},
+            method="GET",
+        )
+        try:
+            with opener.open(request, timeout=10) as response:
+                status = int(getattr(response, "status", 200))
+                response.read(1024)
+            if status == 200:
+                return {"ok": True, "message": "项目代理连接成功"}
+        except urllib.error.HTTPError as exc:
+            if exc.code in {401, 403}:
+                return {"ok": True, "message": "项目代理连接成功（目标服务要求认证）"}
+            raise ServiceError(
+                f"项目代理连接失败：HTTP {exc.code}", 502, "proxy_test_failed"
+            ) from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise ServiceError(
+                "项目代理连接失败，请检查代理地址和网络",
+                502,
+                "proxy_connect_failed",
+            ) from exc
+        raise ServiceError(
+            f"项目代理连接失败：HTTP {status}", 502, "proxy_test_failed"
+        )
+
+    def test_emby_connection(self, payload: dict) -> dict:
+        if not isinstance(payload, dict):
+            raise ServiceError("提交的数据格式有误")
+        with self.db() as conn:
+            meta = _meta(conn)
+        emby_url = self._clean_emby_url(
+            payload.get("emby_url", meta.get("emby_url", ""))
+        )
+        if not emby_url:
+            raise ServiceError("请填写 Emby 服务器地址")
+        api_key = self._clean_emby_key(
+            payload.get("emby_api_key", meta.get("emby_api_key", ""))
+        )
+        headers = {"Accept": "application/json", "User-Agent": "Strmbank"}
+        if api_key:
+            headers["X-Emby-Token"] = api_key
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        request = urllib.request.Request(
+            f"{emby_url.rstrip('/')}/System/Info",
+            headers=headers,
+            method="GET",
+        )
+        try:
+            with opener.open(request, timeout=10) as response:
+                status = int(getattr(response, "status", 200))
+                body = response.read(1024 * 1024)
+        except urllib.error.HTTPError as exc:
+            if exc.code in {401, 403}:
+                raise ServiceError(
+                    "Emby 认证失败，请检查 API Key", 400, "emby_auth_failed"
+                ) from exc
+            raise ServiceError(
+                f"Emby 返回 HTTP {exc.code}", 502, "emby_request_failed"
+            ) from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise ServiceError(
+                "Emby 连接失败，请检查服务器地址和网络",
+                502,
+                "emby_connect_failed",
+            ) from exc
+        if status != 200:
+            raise ServiceError(
+                f"Emby 返回 HTTP {status}", 502, "emby_request_failed"
+            )
+        try:
+            data = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ServiceError("Emby 返回内容格式有误") from exc
+        name = ""
+        if isinstance(data, dict):
+            name = str(data.get("ServerName") or data.get("ProductName") or "")
+        suffix = f"：{name}" if name else ""
+        return {"ok": True, "message": f"Emby 连接成功{suffix}"}
 
     def upload_logo(self, data_url: object) -> dict:
         if not isinstance(data_url, str):
@@ -1799,7 +2007,14 @@ class AppService:
                         "SELECT * FROM media_sync_entries"
                     ).fetchall()
                 ]
-                gateway_public_url = _meta(conn).get("gateway_public_url", "")
+                meta = _meta(conn)
+                gateway_public_url = meta.get("gateway_public_url", "")
+                strm_format = meta.get("strm_format") or DEFAULT_STRM_FORMAT
+                strm_keep_ext = (
+                    str(meta.get("strm_keep_ext") or DEFAULT_STRM_KEEP_EXT).lower()
+                    != "false"
+                )
+                strm_exist = meta.get("strm_exist") or DEFAULT_STRM_EXIST
             cookies = self.p115_cookies()
             if not cookies:
                 raise ServiceError(
@@ -1828,6 +2043,9 @@ class AppService:
                 video_extensions=video_extensions,
                 image_extensions=image_extensions,
                 data_extensions=data_extensions,
+                strm_format=strm_format,
+                strm_keep_ext=strm_keep_ext,
+                strm_exist=strm_exist,
             )
             status = "success"
             if result.get("failed", 0) > 0:
@@ -2039,7 +2257,14 @@ class AppService:
                         (library_id, library["output_dir"]),
                     ).fetchall()
                 ]
-                gateway_public_url = _meta(conn).get("gateway_public_url", "")
+                meta = _meta(conn)
+                gateway_public_url = meta.get("gateway_public_url", "")
+                strm_format = meta.get("strm_format") or DEFAULT_STRM_FORMAT
+                strm_keep_ext = (
+                    str(meta.get("strm_keep_ext") or DEFAULT_STRM_KEEP_EXT).lower()
+                    != "false"
+                )
+                strm_exist = meta.get("strm_exist") or DEFAULT_STRM_EXIST
                 p115_cookies = (
                     self.p115_cookies()
                     if library["source_type"] == "p115"
@@ -2064,6 +2289,9 @@ class AppService:
                 previous,
                 dry_run=dry_run,
                 pickcodes=pickcodes,
+                strm_format=strm_format,
+                strm_keep_ext=strm_keep_ext,
+                strm_exist=strm_exist,
             )
             status = "success"
             if result["failed"] > 0:

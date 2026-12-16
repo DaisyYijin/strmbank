@@ -197,6 +197,27 @@ def build_strm_url(
     return f"{base}/{encoded}{query}"
 
 
+def build_p115_direct_url(
+    domain: str,
+    pickcode: str,
+    rel_path: str,
+    strm_format: str = "pick_code_name",
+    keep_ext: bool = True,
+) -> str:
+    if strm_format not in {"pick_code", "pick_code_name"}:
+        raise GenerationError("STRM 直连格式有误")
+    code = str(pickcode or "").strip()
+    if not code:
+        raise GenerationError("缺少 115 提取码")
+    base = normalize_http_url(domain, "STRM 直连域名")
+    suffix = PurePosixPath(rel_path).suffix if keep_ext else ""
+    url = f"{base}/d/{quote(code, safe='')}{quote(suffix, safe='.')}"
+    if strm_format == "pick_code_name":
+        name = PurePosixPath(rel_path).name
+        url += "?/" + quote(name, safe="")
+    return url
+
+
 def summarize_result(result: dict) -> str:
     if result["total"] == 0:
         return "未找到匹配的媒体文件，现有 STRM 保持不变"
@@ -218,6 +239,9 @@ def generate_library(
     previous_artifacts: list[str],
     dry_run: bool = False,
     pickcodes: dict[str, str] | None = None,
+    strm_format: str = "legacy",
+    strm_keep_ext: bool = True,
+    strm_exist: str = "overwrite",
 ) -> dict:
     output_dir = resolve_under(config.media_root, library["output_dir"], "STRM 输出目录")
     if output_dir.exists() and not output_dir.is_dir():
@@ -228,9 +252,14 @@ def generate_library(
     mode = library.get("url_mode", "direct")
     if mode not in {"direct", "gateway"}:
         raise GenerationError("链接模式有误")
-    overwrite = bool(library.get("overwrite", True))
+    if strm_format not in {"legacy", "pick_code", "pick_code_name"}:
+        raise GenerationError("STRM 直连格式有误")
+    if strm_exist not in {"overwrite", "skip"}:
+        raise GenerationError("本地已存在时选项有误")
+    overwrite = bool(library.get("overwrite", True)) and strm_exist != "skip"
     delete_orphans = bool(library.get("delete_orphans", False))
     library_id = int(library["id"])
+    source_type = str(library.get("source_type") or "")
 
     base_url = ""
     query_string = ""
@@ -244,6 +273,15 @@ def generate_library(
     def make_url(rel_path: str) -> str:
         encoded = quote(rel_path, safe="/")
         if mode == "gateway":
+            pickcode = pickcode_map.get(rel_path, "")
+            if (
+                source_type == "p115"
+                and pickcode
+                and strm_format in {"pick_code", "pick_code_name"}
+            ):
+                return build_p115_direct_url(
+                    gateway, pickcode, rel_path, strm_format, strm_keep_ext
+                )
             return f"{gateway}/p/{library_id}/{encoded}"
         return f"{base_url}/{encoded}{query_string}"
 
