@@ -1457,10 +1457,13 @@
   function directoryBrowserModalHtml(modal) {
     const isP115 = modal.kind === "p115";
     const loading = Boolean(modal.loading);
+    const subtitle = isP115
+      ? "点击文件夹进入子目录，选择当前目录作为设置值"
+      : "仅显示媒体根目录内的文件夹；这里显示的是容器内路径";
     return `<div class="modal modal-lg dir-browser-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
-      ${modalHeader(isP115 ? "115 DIRECTORIES" : "LOCAL DIRECTORIES", isP115 ? "浏览 115 目录" : "浏览本地媒体目录", "点击文件夹进入子目录，选择当前目录作为设置值")}
+      ${modalHeader(isP115 ? "115 DIRECTORIES" : "LOCAL DIRECTORIES", isP115 ? "浏览 115 目录" : "浏览本地媒体目录", subtitle)}
       <div class="modal-body">
-        <div class="dir-current"><span>当前目录</span><code>${esc(modal.path || "/")}</code></div>
+        <div class="dir-current"><span>${isP115 ? "当前目录" : "当前目录（容器内）"}</span><code>${esc(modal.path || "/")}</code></div>
         <div class="dir-toolbar">
           <input id="dir-filter" class="dir-filter" type="search" placeholder="搜索当前目录" value="${esc(modal.filter || "")}" autocomplete="off" ${loading ? "disabled" : ""}>
           <span class="dir-summary" id="dir-summary">${esc(directorySummaryText(modal))}</span>
