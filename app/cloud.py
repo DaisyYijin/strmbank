@@ -412,56 +412,75 @@ def _new_p115_client(cookies: str):
 def _load_p115_browse_tools():
     try:
         prepare_p115client()
-        from p115client.tool import iterdir
+        from p115client.tool import iterdir, iterdir_skim
     except Exception as exc:  # noqa: BLE001
         raise SourceError(f"115 目录浏览组件加载失败：{_p115_error(exc)}") from exc
-    return iterdir
+    return iterdir_skim, iterdir
 
 
-def _list_p115_child_dirs(client, iterdir, cid, base_path: str) -> list[dict]:
+def _p115_dirs_from_iterator(iterator, base_path: str) -> list[dict]:
     directories: list[dict] = []
     seen: set[str] = set()
-    iterator = None
-    try:
-        iterator = iterdir(
+    for attr in iterator:
+        if not isinstance(attr, dict) or not attr.get("is_dir"):
+            continue
+        name = str(attr.get("name") or "").strip()
+        if not name:
+            continue
+        child = posixpath.join(base_path, name)
+        if child in seen:
+            continue
+        seen.add(child)
+        raw_id = attr.get("id")
+        if raw_id is None:
+            raw_id = attr.get("file_id")
+        try:
+            child_cid = int(raw_id) if raw_id not in (None, "") else None
+        except (TypeError, ValueError):
+            child_cid = None
+        item = {"name": name, "path": child}
+        if child_cid is not None:
+            item["cid"] = child_cid
+        directories.append(item)
+    directories.sort(key=lambda item: item["name"].lower())
+    return directories
+
+
+def _list_p115_child_dirs(
+    client, iterdir_skim, iterdir, cid, base_path: str
+) -> list[dict]:
+    errors: list[str] = []
+    factories = (
+        lambda: iterdir_skim(
+            client,
+            cid,
+            page_size=1000,
+            max_depth=1,
+            cooldown=0.2,
+        ),
+        lambda: iterdir(
             client,
             cid,
             show_dir=1,
             page_size=1000,
             cooldown=0.2,
             escape=None,
-        )
-        for attr in iterator:
-            if not isinstance(attr, dict) or not attr.get("is_dir"):
-                continue
-            name = str(attr.get("name") or "").strip()
-            if not name:
-                continue
-            child = posixpath.join(base_path, name)
-            if child in seen:
-                continue
-            seen.add(child)
-            raw_id = attr.get("id")
-            if raw_id is None:
-                raw_id = attr.get("file_id")
-            try:
-                child_cid = int(raw_id) if raw_id not in (None, "") else None
-            except (TypeError, ValueError):
-                child_cid = None
-            item = {"name": name, "path": child}
-            if child_cid is not None:
-                item["cid"] = child_cid
-            directories.append(item)
-    except Exception as exc:  # noqa: BLE001
-        raise SourceError(f"115 目录读取失败：{_p115_error(exc)}") from exc
-    finally:
-        if iterator is not None:
-            try:
-                iterator.close()
-            except Exception:  # noqa: BLE001
-                pass
-    directories.sort(key=lambda item: item["name"].lower())
-    return directories
+        ),
+    )
+    for factory in factories:
+        iterator = None
+        try:
+            iterator = factory()
+            return _p115_dirs_from_iterator(iterator, base_path)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(_p115_error(exc))
+        finally:
+            if iterator is not None:
+                try:
+                    iterator.close()
+                except Exception:  # noqa: BLE001
+                    pass
+    raise SourceError(f"115 目录读取失败：{'；'.join(errors)}")
 
 
 def browse_p115_directories(
@@ -471,7 +490,7 @@ def browse_p115_directories(
     if not cookies:
         raise SourceError("请先在左侧「账号登陆」中登录 115 账号")
     current = normalize_source_path(path)
-    iterdir = _load_p115_browse_tools()
+    iterdir_skim, iterdir = _load_p115_browse_tools()
     client = _new_p115_client(cookies)
     if cid is not None and str(cid).strip() != "":
         try:
@@ -484,7 +503,7 @@ def browse_p115_directories(
         for part in [item for item in current.split("/") if item]:
             base_path = "/" + "/".join(prefix_parts) if prefix_parts else "/"
             children = _list_p115_child_dirs(
-                client, iterdir, cid_value, base_path
+                client, iterdir_skim, iterdir, cid_value, base_path
             )
             match = next(
                 (item for item in children if item["name"] == part), None
@@ -496,7 +515,9 @@ def browse_p115_directories(
             cid_value = int(match["cid"])
             prefix_parts.append(part)
 
-    directories = _list_p115_child_dirs(client, iterdir, cid_value, current)
+    directories = _list_p115_child_dirs(
+        client, iterdir_skim, iterdir, cid_value, current
+    )
     parent = None if current == "/" else (posixpath.dirname(current) or "/")
     return {
         "cid": cid_value,

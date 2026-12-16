@@ -65,7 +65,7 @@ class DirectoryBrowserTests(unittest.TestCase):
 
         with patch(
             "app.cloud._load_p115_browse_tools",
-            return_value=fake_iterdir,
+            return_value=(fake_iterdir, fake_iterdir),
         ), patch("app.cloud._new_p115_client", return_value=client):
             result = cloud.browse_p115_directories("cookies", "/电影")
         self.assertEqual(result["path"], "/电影")
@@ -77,7 +77,7 @@ class DirectoryBrowserTests(unittest.TestCase):
         self.assertEqual(result["directories"][0]["path"], "/电影/动作")
         self.assertEqual(result["directories"][0]["cid"], 124)
         self.assertEqual([call["cid"] for call in calls], [0, 123])
-        self.assertEqual(calls[0]["show_dir"], 1)
+        self.assertEqual(calls[0]["max_depth"], 1)
 
     def test_p115_root_browser_uses_root_cid(self) -> None:
         client = object()
@@ -89,7 +89,7 @@ class DirectoryBrowserTests(unittest.TestCase):
 
         with patch(
             "app.cloud._load_p115_browse_tools",
-            return_value=fake_iterdir,
+            return_value=(fake_iterdir, fake_iterdir),
         ), patch("app.cloud._new_p115_client", return_value=client):
             result = cloud.browse_p115_directories("cookies", "/")
         self.assertIsNone(result["parent"])
@@ -108,7 +108,7 @@ class DirectoryBrowserTests(unittest.TestCase):
 
         with patch(
             "app.cloud._load_p115_browse_tools",
-            return_value=fake_iterdir,
+            return_value=(fake_iterdir, fake_iterdir),
         ), patch("app.cloud._new_p115_client", return_value=client):
             result = cloud.browse_p115_directories("cookies", "/电影/科幻", cid=126)
         self.assertEqual(result["cid"], 126)
@@ -116,6 +116,27 @@ class DirectoryBrowserTests(unittest.TestCase):
         self.assertEqual(result["parent"], "/电影")
         self.assertEqual(result["directories"][0]["path"], "/电影/科幻/沙丘")
         self.assertEqual(calls, [126])
+
+    def test_p115_browser_falls_back_when_folder_api_fails(self) -> None:
+        client = object()
+        calls = []
+
+        def failing_skim(_client, cid, **kwargs):
+            calls.append(("skim", cid))
+            raise OSError(20, "Not a directory", cid)
+            yield  # pragma: no cover
+
+        def fake_iterdir(_client, cid, **kwargs):
+            calls.append(("files", cid))
+            yield {"is_dir": True, "name": "电影", "id": 10}
+
+        with patch(
+            "app.cloud._load_p115_browse_tools",
+            return_value=(failing_skim, fake_iterdir),
+        ), patch("app.cloud._new_p115_client", return_value=client):
+            result = cloud.browse_p115_directories("cookies", "/")
+        self.assertEqual(result["directories"][0]["path"], "/电影")
+        self.assertEqual(calls, [("skim", 0), ("files", 0)])
 
 
 if __name__ == "__main__":
