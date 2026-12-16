@@ -1,6 +1,6 @@
 services:
   strmbank:
-    image: ${STRMBANK_IMAGE:-strmbank:local}
+    image: ${STRMBANK_IMAGE:-ghcr.io/daisyyijin/strmbank:latest}
     build:
       context: .
     container_name: strmbank

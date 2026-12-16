@@ -50,7 +50,7 @@
 ### 1. 准备代码
 
 ```bash
-git clone https://github.com/<your-name>/strmbank.git
+git clone https://github.com/DaisyYijin/strmbank.git
 cd strmbank
 cp .env.example .env
 ```
@@ -64,7 +64,7 @@ Copy-Item .env.example .env
 ### 2. 编辑 `.env`
 
 ```dotenv
-STRMBANK_IMAGE=strmbank:local
+STRMBANK_IMAGE=ghcr.io/daisyyijin/strmbank:latest
 
 PUID=1000
 PGID=1000
@@ -283,7 +283,7 @@ Location: http://192.168.1.10:5244/d/aliyun/Movies/...?sign=movies
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `STRMBANK_IMAGE` | `strmbank:local` | 仅 `docker-compose.yml` 使用。可改为 GHCR 镜像地址。 |
+| `STRMBANK_IMAGE` | `ghcr.io/daisyyijin/strmbank:latest` | 仅 `docker-compose.yml` 使用。`docker compose up -d --build` 会用本地代码构建并打上此标签。 |
 | `PUID` | `1000` | 运行用户 UID，影响数据目录属主。 |
 | `PGID` | `1000` | 运行用户 GID。 |
 | `TZ` | `Asia/Shanghai` | 时区，影响容器日志时间；页面时间由浏览器本地时区显示。 |
@@ -333,27 +333,15 @@ docker compose up -d
 - Pull Request：运行测试与镜像构建，不推送镜像。
 - 手动触发：在 Actions 页面运行 `test-and-publish`。
 
-镜像地址为 `ghcr.io/<owner>/<repo>`（自动转为小写），包含 `linux/amd64` 与 `linux/arm64`。
+镜像地址为 `ghcr.io/daisyyijin/strmbank`，包含 `linux/amd64` 与 `linux/arm64`。
 
-首次发布步骤：
-
-```bash
-git init -b main
-git add .
-git commit -m "feat: initial Strmbank release"
-git remote add origin https://github.com/<owner>/<repo>.git
-git push -u origin main
-```
-
-推送后在 GitHub 仓库的 **Actions** 页面查看 `test-and-publish` 工作流。发布成功后到 GitHub 个人或组织的 **Packages** 中确认镜像可见性；公开拉取需要把 Package 设为 Public，私有包则先执行 `docker login ghcr.io`。
-
-仓库名请使用纯英文小写（例如 `strmbank`）；GHCR 镜像名不包含中文或特殊符号。
+推送后在 GitHub 仓库的 **Actions** 页面查看 `test-and-publish` 工作流。当前 GHCR 镜像可公开拉取；如果后续调整了 Package 可见性，拉取前先执行 `docker login ghcr.io`。
 
 改用预构建镜像：
 
 ```dotenv
 # .env
-STRMBANK_IMAGE=ghcr.io/<owner>/<repo>:latest
+STRMBANK_IMAGE=ghcr.io/daisyyijin/strmbank:latest
 ```
 
 ```bash
