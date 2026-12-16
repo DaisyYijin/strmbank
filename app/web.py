@@ -559,7 +559,14 @@ class WebHandler(BaseHTTPRequestHandler):
     def _api_browse_local(self, service, session, token, method, path, query) -> None:
         params = urllib.parse.parse_qs(query)
         path_value = (params.get("path") or [""])[0]
-        self._send_json(200, service.browse_local_directories(path_value))
+        parent_value = (params.get("parent") or [""])[0].lower()
+        self._send_json(
+            200,
+            service.browse_local_directories(
+                path_value,
+                parent=parent_value in {"1", "true", "yes"},
+            ),
+        )
 
     def _api_browse_p115(self, service, session, token, method, path, query) -> None:
         params = urllib.parse.parse_qs(query)

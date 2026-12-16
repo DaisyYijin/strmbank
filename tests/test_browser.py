@@ -50,6 +50,25 @@ class DirectoryBrowserTests(unittest.TestCase):
         with self.assertRaises(ServiceError):
             self.service.browse_local_directories(str(outside))
 
+    def test_local_browser_maps_container_media_root_and_opens_parent(self) -> None:
+        (self.media / "Movies" / "SciFi").mkdir(parents=True)
+        (self.media / "Sync").mkdir()
+
+        root = self.service.browse_local_directories(
+            "/app/media/Sync", parent=True
+        )
+        self.assertEqual(Path(root["path"]), self.media)
+        self.assertIn("Movies", [item["name"] for item in root["directories"]])
+        self.assertIn("Sync", [item["name"] for item in root["directories"]])
+
+        parent = self.service.browse_local_directories(
+            "/app/media/Movies/SciFi", parent=True
+        )
+        self.assertEqual(Path(parent["path"]), self.media / "Movies")
+        self.assertEqual(
+            [item["name"] for item in parent["directories"]], ["SciFi"]
+        )
+
     def test_p115_browser_lists_only_directories(self) -> None:
         client = object()
         calls = []

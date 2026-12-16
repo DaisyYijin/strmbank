@@ -439,7 +439,11 @@
     else if (state.modal.type === "confirm") inner = confirmModalHtml(state.modal);
     else if (state.modal.type === "p115-devices") inner = p115DevicesModalHtml(state.modal);
     else if (state.modal.type === "directory-browser") inner = directoryBrowserModalHtml(state.modal);
-    root.innerHTML = `<div class="modal-backdrop" data-action="backdrop-close">${inner}</div>`;
+    const backdropClass =
+      state.modal.type === "directory-browser"
+        ? "modal-backdrop dir-browser-backdrop"
+        : "modal-backdrop";
+    root.innerHTML = `<div class="${backdropClass}" data-action="backdrop-close">${inner}</div>`;
     document.body.classList.add("modal-open");
     if (state.modal.type === "library") updateLibrarySourceUi();
     const target =
@@ -1326,29 +1330,189 @@
     </form>`;
   }
 
-  function directoryBrowserModalHtml(modal) {
-    const isP115 = modal.kind === "p115";
-    const directories = modal.directories || [];
+  const DIRECTORY_PAGE_SIZE = 200;
+  const DIRECTORY_CACHE_TTL = 30000;
+  const directoryCache = new Map();
+  let directoryLoadToken = 0;
+
+  function directoryCacheKey(kind, path, cid) {
+    return `${kind}|${cid === undefined || cid === null ? "" : cid}|${path || ""}`;
+  }
+
+  function getCachedDirectory(kind, path, cid) {
+    const key = directoryCacheKey(kind, path, cid);
+    const entry = directoryCache.get(key);
+    if (!entry) return null;
+    if (Date.now() - entry.at > DIRECTORY_CACHE_TTL) {
+      directoryCache.delete(key);
+      return null;
+    }
+    return entry.data;
+  }
+
+  function setCachedDirectory(kind, path, cid, data) {
+    if (!data || !Array.isArray(data.directories)) return;
+    const at = Date.now();
+    const keys = new Set([directoryCacheKey(kind, path, cid)]);
+    keys.add(directoryCacheKey(kind, path, ""));
+    if (data.path !== undefined && data.cid !== undefined) {
+      keys.add(directoryCacheKey(kind, data.path, data.cid));
+      keys.add(directoryCacheKey(kind, data.path, ""));
+    }
+    for (const key of keys) {
+      directoryCache.delete(key);
+      directoryCache.set(key, { at, data });
+    }
+    while (directoryCache.size > 80) {
+      const oldest = directoryCache.keys().next().value;
+      if (oldest === undefined) break;
+      directoryCache.delete(oldest);
+    }
+  }
+
+  function filteredDirectories(modal) {
+    const directories = Array.isArray(modal.directories) ? modal.directories : [];
+    const filter = String(modal.filter || "").trim().toLowerCase();
+    if (!filter) return directories;
+    return directories.filter((item) =>
+      String(item.name || "").toLowerCase().includes(filter)
+    );
+  }
+
+  function directorySummaryText(modal) {
+    if (modal.loading) return "正在加载";
+    const all = Array.isArray(modal.directories) ? modal.directories : [];
+    const filtered = filteredDirectories(modal);
+    if (String(modal.filter || "").trim()) {
+      return `匹配 ${filtered.length} / 共 ${all.length} 个子文件夹`;
+    }
+    return `共 ${all.length} 个子文件夹`;
+  }
+
+  function directoryRowsHtml(modal) {
+    if (modal.loading) {
+      return `<div class="dir-loading"><span class="spinner"></span>正在加载目录…</div>`;
+    }
     const parentRow = modal.parent
       ? `<button type="button" class="dir-row dir-row-parent" data-action="browse-dir-parent">${icon("arrowRight", 16, "dir-back-icon")}<span class="dir-name">返回上级</span></button>`
       : "";
-    const rows = directories
+    const directories = filteredDirectories(modal);
+    if (!directories.length) {
+      return `${parentRow}<div class="dir-empty">${
+        String(modal.filter || "").trim()
+          ? "没有匹配的子文件夹"
+          : "此目录下没有子文件夹"
+      }</div>`;
+    }
+    const limit = Math.max(
+      DIRECTORY_PAGE_SIZE,
+      Number(modal.visibleCount) || DIRECTORY_PAGE_SIZE
+    );
+    const visible = directories.slice(0, limit);
+    const rows = visible
       .map(
         (directory) =>
           `<button type="button" class="dir-row" data-action="browse-dir-open" data-path="${esc(directory.path)}" data-cid="${esc(directory.cid ?? "")}">${icon("folder", 16)}<span class="dir-name">${esc(directory.name)}</span>${icon("chevronRight", 14)}</button>`
       )
       .join("");
-    return `<div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    const more =
+      directories.length > visible.length
+        ? `<button type="button" class="dir-row dir-more" data-action="browse-dir-more">显示更多（剩余 ${directories.length - visible.length} 个）</button>`
+        : "";
+    return `${parentRow}${rows}${more}`;
+  }
+
+  function directoryBrowserModalHtml(modal) {
+    const isP115 = modal.kind === "p115";
+    const loading = Boolean(modal.loading);
+    return `<div class="modal modal-lg dir-browser-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
       ${modalHeader(isP115 ? "115 DIRECTORIES" : "LOCAL DIRECTORIES", isP115 ? "浏览 115 目录" : "浏览本地媒体目录", "点击文件夹进入子目录，选择当前目录作为设置值")}
       <div class="modal-body">
         <div class="dir-current"><span>当前目录</span><code>${esc(modal.path || "/")}</code></div>
-        <div class="dir-list">${parentRow}${rows || '<div class="dir-empty">此目录下没有子文件夹</div>'}</div>
+        <div class="dir-toolbar">
+          <input id="dir-filter" class="dir-filter" type="search" placeholder="搜索当前目录" value="${esc(modal.filter || "")}" autocomplete="off" ${loading ? "disabled" : ""}>
+          <span class="dir-summary" id="dir-summary">${esc(directorySummaryText(modal))}</span>
+        </div>
+        <div class="dir-list" id="dir-list">${directoryRowsHtml(modal)}</div>
       </div>
       <div class="modal-footer">
         <button class="btn btn-secondary" type="button" data-action="close-modal">取消</button>
-        <button class="btn btn-primary" type="button" data-action="choose-directory" data-autofocus>${icon("check", 16)}选择当前目录</button>
+        <button class="btn btn-primary" type="button" data-action="choose-directory" data-autofocus ${loading ? "disabled" : ""}>${icon("check", 16)}选择当前目录</button>
       </div>
     </div>`;
+  }
+
+  function updateDirectoryList({ keepScroll = false } = {}) {
+    const modal = state.modal;
+    if (!modal || modal.type !== "directory-browser") return;
+    const list = document.getElementById("dir-list");
+    if (!list) return;
+    const scrollTop = keepScroll ? list.scrollTop : 0;
+    list.innerHTML = directoryRowsHtml(modal);
+    const summary = document.getElementById("dir-summary");
+    if (summary) summary.textContent = directorySummaryText(modal);
+    list.scrollTop = keepScroll ? scrollTop : 0;
+  }
+
+  function loadMoreDirectories() {
+    const modal = state.modal;
+    if (!modal || modal.type !== "directory-browser" || modal.loading) return;
+    modal.visibleCount =
+      (Number(modal.visibleCount) || DIRECTORY_PAGE_SIZE) + DIRECTORY_PAGE_SIZE;
+    updateDirectoryList({ keepScroll: true });
+  }
+
+  function showDirectoryData(modal, data, { parent = false } = {}) {
+    if (modal.kind !== "p115") {
+      state.modal = {
+        ...modal,
+        ...data,
+        loading: false,
+        stack: [],
+        filter: "",
+        visibleCount: DIRECTORY_PAGE_SIZE,
+      };
+      renderModal();
+      return;
+    }
+    let stack = Array.isArray(modal.stack) ? [...modal.stack] : [];
+    let parentPath;
+    let parentCid;
+    if (parent) {
+      if (stack.length) {
+        stack.pop();
+        const above = stack[stack.length - 1];
+        parentPath = above ? above.path : null;
+        parentCid = above ? above.cid : null;
+      } else {
+        parentPath = data.parent;
+        parentCid = null;
+      }
+    } else {
+      stack.push({
+        path: modal.path,
+        cid: modal.cid,
+        data: {
+          path: modal.path,
+          cid: modal.cid,
+          parent: modal.parent,
+          directories: Array.isArray(modal.directories) ? modal.directories : [],
+        },
+      });
+      parentPath = modal.path;
+      parentCid = modal.cid;
+    }
+    state.modal = {
+      ...modal,
+      ...data,
+      loading: false,
+      parent: parentPath,
+      parentCid,
+      stack,
+      filter: "",
+      visibleCount: DIRECTORY_PAGE_SIZE,
+    };
+    renderModal();
   }
 
   async function openDirectoryBrowser(button) {
@@ -1357,24 +1521,80 @@
     const input = document.getElementById(targetField);
     if (!input) return;
     const initial = input.value.trim();
+    const cached = getCachedDirectory(kind, initial, "");
+    if (cached) {
+      directoryLoadToken += 1;
+      openModal({
+        type: "directory-browser",
+        kind,
+        targetField,
+        loading: false,
+        stack: [],
+        filter: "",
+        visibleCount: DIRECTORY_PAGE_SIZE,
+        ...cached,
+      });
+      return;
+    }
+    const token = ++directoryLoadToken;
     setButtonBusy(button, true, "加载中…");
+    openModal({
+      type: "directory-browser",
+      kind,
+      targetField,
+      loading: true,
+      path: initial || "/",
+      directories: [],
+      parent: null,
+      stack: [],
+      filter: "",
+      visibleCount: DIRECTORY_PAGE_SIZE,
+    });
     try {
       let data;
       try {
-        data = await api(`/api/browse/${kind}?path=${encodeURIComponent(initial)}`);
+        const parentParam = kind === "local" && initial ? "&parent=1" : "";
+        data = await api(
+          `/api/browse/${kind}?path=${encodeURIComponent(initial)}${parentParam}`
+        );
       } catch (firstError) {
         if (kind === "p115" && initial && initial !== "/") {
           data = await api("/api/browse/p115?path=%2F");
           showToast("原 115 路径不可用，已打开 115 根目录", "warning");
-        } else if (kind === "local") {
+        } else if (kind === "local" && initial) {
           data = await api("/api/browse/local?path=");
           showToast("原目录不可用，已打开媒体根目录", "warning");
         } else {
           throw firstError;
         }
       }
-      openModal({ type: "directory-browser", kind, targetField, stack: [], ...data });
+      if (
+        token !== directoryLoadToken ||
+        !state.modal ||
+        state.modal.type !== "directory-browser" ||
+        state.modal.targetField !== targetField
+      ) {
+        return;
+      }
+      setCachedDirectory(kind, initial, "", data);
+      state.modal = {
+        ...state.modal,
+        ...data,
+        loading: false,
+        stack: [],
+        filter: "",
+        visibleCount: DIRECTORY_PAGE_SIZE,
+      };
+      renderModal();
     } catch (error) {
+      if (
+        token === directoryLoadToken &&
+        state.modal &&
+        state.modal.type === "directory-browser" &&
+        state.modal.targetField === targetField
+      ) {
+        closeModal();
+      }
       showToast(error.message, "error");
     } finally {
       if (document.body.contains(button)) setButtonBusy(button, false);
@@ -1384,46 +1604,60 @@
   async function loadDirectoryPosition(path, cid, { parent = false } = {}) {
     const modal = state.modal;
     if (!modal || modal.type !== "directory-browser") return;
-    const params = new URLSearchParams();
-    params.set("path", path || "");
-    if (cid !== undefined && cid !== null && cid !== "") {
-      params.set("cid", String(cid));
+    if (parent && modal.kind === "p115") {
+      const stack = Array.isArray(modal.stack) ? [...modal.stack] : [];
+      if (stack.length) {
+        const entry = stack.pop();
+        if (entry && entry.data) {
+          directoryLoadToken += 1;
+          const above = stack[stack.length - 1];
+          state.modal = {
+            ...modal,
+            ...entry.data,
+            loading: false,
+            stack,
+            parent: entry.data.parent ?? null,
+            parentCid: above ? above.cid : null,
+            filter: "",
+            visibleCount: DIRECTORY_PAGE_SIZE,
+          };
+          renderModal();
+          return;
+        }
+      }
     }
+    const targetPath = path || "";
+    const targetCid = cid === undefined || cid === null ? "" : String(cid);
+    const cached = getCachedDirectory(modal.kind, targetPath, targetCid);
+    if (cached) {
+      directoryLoadToken += 1;
+      showDirectoryData(modal, cached, { parent });
+      return;
+    }
+    const token = ++directoryLoadToken;
+    const previous = modal;
+    state.modal = { ...modal, loading: true };
+    renderModal();
+    const params = new URLSearchParams();
+    params.set("path", targetPath);
+    if (targetCid) params.set("cid", targetCid);
     try {
       const data = await api(`/api/browse/${modal.kind}?${params.toString()}`);
       if (
+        token !== directoryLoadToken ||
         !state.modal ||
         state.modal.type !== "directory-browser" ||
         state.modal.targetField !== modal.targetField
       ) {
         return;
       }
-      if (modal.kind !== "p115") {
-        state.modal = { ...modal, ...data, stack: [] };
-        renderModal();
-        return;
-      }
-      let stack = Array.isArray(modal.stack) ? [...modal.stack] : [];
-      let parentPath;
-      let parentCid;
-      if (parent) {
-        if (stack.length) {
-          stack.pop();
-          const above = stack[stack.length - 1];
-          parentPath = above ? above.path : null;
-          parentCid = above ? above.cid : null;
-        } else {
-          parentPath = data.parent;
-          parentCid = null;
-        }
-      } else {
-        stack.push({ path: modal.path, cid: modal.cid });
-        parentPath = modal.path;
-        parentCid = modal.cid;
-      }
-      state.modal = { ...modal, ...data, parent: parentPath, parentCid, stack };
-      renderModal();
+      setCachedDirectory(modal.kind, targetPath, targetCid, data);
+      showDirectoryData(previous, data, { parent });
     } catch (error) {
+      if (token === directoryLoadToken) {
+        state.modal = { ...previous, loading: false };
+        renderModal();
+      }
       showToast(error.message, "error");
     }
   }
@@ -2822,6 +3056,9 @@
       case "browse-dir-parent":
         await browseDirectoryParent();
         break;
+      case "browse-dir-more":
+        loadMoreDirectories();
+        break;
       case "choose-directory":
         chooseCurrentDirectory();
         break;
@@ -2906,6 +3143,14 @@
         const editor = target.closest(".tag-editor");
         if (editor) addTagTokens(editor, target.value);
       }
+      return;
+    }
+    if (target instanceof HTMLInputElement && target.id === "dir-filter") {
+      const modal = state.modal;
+      if (!modal || modal.type !== "directory-browser" || modal.loading) return;
+      modal.filter = target.value;
+      modal.visibleCount = DIRECTORY_PAGE_SIZE;
+      updateDirectoryList({ keepScroll: false });
       return;
     }
     if (target instanceof HTMLInputElement && target.id === "sync-cron") {

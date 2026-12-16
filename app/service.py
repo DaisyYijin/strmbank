@@ -1138,9 +1138,13 @@ class AppService:
             conn.execute("DELETE FROM libraries WHERE id = ?", (library_id,))
 
     # ------------------------------------------------------------------ media sync
-    def browse_local_directories(self, path: str) -> dict:
+    def browse_local_directories(self, path: str, parent: bool = False) -> dict:
         media_root = self.config.media_root.resolve()
         raw = str(path or "").strip()
+        if raw:
+            container_root = "/app/media"
+            if raw == container_root or raw.startswith(container_root + "/"):
+                raw = raw[len(container_root):].lstrip("/")
         candidate = Path(raw) if raw else media_root
         if not candidate.is_absolute():
             candidate = media_root / candidate
@@ -1157,6 +1161,8 @@ class AppService:
             if current == media_root or current.parent == current:
                 current = media_root
                 break
+            current = current.parent
+        if parent and current != media_root:
             current = current.parent
         directories: list[dict] = []
         try:
