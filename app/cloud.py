@@ -435,7 +435,7 @@ def _p115_dirs_from_iterator(iterator, base_path: str) -> list[dict]:
         if raw_id is None:
             raw_id = attr.get("file_id")
         try:
-            child_cid = int(raw_id) if raw_id not in (None, "") else None
+            child_cid = str(int(raw_id)) if raw_id not in (None, "") else None
         except (TypeError, ValueError):
             child_cid = None
         item = {"name": name, "path": child}
@@ -520,7 +520,7 @@ def browse_p115_directories(
     )
     parent = None if current == "/" else (posixpath.dirname(current) or "/")
     return {
-        "cid": cid_value,
+        "cid": str(cid_value),
         "path": current,
         "parent": parent,
         "directories": directories,

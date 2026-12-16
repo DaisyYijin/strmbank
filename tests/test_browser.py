@@ -69,13 +69,13 @@ class DirectoryBrowserTests(unittest.TestCase):
         ), patch("app.cloud._new_p115_client", return_value=client):
             result = cloud.browse_p115_directories("cookies", "/电影")
         self.assertEqual(result["path"], "/电影")
-        self.assertEqual(result["cid"], 123)
+        self.assertEqual(result["cid"], "123")
         self.assertEqual(result["parent"], "/")
         self.assertEqual(
             [item["name"] for item in result["directories"]], ["动作", "科幻"]
         )
         self.assertEqual(result["directories"][0]["path"], "/电影/动作")
-        self.assertEqual(result["directories"][0]["cid"], 124)
+        self.assertEqual(result["directories"][0]["cid"], "124")
         self.assertEqual([call["cid"] for call in calls], [0, 123])
         self.assertEqual(calls[0]["max_depth"], 1)
 
@@ -94,7 +94,7 @@ class DirectoryBrowserTests(unittest.TestCase):
             result = cloud.browse_p115_directories("cookies", "/")
         self.assertIsNone(result["parent"])
         self.assertEqual(result["directories"][0]["path"], "/电影")
-        self.assertEqual(result["directories"][0]["cid"], 10)
+        self.assertEqual(result["directories"][0]["cid"], "10")
         self.assertEqual(calls, [0])
 
     def test_p115_browser_navigates_by_cid_without_path_lookup(self) -> None:
@@ -111,7 +111,7 @@ class DirectoryBrowserTests(unittest.TestCase):
             return_value=(fake_iterdir, fake_iterdir),
         ), patch("app.cloud._new_p115_client", return_value=client):
             result = cloud.browse_p115_directories("cookies", "/电影/科幻", cid=126)
-        self.assertEqual(result["cid"], 126)
+        self.assertEqual(result["cid"], "126")
         self.assertEqual(result["path"], "/电影/科幻")
         self.assertEqual(result["parent"], "/电影")
         self.assertEqual(result["directories"][0]["path"], "/电影/科幻/沙丘")
@@ -137,6 +137,21 @@ class DirectoryBrowserTests(unittest.TestCase):
             result = cloud.browse_p115_directories("cookies", "/")
         self.assertEqual(result["directories"][0]["path"], "/电影")
         self.assertEqual(calls, [("skim", 0), ("files", 0)])
+
+    def test_p115_browser_keeps_large_directory_ids_as_strings(self) -> None:
+        client = object()
+        large_id = 3446905389482770432
+
+        def fake_iterdir(_client, cid, **kwargs):
+            yield {"is_dir": True, "name": "爱优腾芒", "id": large_id}
+
+        with patch(
+            "app.cloud._load_p115_browse_tools",
+            return_value=(fake_iterdir, fake_iterdir),
+        ), patch("app.cloud._new_p115_client", return_value=client):
+            result = cloud.browse_p115_directories("cookies", "/")
+        self.assertEqual(result["directories"][0]["cid"], "3446905389482770432")
+        self.assertEqual(result["cid"], "0")
 
 
 if __name__ == "__main__":
