@@ -385,6 +385,10 @@ class WebHandler(BaseHTTPRequestHandler):
             return allow({"GET": WebHandler._api_settings_get, "PUT": WebHandler._api_settings_put})
         if path == "/api/settings/password":
             return allow({"POST": WebHandler._api_password})
+        if path == "/api/settings/admin":
+            return allow({"POST": WebHandler._api_admin_credentials})
+        if path == "/api/settings/tmdb/test":
+            return allow({"POST": WebHandler._api_tmdb_test})
         if path == "/api/logo":
             return allow({"POST": WebHandler._api_logo_upload, "DELETE": WebHandler._api_logo_reset})
         if path == "/api/p115/account":
@@ -607,6 +611,31 @@ class WebHandler(BaseHTTPRequestHandler):
             {"ok": True, "csrf": new_session["csrf"]},
             headers={"Set-Cookie": self._set_session_cookie(new_session["token"])},
         )
+
+    def _api_admin_credentials(
+        self, service, session, token, method, path, query
+    ) -> None:
+        payload = self._read_json()
+        username = service.update_admin_credentials(
+            payload.get("current_password"),
+            payload.get("new_username"),
+            payload.get("new_password", ""),
+        )
+        new_session = service.create_session()
+        self._send_json(
+            200,
+            {
+                "ok": True,
+                "user": {"username": username},
+                "csrf": new_session["csrf"],
+                "settings": service.get_settings(username),
+            },
+            headers={"Set-Cookie": self._set_session_cookie(new_session["token"])},
+        )
+
+    def _api_tmdb_test(self, service, session, token, method, path, query) -> None:
+        payload = self._read_json()
+        self._send_json(200, service.test_tmdb_connection(payload))
 
     def _api_logo_upload(self, service, session, token, method, path, query) -> None:
         payload = self._read_json(LOGO_BODY_LIMIT)

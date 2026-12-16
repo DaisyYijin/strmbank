@@ -1,0 +1,143 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from app.config import load_config
+from app.service import AppService, ServiceError
+
+
+class FakeTMDBResponse:
+    status = 200
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+    def read(self, limit=-1):
+        return b'{"images": {}}'
+
+
+class FakeOpener:
+    def __init__(self):
+        self.request = None
+
+    def open(self, request, timeout=0):
+        self.request = request
+        return FakeTMDBResponse()
+
+
+class SettingsServiceTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory(prefix="strmbank-settings-")
+        root = Path(self._tmp.name)
+        self.config = load_config(
+            {
+                "STRMBANK_CONFIG_DIR": str(root / "config"),
+                "STRMBANK_MEDIA_ROOT": str(root / "media"),
+                "STRMBANK_LOGO_DIR": str(root / "logo"),
+                "STRMBANK_ADMIN_USERNAME": "admin",
+                "STRMBANK_ADMIN_PASSWORD": "Passw0rd123",
+            }
+        )
+        self.service = AppService(self.config)
+        self.addCleanup(self.service.close)
+        self.addCleanup(self._tmp.cleanup)
+
+    def test_settings_store_tmdb_proxy_and_strm_domain(self) -> None:
+        result = self.service.update_settings(
+            {
+                "tmdb_api_key": "tmdb-test-key",
+                "project_proxy": "http://127.0.0.1:7890",
+                "gateway_public_url": "https://strm.example.com",
+            }
+        )
+        self.assertEqual(result["tmdb_api_key"], "tmdb-test-key")
+        self.assertEqual(result["project_proxy"], "http://127.0.0.1:7890")
+        self.assertEqual(result["gateway_public_url"], "https://strm.example.com")
+        self.service.remember_gateway_url("http://127.0.0.1:6086")
+        self.assertEqual(
+            self.service.get_settings()["gateway_public_url"],
+            "https://strm.example.com",
+        )
+
+        partial = self.service.update_settings({"site_name": "测试影栈"})
+        self.assertEqual(partial["tmdb_api_key"], "tmdb-test-key")
+        self.assertEqual(partial["project_proxy"], "http://127.0.0.1:7890")
+        with self.assertRaises(ServiceError):
+            self.service.update_settings({"project_proxy": "not-a-url"})
+        with self.assertRaises(ServiceError):
+            self.service.update_settings({"gateway_public_url": "not-a-url"})
+
+    def test_default_media_directory_is_media_root(self) -> None:
+        self.assertEqual(
+            self.service.get_sync_config()["output_dir"],
+            str(self.config.media_root.resolve()),
+        )
+
+    def test_unused_default_sync_output_migrates_to_media_root(self) -> None:
+        media_root = self.config.media_root.resolve()
+        with self.service.db() as conn:
+            conn.execute(
+                "INSERT INTO media_sync_config (id, source_path, output_dir, "
+                "extensions, image_extensions, data_extensions, updated_at) "
+                "VALUES (1, '/电影', ?, '.mp4', '', '', '2026-01-01T00:00:00Z')",
+                (str(media_root / "Sync"),),
+            )
+        self.service._migrate_default_sync_output()
+        self.assertEqual(
+            self.service.get_sync_config()["output_dir"], str(media_root)
+        )
+
+    def test_admin_credentials_change_username_and_password(self) -> None:
+        session = self.service.create_session()
+        username = self.service.update_admin_credentials(
+            "Passw0rd123", "manager", ""
+        )
+        self.assertEqual(username, "manager")
+        self.assertIsNone(self.service.get_session(session["token"]))
+        with self.assertRaises(ServiceError):
+            self.service.login("admin", "Passw0rd123", "192.0.2.1")
+        self.assertEqual(
+            self.service.login("manager", "Passw0rd123", "192.0.2.1")["username"],
+            "manager",
+        )
+
+        self.service.update_admin_credentials(
+            "Passw0rd123", "manager", "NewPassw0rd456"
+        )
+        with self.assertRaises(ServiceError):
+            self.service.login("manager", "Passw0rd123", "192.0.2.2")
+        self.assertEqual(
+            self.service.login("manager", "NewPassw0rd456", "192.0.2.2")["username"],
+            "manager",
+        )
+        with self.assertRaises(ServiceError):
+            self.service.update_admin_credentials("wrong", "manager", "")
+        with self.assertRaises(ServiceError):
+            self.service.update_admin_credentials("NewPassw0rd456", "x", "")
+
+    def test_tmdb_connection_uses_key_and_proxy(self) -> None:
+        fake_opener = FakeOpener()
+        with patch(
+            "app.service.urllib.request.build_opener",
+            return_value=fake_opener,
+        ):
+            result = self.service.test_tmdb_connection(
+                {
+                    "tmdb_api_key": "tmdb-test-key",
+                    "project_proxy": "http://127.0.0.1:7890",
+                }
+            )
+        self.assertTrue(result["ok"])
+        self.assertIn("api_key=tmdb-test-key", fake_opener.request.full_url)
+        with self.assertRaises(ServiceError):
+            self.service.test_tmdb_connection({"tmdb_api_key": ""})
+
+
+if __name__ == "__main__":
+    unittest.main()

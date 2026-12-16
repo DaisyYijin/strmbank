@@ -9,6 +9,9 @@ import re
 import sqlite3
 import threading
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -137,6 +140,7 @@ class AppService:
         init_db(config.db_path)
         self._migrate_legacy_p115_account()
         self._migrate_legacy_media_paths()
+        self._migrate_default_sync_output()
         self.run_lock = threading.Lock()
         self._state_lock = threading.Lock()
         self._login_lock = threading.Lock()
@@ -295,7 +299,9 @@ class AppService:
             ).fetchone()
         candidate = password if len(password) <= 128 else "oversized-password-input"
         if user:
-            valid = verify_password(candidate, user["password_hash"])
+            valid = user["username"] == username and verify_password(
+                candidate, user["password_hash"]
+            )
         else:
             verify_password(candidate, DUMMY_PASSWORD_HASH)
             valid = False
@@ -376,6 +382,58 @@ class AppService:
             )
             conn.execute("DELETE FROM sessions")
 
+    def update_admin_credentials(
+        self,
+        current_password: object,
+        new_username: object,
+        new_password: object = "",
+    ) -> str:
+        if not isinstance(current_password, str):
+            raise ServiceError("请填写当前密码")
+        if not isinstance(new_username, str):
+            raise ServiceError("管理员账号格式有误")
+        if new_password is None:
+            new_password = ""
+        if not isinstance(new_password, str):
+            raise ServiceError("新密码格式有误")
+        with self.db() as conn:
+            user = conn.execute(
+                "SELECT username, password_hash FROM users WHERE id = 1"
+            ).fetchone()
+        if not user or not verify_password(current_password[:256], user["password_hash"]):
+            raise ServiceError("当前密码有误", 400, "invalid_current_password")
+        try:
+            username = validate_username(new_username.strip() or user["username"])
+        except ValueError as exc:
+            raise ServiceError(str(exc)) from exc
+        password_provided = bool(new_password)
+        if password_provided:
+            try:
+                validated_password = validate_password(new_password)
+            except ValueError as exc:
+                raise ServiceError(str(exc)) from exc
+            if verify_password(validated_password, user["password_hash"]):
+                raise ServiceError("新密码请与当前密码区分")
+        else:
+            validated_password = ""
+        if username == user["username"] and not password_provided:
+            raise ServiceError("请填写新的管理员账号或密码")
+        now = utc_now()
+        with self.db() as conn:
+            if password_provided:
+                conn.execute(
+                    "UPDATE users SET username = ?, password_hash = ?, updated_at = ? "
+                    "WHERE id = 1",
+                    (username, hash_password(validated_password), now),
+                )
+            else:
+                conn.execute(
+                    "UPDATE users SET username = ?, updated_at = ? WHERE id = 1",
+                    (username, now),
+                )
+            conn.execute("DELETE FROM sessions")
+        return username
+
     # ------------------------------------------------------------------ settings / logo
     @staticmethod
     def _validate_site_name(value: object) -> str:
@@ -397,6 +455,25 @@ class AppService:
             raise ServiceError(str(exc)) from exc
 
     @staticmethod
+    def _clean_tmdb_key(value: object) -> str:
+        raw = str(value or "").strip()
+        if not raw:
+            return ""
+        if len(raw) > 512 or any(ch.isspace() for ch in raw):
+            raise ServiceError("TMDB API Key 格式有误")
+        return raw
+
+    @staticmethod
+    def _clean_project_proxy(value: object) -> str:
+        raw = str(value or "").strip()
+        if not raw:
+            return ""
+        try:
+            return normalize_http_url(raw, "项目代理")
+        except GenerationError as exc:
+            raise ServiceError(str(exc)) from exc
+
+    @staticmethod
     def _logo_url(filename: str) -> str | None:
         return f"/logo/{filename}" if filename else None
 
@@ -410,6 +487,8 @@ class AppService:
         return {
             "site_name": meta.get("site_name") or "影栈",
             "gateway_public_url": meta.get("gateway_public_url", ""),
+            "tmdb_api_key": meta.get("tmdb_api_key", ""),
+            "project_proxy": meta.get("project_proxy", ""),
             "logo_file": logo_file,
             "logo_url": self._logo_url(logo_file),
             "admin_username": username,
@@ -433,6 +512,8 @@ class AppService:
             return
         with self.db() as conn:
             current = _meta(conn).get("gateway_public_url", "")
+            if current:
+                return
             if current != normalized:
                 _set_meta(conn, "gateway_public_url", normalized)
                 logger.info("播放网关地址自动识别为：%s", normalized)
@@ -510,6 +591,26 @@ class AppService:
                         f"UPDATE {table} SET {column} = ? WHERE id = ?",
                         (str(mapped), row["id"]),
                     )
+
+    def _migrate_default_sync_output(self) -> None:
+        media_root = self.config.media_root.resolve()
+        old_default = str(media_root / "Sync")
+        with self.db() as conn:
+            config = conn.execute(
+                "SELECT output_dir FROM media_sync_config WHERE id = 1"
+            ).fetchone()
+            if not config or str(config["output_dir"] or "") != old_default:
+                return
+            entries = conn.execute(
+                "SELECT COUNT(*) FROM media_sync_entries"
+            ).fetchone()[0]
+            if entries:
+                return
+            conn.execute(
+                "UPDATE media_sync_config SET output_dir = ?, updated_at = ? "
+                "WHERE id = 1",
+                (str(media_root), utc_now()),
+            )
 
     def _load_p115_record(self) -> dict | None:
         return p115_store.load_account(self.config.config_dir)
@@ -792,9 +893,74 @@ class AppService:
             gateway = self._clean_gateway(
                 payload.get("gateway_public_url", meta.get("gateway_public_url", ""))
             )
+            tmdb_api_key = self._clean_tmdb_key(
+                payload.get("tmdb_api_key", meta.get("tmdb_api_key", ""))
+            )
+            project_proxy = self._clean_project_proxy(
+                payload.get("project_proxy", meta.get("project_proxy", ""))
+            )
             _set_meta(conn, "site_name", site_name)
             _set_meta(conn, "gateway_public_url", gateway)
+            _set_meta(conn, "tmdb_api_key", tmdb_api_key)
+            _set_meta(conn, "project_proxy", project_proxy)
         return self.get_settings()
+
+    def test_tmdb_connection(self, payload: dict) -> dict:
+        if not isinstance(payload, dict):
+            raise ServiceError("提交的数据格式有误")
+        api_key = self._clean_tmdb_key(payload.get("tmdb_api_key", ""))
+        if not api_key:
+            raise ServiceError("请填写 TMDB API Key")
+        proxy = self._clean_project_proxy(payload.get("project_proxy", ""))
+        headers = {
+            "Accept": "application/json",
+            "User-Agent": "Strmbank",
+        }
+        if api_key.startswith("eyJ") and api_key.count(".") >= 2:
+            headers["Authorization"] = f"Bearer {api_key}"
+            url = "https://api.themoviedb.org/3/configuration"
+        else:
+            url = "https://api.themoviedb.org/3/configuration?" + urllib.parse.urlencode(
+                {"api_key": api_key}
+            )
+        handlers = []
+        if proxy:
+            handlers.append(
+                urllib.request.ProxyHandler({"http": proxy, "https": proxy})
+            )
+        else:
+            handlers.append(urllib.request.ProxyHandler({}))
+        opener = urllib.request.build_opener(*handlers)
+        request = urllib.request.Request(url, headers=headers, method="GET")
+        try:
+            with opener.open(request, timeout=10) as response:
+                status = int(getattr(response, "status", 200))
+                body = response.read(1024 * 1024)
+        except urllib.error.HTTPError as exc:
+            if exc.code in {401, 403}:
+                raise ServiceError(
+                    "TMDB 认证失败，请检查 API Key", 400, "tmdb_auth_failed"
+                ) from exc
+            raise ServiceError(
+                f"TMDB 请求返回 HTTP {exc.code}", 502, "tmdb_request_failed"
+            ) from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise ServiceError(
+                "TMDB 连接失败，请检查网络、项目代理或 API 地址",
+                502,
+                "tmdb_connect_failed",
+            ) from exc
+        if status != 200:
+            raise ServiceError(
+                f"TMDB 请求返回 HTTP {status}", 502, "tmdb_request_failed"
+            )
+        try:
+            data = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ServiceError("TMDB 返回内容格式有误") from exc
+        if not isinstance(data, dict):
+            raise ServiceError("TMDB 返回内容格式有误")
+        return {"ok": True, "message": "TMDB 连接成功"}
 
     def upload_logo(self, data_url: object) -> dict:
         if not isinstance(data_url, str):
@@ -1291,7 +1457,7 @@ class AppService:
     def _default_sync_config(self) -> dict:
         return {
             "source_path": "/",
-            "output_dir": str(self.config.media_root / "Sync"),
+            "output_dir": str(self.config.media_root),
             "extensions": DEFAULT_EXTENSIONS,
             "image_extensions": DEFAULT_IMAGE_EXTENSIONS,
             "data_extensions": DEFAULT_DATA_EXTENSIONS,

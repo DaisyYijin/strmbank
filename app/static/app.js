@@ -11,7 +11,7 @@
     sync: { title: "媒体同步", subtitle: "依托 115 生活日志同步媒体并生成 STRM" },
     p115: { title: "账号登陆", subtitle: "扫码登录 115 网盘，查看会员与存储容量" },
     runs: { title: "任务记录", subtitle: "每一次正式生成与试运行都有迹可循" },
-    settings: { title: "设置", subtitle: "品牌 Logo、管理员安全与目录映射" },
+    settings: { title: "设置", subtitle: "TMDB、项目代理、STRM 域名与管理员安全" },
   };
 
   const ICONS = {
@@ -785,10 +785,10 @@
       <div class="auth-copy">
         <span class="eyebrow">115 CLOUD · STRM LIBRARY</span>
         <h1>把 115 网盘，<span>整理成一座可播放的影栈。</span></h1>
-        <p>专为 115 网盘打造的 STRM 媒体库工具。扫码登录 115 账号，直接扫描目录，播放时经 6086 网关实时换链。</p>
+        <p>专为 115 网盘打造的 STRM 媒体库工具。扫码登录 115 账号，直接扫描目录，播放时经播放网关实时换链。</p>
         <ul class="feature-list">
           <li><span class="feature-icon">${icon("layers", 17)}</span><span>扫码登录 115 账号，直接扫描网盘目录并批量生成 STRM</span></li>
-          <li><span class="feature-icon">${icon("globe", 17)}</span><span>播放时通过 6086 实时换取下载链接，避免直链过期</span></li>
+          <li><span class="feature-icon">${icon("globe", 17)}</span><span>播放时通过播放网关实时换取下载链接，避免直链过期</span></li>
           <li><span class="feature-icon">${icon("shield", 17)}</span><span>自托管数据，容器重建后配置依旧保留</span></li>
         </ul>
       </div>
@@ -856,7 +856,6 @@
       ${authShowcaseHtml()}
       <section class="auth-panel">
         ${panel}
-        <p class="auth-tip">管理端口 ${state.settings?.web_port || 6060} · 播放网关 ${state.settings?.gateway_port || 6086}</p>
       </section>
     </div>`;
   }
@@ -1298,10 +1297,10 @@
           <div class="field">
             <label for="sync-output-dir">本地媒体目录</label>
             <div class="path-input-row">
-              <input id="sync-output-dir" name="output_dir" type="text" value="${esc(config.output_dir || "")}" placeholder="/media/Sync" spellcheck="false" autocomplete="off">
+              <input id="sync-output-dir" name="output_dir" type="text" value="${esc(config.output_dir || "")}" placeholder="/media" spellcheck="false" autocomplete="off">
               <button class="btn btn-secondary path-browse-btn" type="button" data-action="browse-directory" data-kind="local" data-target="sync-output-dir">${icon("folder", 15)}<span>浏览</span></button>
             </div>
-            <span class="help">可选择容器内任意可写目录，例如 <code>/media/Sync</code>；同步的 STRM 与媒体文件会写到这里。</span>
+            <span class="help">可选择容器内任意可写目录，默认 <code>/media</code>；同步的 STRM 与媒体文件会写到这里。</span>
           </div>
         </div>
         <div class="form-grid two">
@@ -2107,57 +2106,78 @@
     const username = settings.admin_username || state.user?.username || "admin";
     const initial = Array.from(username)[0] || "A";
     const gatewayValue = settings.gateway_public_url || "";
+    const tmdbKey = settings.tmdb_api_key || "";
+    const proxyValue = settings.project_proxy || "";
     return `<div class="settings-grid">
       <section class="panel settings-card span-2">
         <div class="card-title-row">
           <div class="card-title">
             <span class="card-title-icon">${icon("sparkles", 19)}</span>
-            <div><h2>品牌与 Logo</h2><p>站点名称固定为「影栈」。自定义 Logo 会显示在登录页与后台侧边栏。</p></div>
+            <div><h2>TMDB 与 STRM</h2><p>配置 TMDB API、项目代理，以及生成 STRM 时使用的公开访问域名。</p></div>
           </div>
         </div>
-        <div class="logo-editor">
-          <div class="logo-preview">${settings.logo_url ? `<img src="${esc(settings.logo_url)}" alt="当前站点 Logo">` : logoMark("xl")}</div>
-          <div class="logo-copy">
-            <strong>自定义站点 Logo</strong>
-            <p>支持 PNG、JPG、WebP、GIF，大小控制在 2 MB 以内。上传后会同步显示在登录页、侧边栏与这里。</p>
-            <div class="inline-actions">
-              <button class="btn btn-secondary btn-sm" type="button" data-action="pick-logo">${icon("upload", 15)}上传 Logo</button>
-              ${settings.logo_url ? `<button class="btn btn-ghost btn-sm btn-danger-ghost" type="button" data-action="reset-logo">${icon("trash", 15)}恢复默认</button>` : ""}
+        <form id="settings-form" class="form-stack" novalidate>
+          <div class="form-grid two">
+            <div class="field">
+              <label for="tmdb-api-key">TMDB API Key</label>
+              <div class="input-wrap">
+                <input id="tmdb-api-key" name="tmdb_api_key" type="password" maxlength="512" value="${esc(tmdbKey)}" autocomplete="off" placeholder="TMDB v3 API Key 或 v4 Read Access Token">
+                <button class="input-affix" type="button" data-action="toggle-password" data-target="tmdb-api-key" aria-label="显示 TMDB API Key">${icon("eye", 17)}</button>
+              </div>
+              <span class="help">支持 TMDB v3 API Key 或 v4 Read Access Token；留空表示清除。</span>
+            </div>
+            <div class="field">
+              <label for="project-proxy">项目代理</label>
+              <input id="project-proxy" name="project_proxy" type="text" value="${esc(proxyValue)}" placeholder="http://192.168.1.10:7890" spellcheck="false" autocomplete="off">
+              <span class="help">TMDB 等外部接口请求使用的 HTTP/HTTPS 代理；留空表示直连。</span>
             </div>
           </div>
-        </div>
-        <input type="file" id="logo-file" class="sr-only" accept="image/png,image/jpeg,image/webp,image/gif" tabindex="-1">
-        <div class="inline-note spaced">${icon("globe", 15)}<span>115 播放网关地址由后台访问地址自动识别：<code>${esc(gatewayValue || "等待识别")}</code>。如需自定义，可在 <code>.env</code> 中设置 <code>STRMBANK_GATEWAY_PUBLIC_URL</code>。</span></div>
+          <div class="field">
+            <label for="strm-direct-domain">STRM 直连域名</label>
+            <input id="strm-direct-domain" name="gateway_public_url" type="text" value="${esc(gatewayValue)}" placeholder="https://strm.example.com 或 http://192.168.1.10:6086" spellcheck="false" autocomplete="off">
+            <span class="help">用于播放网关模式与 115 媒体同步生成的 STRM；直链模式仍使用媒体库的媒体源地址。留空时自动识别当前播放网关地址。</span>
+          </div>
+          <div class="form-error" id="settings-form-error" role="alert" hidden></div>
+          <div class="form-actions">
+            <button class="btn btn-secondary" type="button" data-action="test-tmdb">${icon("pulse", 16)}测试 TMDB</button>
+            <button class="btn btn-primary" type="submit">${icon("save", 16)}保存接口设置</button>
+          </div>
+        </form>
       </section>
       <section class="panel settings-card">
         <div class="card-title-row">
           <div class="card-title">
             <span class="card-title-icon mint">${icon("shield", 19)}</span>
-            <div><h2>管理员与安全</h2><p>修改后其他设备上的登录会话会立即失效。</p></div>
+            <div><h2>管理员账号与密码</h2><p>修改管理员账号或密码；其他设备上的登录会话会立即失效。</p></div>
           </div>
         </div>
         <div class="admin-summary">
           <div class="avatar" aria-hidden="true">${esc(initial)}</div>
           <div class="admin-summary-copy"><strong>${esc(username)}</strong><small>管理员 · PBKDF2 密码哈希 · 7 天会话</small></div>
         </div>
-        <form id="password-form" class="form-stack" novalidate>
+        <form id="admin-form" class="form-stack" novalidate>
           <div class="field">
-            <label for="current-password">当前密码</label>
-            <input id="current-password" name="current_password" type="password" maxlength="128" autocomplete="current-password">
+            <label for="admin-username">管理员账号</label>
+            <input id="admin-username" name="username" type="text" value="${esc(username)}" maxlength="32" autocomplete="username" spellcheck="false">
+            <span class="help">3–32 位，可使用字母、数字、点、下划线和短横线。</span>
+          </div>
+          <div class="field">
+            <label for="admin-current-password">当前密码</label>
+            <input id="admin-current-password" name="current_password" type="password" maxlength="128" autocomplete="current-password">
           </div>
           <div class="form-grid two">
             <div class="field">
-              <label for="new-password">新密码</label>
-              <input id="new-password" name="new_password" type="password" maxlength="128" autocomplete="new-password" placeholder="至少 8 位">
+              <label for="admin-new-password">新密码（可选）</label>
+              <input id="admin-new-password" name="new_password" type="password" maxlength="128" autocomplete="new-password" placeholder="留空保持当前密码">
             </div>
             <div class="field">
-              <label for="new-password2">确认新密码</label>
-              <input id="new-password2" name="new_password2" type="password" maxlength="128" autocomplete="new-password" placeholder="再次输入">
+              <label for="admin-new-password2">确认新密码</label>
+              <input id="admin-new-password2" name="new_password2" type="password" maxlength="128" autocomplete="new-password" placeholder="再次输入">
             </div>
           </div>
-          <span class="help">8–128 位，同时包含字母和数字，并与当前密码区分。</span>
-          <div class="form-error" id="password-form-error" role="alert" hidden></div>
-          <div class="form-actions"><button class="btn btn-primary" type="submit">${icon("key", 16)}更新密码</button></div>
+          <span class="help">新密码需为 8–128 位，同时包含字母和数字；只修改账号时，新密码可留空。</span>
+          <div class="form-error" id="admin-form-error" role="alert" hidden></div>
+          <div class="form-actions"><button class="btn btn-primary" type="submit">${icon("key", 16)}保存账号与密码</button></div>
         </form>
       </section>
       <section class="panel settings-card">
@@ -2173,6 +2193,27 @@
           ${pathItemHtml("image", "自定义 Logo", paths.logo || "/logo", "可选")}
         </div>
         <p class="help">运行日志直接输出到 Docker 日志，使用 <code>docker logs strmbank</code> 查看，无需额外映射目录。</p>
+      </section>
+      <section class="panel settings-card span-2">
+        <div class="card-title-row">
+          <div class="card-title">
+            <span class="card-title-icon">${icon("image", 19)}</span>
+            <div><h2>品牌与 Logo</h2><p>站点名称固定为「影栈」。自定义 Logo 会显示在登录页与后台侧边栏。</p></div>
+          </div>
+        </div>
+        <div class="logo-editor">
+          <div class="logo-preview">${settings.logo_url ? `<img src="${esc(settings.logo_url)}" alt="当前站点 Logo">` : logoMark("xl")}</div>
+          <div class="logo-copy">
+            <strong>自定义站点 Logo</strong>
+            <p>支持 PNG、JPG、WebP、GIF，大小控制在 2 MB 以内。上传后会同步显示在登录页、侧边栏与这里。</p>
+            <div class="inline-actions">
+              <button class="btn btn-secondary btn-sm" type="button" data-action="pick-logo">${icon("upload", 15)}上传 Logo</button>
+              ${settings.logo_url ? `<button class="btn btn-ghost btn-sm btn-danger-ghost" type="button" data-action="reset-logo">${icon("trash", 15)}恢复默认</button>` : ""}
+            </div>
+          </div>
+        </div>
+        <input type="file" id="logo-file" class="sr-only" accept="image/png,image/jpeg,image/webp,image/gif" tabindex="-1">
+        <div class="inline-note spaced">${icon("globe", 15)}<span>当前 STRM 直连域名：<code>${esc(gatewayValue || "等待识别")}</code>。可在上方「TMDB 与 STRM」中修改。</span></div>
       </section>
     </div>`;
   }
@@ -2973,6 +3014,125 @@
     }
   }
 
+  async function submitSettings(form) {
+    setFormError("settings-form-error", "");
+    const tmdb_api_key = form.elements.tmdb_api_key.value.trim();
+    const project_proxy = form.elements.project_proxy.value.trim();
+    const gateway_public_url = form.elements.gateway_public_url.value.trim();
+    if (tmdb_api_key.length > 512 || /\s/.test(tmdb_api_key)) {
+      return setFormError("settings-form-error", "TMDB API Key 格式有误");
+    }
+    if (project_proxy && !/^https?:\/\//i.test(project_proxy)) {
+      return setFormError("settings-form-error", "项目代理需以 http:// 或 https:// 开头");
+    }
+    if (gateway_public_url && !/^https?:\/\//i.test(gateway_public_url)) {
+      return setFormError("settings-form-error", "STRM 直连域名需以 http:// 或 https:// 开头");
+    }
+    const button = form.querySelector('button[type="submit"]');
+    if (button) setButtonBusy(button, true, "保存中…");
+    try {
+      const result = await api("/api/settings", {
+        method: "PUT",
+        body: {
+          tmdb_api_key,
+          project_proxy,
+          gateway_public_url,
+        },
+      });
+      setSettings(result.settings);
+      showToast("接口设置已保存", "success");
+      render();
+    } catch (error) {
+      if (error.status !== 401) {
+        setFormError("settings-form-error", error.message);
+        if (button && document.body.contains(button)) setButtonBusy(button, false);
+      }
+    }
+  }
+
+  async function submitAdmin(form) {
+    setFormError("admin-form-error", "");
+    const username = form.elements.username.value.trim();
+    const current_password = form.elements.current_password.value;
+    const new_password = form.elements.new_password.value;
+    const new_password2 = form.elements.new_password2.value;
+    const currentUsername =
+      state.settings?.admin_username || state.user?.username || "";
+    if (!/^[A-Za-z0-9_.-]{3,32}$/.test(username)) {
+      return setFormError(
+        "admin-form-error",
+        "管理员账号需为 3–32 位，仅限字母、数字、点、下划线和短横线"
+      );
+    }
+    if (!current_password) {
+      return setFormError("admin-form-error", "请输入当前密码");
+    }
+    if (new_password) {
+      if (!passwordLooksValid(new_password) || new_password.length > 128) {
+        return setFormError(
+          "admin-form-error",
+          "新密码需为 8–128 位，并同时包含字母和数字"
+        );
+      }
+      if (new_password !== new_password2) {
+        return setFormError("admin-form-error", "两次输入的新密码不一致");
+      }
+      if (new_password === current_password) {
+        return setFormError("admin-form-error", "新密码请与当前密码区分");
+      }
+    } else if (new_password2) {
+      return setFormError("admin-form-error", "两次输入的新密码不一致");
+    }
+    if (username === currentUsername && !new_password) {
+      return setFormError("admin-form-error", "请修改管理员账号或填写新密码");
+    }
+    const button = form.querySelector('button[type="submit"]');
+    if (button) setButtonBusy(button, true, "保存中…");
+    try {
+      const result = await api("/api/settings/admin", {
+        method: "POST",
+        body: {
+          current_password,
+          new_username: username,
+          new_password,
+        },
+      });
+      state.csrf = result.csrf;
+      state.user = { ...(state.user || {}), username: result.user.username };
+      if (result.settings) setSettings(result.settings);
+      showToast("管理员账号与密码已更新", "success");
+      render();
+    } catch (error) {
+      if (error.status !== 401) {
+        setFormError("admin-form-error", error.message);
+        if (button && document.body.contains(button)) setButtonBusy(button, false);
+      }
+    }
+  }
+
+  async function testTmdbSettings(button) {
+    const form = document.getElementById("settings-form");
+    if (!form) return;
+    const tmdb_api_key = form.elements.tmdb_api_key.value.trim();
+    const project_proxy = form.elements.project_proxy.value.trim();
+    if (!tmdb_api_key) {
+      showToast("请先填写 TMDB API Key", "warning");
+      return;
+    }
+    setButtonBusy(button, true, "测试中…");
+    try {
+      const result = await api("/api/settings/tmdb/test", {
+        method: "POST",
+        body: { tmdb_api_key, project_proxy },
+      });
+      showToast(result.message || "TMDB 连接成功", "success");
+    } catch (error) {
+      if (error.status !== 401) showToast(error.message, "error");
+    } finally {
+      if (document.body.contains(button)) setButtonBusy(button, false);
+    }
+  }
+
   function readFileAsDataUrl(file) {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
@@ -3193,6 +3353,9 @@
       case "reset-logo":
         confirmResetLogo();
         break;
+      case "test-tmdb":
+        await testTmdbSettings(actionEl);
+        break;
       default:
         break;
     }
@@ -3205,6 +3368,8 @@
     if (form.id === "login-form") await submitLogin(form);
     else if (form.id === "setup-form") await submitSetup(form);
     else if (form.id === "library-form") await submitLibrary(form);
+    else if (form.id === "settings-form") await submitSettings(form);
+    else if (form.id === "admin-form") await submitAdmin(form);
     else if (form.id === "password-form") await submitPassword(form);
     else if (form.id === "p115-qr-form") await submitP115Qr(form);
   });
