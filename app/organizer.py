@@ -2,19 +2,21 @@ from __future__ import annotations
 
 import json
 import os
+import posixpath
 import re
 import shutil
 import time
 import ipaddress
 from copy import deepcopy
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 import urllib.parse
 import urllib.request
 
 from . import notifications
-from .generator import GenerationError, normalize_http_url
+from .cloud import SourceError, _p115_error, normalize_source_path
+from .generator import GenerationError, build_p115_direct_url, normalize_http_url
 
 
 class OrganizerError(Exception):
@@ -23,9 +25,11 @@ class OrganizerError(Exception):
 
 DEFAULT_ORGANIZER_CONFIG = {
     "directories": {
+        "storage": "p115",
         "source_dirs": [],
-        "target_dir": "/media/媒体库",
-        "redundant_dir": "/media/冗余",
+        "target_dir": "/媒体库",
+        "existing_dir": "/已存在",
+        "redundant_dir": "/冗余",
         "strm_output_dir": "/media/STRM",
         "strm_enabled": True,
         "extensions": ".mkv,.mp4,.avi,.mov,.wmv,.ts,.m2ts,.flv,.webm,.rmvb,.iso",
@@ -77,6 +81,21 @@ SIDECAR_EXTENSIONS = {
     ".webp",
     ".gif",
 }
+
+CLOUD_JUNK_EXTENSIONS = {".url", ".html", ".htm", ".webloc", ".lnk"}
+CLOUD_JUNK_KEYWORDS = (
+    "广告",
+    "推广",
+    "加群",
+    "二维码",
+    "扫码",
+    "福利",
+    "最新地址",
+    "防走失",
+    "sample",
+    "trailer",
+    "预告",
+)
 
 TEMPLATE_VARIABLES = {
     "title": "识别后的片名",
@@ -203,6 +222,11 @@ def merge_organizer_config(current: dict | None, payload: object) -> dict:
         if not isinstance(update, dict):
             raise ValueError("整理目录配置格式有误")
         section = config["directories"]
+        if "storage" in update:
+            storage = _clean_text(update["storage"], 16, "整理存储位置")
+            if storage not in {"p115", "local"}:
+                raise ValueError("整理存储位置选项有误")
+            section["storage"] = storage
         if "source_dirs" in update:
             raw_dirs = update["source_dirs"]
             if isinstance(raw_dirs, str):
@@ -216,6 +240,7 @@ def merge_organizer_config(current: dict | None, payload: object) -> dict:
             )
         for key, label in (
             ("target_dir", "目标媒体目录"),
+            ("existing_dir", "存在目录"),
             ("redundant_dir", "冗余目录"),
             ("strm_output_dir", "STRM 输出目录"),
         ):
@@ -904,18 +929,21 @@ def run_organizer(
     if not source_dirs:
         raise OrganizerError("请先在「整理目录」中填写等待整理目录")
     target_root = Path(str(dirs.get("target_dir") or ""))
+    existing_root = Path(str(dirs.get("existing_dir") or ""))
     redundant_root = Path(str(dirs.get("redundant_dir") or ""))
     strm_enabled = bool(dirs.get("strm_enabled", True))
     strm_root = Path(str(dirs.get("strm_output_dir") or ""))
     if not str(dirs.get("target_dir") or "").strip():
+        raise OrganizerError("请填写目标媒体目录")
+    if not str(dirs.get("existing_dir") or "").strip():
         raise OrganizerError("请填写存在目录")
     if not str(dirs.get("redundant_dir") or "").strip():
         raise OrganizerError("请填写冗余目录")
     if strm_enabled and not str(dirs.get("strm_output_dir") or "").strip():
         raise OrganizerError("请填写 STRM 输出目录")
     resolved_target = target_root.resolve()
-    if redundant_root.resolve() == resolved_target:
-        raise OrganizerError("存在目录与冗余目录需分开")
+    if existing_root.resolve() in {resolved_target, redundant_root.resolve()}:
+        raise OrganizerError("存在目录与其他目录需分开")
     extensions = {
         token.strip().lower()
         for token in str(dirs.get("extensions") or "").split(",")
@@ -926,7 +954,7 @@ def run_organizer(
     missing = [str(source) for source in source_dirs if not source.is_dir()]
     if missing:
         raise OrganizerError("来源目录不存在：" + "、".join(missing))
-    skip_roots = {resolved_target, redundant_root.resolve()}
+    skip_roots = {resolved_target, existing_root.resolve(), redundant_root.resolve()}
     video_files: list[Path] = []
     for source_root in source_dirs:
         if bool(dirs.get("recursive", True)):
@@ -974,6 +1002,7 @@ def run_organizer(
     }
     if not dry_run:
         target_root.mkdir(parents=True, exist_ok=True)
+        existing_root.mkdir(parents=True, exist_ok=True)
         redundant_root.mkdir(parents=True, exist_ok=True)
         if strm_enabled:
             strm_root.mkdir(parents=True, exist_ok=True)
@@ -1098,7 +1127,7 @@ def run_organizer(
             new_score, _ = _quality_score(video.name, wash)
             new_size = video.stat().st_size
             identity = _media_identity(metadata)
-            loser_root = redundant_root
+            loser_root = existing_root
             candidates: list[dict] = []
             if target.parent.is_dir():
                 for candidate in target.parent.iterdir():
@@ -1224,6 +1253,610 @@ def run_organizer(
             add_item(video, None, "error", {}, logger_message)
     finished_at = datetime.now(timezone.utc).isoformat()
     return {
+        "dry_run": bool(dry_run),
+        "started_at": started_at,
+        "finished_at": finished_at,
+        **counts,
+        "items": items,
+    }
+
+
+def _cloud_relative_path(root_path: str, attr_path: object, name: str) -> str:
+    raw = str(attr_path or "").strip().replace("\\", "/")
+    root = normalize_source_path(root_path)
+    if not raw:
+        return name
+    full = "/" + raw.lstrip("/")
+    if root == "/":
+        return full.lstrip("/") or name
+    if full == root:
+        return name
+    if full.startswith(root + "/"):
+        return full[len(root) + 1 :]
+    return raw.lstrip("/") or name
+
+
+def _cloud_under(path: str, root: str) -> bool:
+    normalized_path = normalize_source_path(path)
+    normalized_root = normalize_source_path(root)
+    if normalized_root == "/":
+        return True
+    prefix = normalized_root.rstrip("/") + "/"
+    return normalized_path == normalized_root or normalized_path.startswith(prefix)
+
+
+def _cloud_sidecars(
+    video: dict, entries: list[dict]
+) -> list[dict]:
+    directory = posixpath.dirname(video.get("rel_path") or "")
+    stem = PurePosixPath(video.get("name") or "").stem.lower()
+    result: list[dict] = []
+    for candidate in entries:
+        if candidate is video or candidate.get("id") == video.get("id"):
+            continue
+        if posixpath.dirname(candidate.get("rel_path") or "") != directory:
+            continue
+        suffix = PurePosixPath(candidate.get("name") or "").suffix.lower()
+        if suffix not in SIDECAR_EXTENSIONS:
+            continue
+        name = str(candidate.get("name") or "").lower()
+        if name == stem + suffix or name.startswith(stem + "."):
+            result.append(candidate)
+    return result
+
+
+def _cloud_junk(entry: dict) -> bool:
+    name = str(entry.get("name") or "")
+    lowered = name.lower()
+    suffix = PurePosixPath(name).suffix.lower()
+    if suffix in CLOUD_JUNK_EXTENSIONS:
+        return True
+    return any(keyword in lowered for keyword in CLOUD_JUNK_KEYWORDS)
+
+
+class P115OrganizerBackend:
+    """Small wrapper around p115client for the organizer's file operations."""
+
+    def __init__(self, client, iter_files, get_id) -> None:
+        self.client = client
+        self.iter_files = iter_files
+        self.get_id = get_id
+
+    def _cid(self, path: str, *, create: bool = False) -> int:
+        normalized = normalize_source_path(path)
+        if normalized == "/":
+            return 0
+        try:
+            cid = int(self.get_id(self.client, path=normalized, ensure_file=False))
+            if cid > 0:
+                return cid
+        except Exception:
+            cid = 0
+        if not create:
+            raise OrganizerError(f"115 目录不存在或无权访问：{normalized}")
+        current_path = ""
+        current_cid = 0
+        for part in [item for item in normalized.split("/") if item]:
+            current_path += "/" + part
+            try:
+                cid = int(
+                    self.get_id(
+                        self.client, path=current_path, ensure_file=False
+                    )
+                )
+            except Exception:
+                cid = 0
+            if cid > 0:
+                current_cid = cid
+                continue
+            try:
+                self.client.fs_mkdir(part, pid=current_cid)
+            except Exception as exc:  # noqa: BLE001
+                try:
+                    cid = int(
+                        self.get_id(
+                            self.client,
+                            path=current_path,
+                            ensure_file=False,
+                            refresh=True,
+                        )
+                    )
+                except Exception:
+                    cid = 0
+                if cid <= 0:
+                    raise OrganizerError(
+                        f"创建 115 目录失败：{current_path}（{_p115_error(exc)}）"
+                    ) from exc
+            if cid <= 0:
+                try:
+                    cid = int(
+                        self.get_id(
+                            self.client,
+                            path=current_path,
+                            ensure_file=False,
+                            refresh=True,
+                        )
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    raise OrganizerError(
+                        f"创建 115 目录失败：{current_path}（{_p115_error(exc)}）"
+                    ) from exc
+            if cid <= 0:
+                raise OrganizerError(f"创建 115 目录后未取得目录标识：{current_path}")
+            current_cid = cid
+        return current_cid
+
+    def list_files(self, root_path: str) -> list[dict]:
+        root = normalize_source_path(root_path)
+        cid = self._cid(root)
+        entries: list[dict] = []
+        iterator = None
+        try:
+            iterator = self.iter_files(
+                self.client,
+                cid,
+                type=99,
+                with_path=True,
+                max_workers=3,
+                cooldown=0.2,
+            )
+            for attr in iterator:
+                if not isinstance(attr, dict) or attr.get("is_dir"):
+                    continue
+                name = str(attr.get("name") or "").strip()
+                raw_id = attr.get("id")
+                if raw_id is None:
+                    raw_id = attr.get("file_id")
+                if not name or raw_id in (None, ""):
+                    continue
+                try:
+                    size = int(attr.get("size") or 0)
+                except (TypeError, ValueError):
+                    size = 0
+                rel_path = _cloud_relative_path(root, attr.get("path"), name)
+                entries.append(
+                    {
+                        "id": str(raw_id),
+                        "name": name,
+                        "rel_path": rel_path,
+                        "path": (
+                            "/" + rel_path
+                            if root == "/"
+                            else root.rstrip("/") + "/" + rel_path
+                        ),
+                        "size": size,
+                        "pickcode": str(
+                            attr.get("pickcode") or attr.get("pick_code") or ""
+                        ),
+                        "sha1": str(attr.get("sha1") or ""),
+                    }
+                )
+        except OrganizerError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise OrganizerError(
+                f"115 目录读取失败：{root}（{_p115_error(exc)}）"
+            ) from exc
+        finally:
+            if iterator is not None:
+                try:
+                    iterator.close()
+                except Exception:  # noqa: BLE001
+                    pass
+        entries.sort(key=lambda item: item["rel_path"].lower())
+        return entries
+
+    def move_file(self, entry: dict, target_dir: str, new_name: str | None = None) -> None:
+        cid = self._cid(target_dir, create=True)
+        try:
+            if new_name and new_name != entry.get("name"):
+                self.client.fs_rename((entry["id"], new_name))
+                entry["name"] = new_name
+            self.client.fs_move(entry["id"], pid=cid)
+        except Exception as exc:  # noqa: BLE001
+            raise OrganizerError(
+                f"115 文件移动失败：{entry.get('name') or entry.get('id')}（{_p115_error(exc)}）"
+            ) from exc
+
+
+def _create_p115_organizer_backend(cookies: str) -> P115OrganizerBackend:
+    cookies = str(cookies or "").strip()
+    if not cookies:
+        raise OrganizerError("请先在左侧「账号登陆」中登录 115 账号")
+    try:
+        from . import prepare_p115client
+
+        prepare_p115client()
+        from p115client import P115Client
+        from p115client.tool import get_id, iter_files
+
+        client = P115Client(cookies)
+    except Exception as exc:  # noqa: BLE001
+        raise OrganizerError(f"115 客户端初始化失败：{_p115_error(exc)}") from exc
+    return P115OrganizerBackend(client, iter_files, get_id)
+
+
+def _cloud_target_relative(category: str, folder: str, filename: str) -> str:
+    pieces: list[str] = []
+    for raw in (category, folder.replace("\\", "/")):
+        for part in str(raw or "").split("/"):
+            part = part.strip()
+            if not part:
+                continue
+            if part in {".", ".."}:
+                raise OrganizerError("整理后的目录包含非法路径")
+            pieces.append(part)
+    pieces.append(filename)
+    return "/".join(pieces)
+
+
+def run_p115_organizer(
+    config: dict,
+    *,
+    settings: dict,
+    cookies: str,
+    library_root: str,
+    dry_run: bool = True,
+    proxy: str = "",
+    backend: P115OrganizerBackend | None = None,
+) -> dict:
+    """Organize files in 115 cloud directories and place duplicates into existing_dir."""
+    started_at = datetime.now(timezone.utc).isoformat()
+    dirs = config.get("directories") or {}
+    source_dirs = [
+        normalize_source_path(str(item))
+        for item in dirs.get("source_dirs") or []
+        if str(item).strip()
+    ]
+    if not source_dirs:
+        raise OrganizerError("请先在「整理目录」中填写等待整理目录")
+    library = normalize_source_path(str(library_root or ""))
+    if not str(library_root or "").strip():
+        raise OrganizerError("请先在「媒体同步」中配置全量同步的媒体库来源目录")
+    existing_raw = str(dirs.get("existing_dir") or "").strip()
+    redundant_raw = str(dirs.get("redundant_dir") or "").strip()
+    if not existing_raw or not redundant_raw:
+        raise OrganizerError("请填写存在目录和冗余目录")
+    existing_root = normalize_source_path(existing_raw)
+    redundant_root = normalize_source_path(redundant_raw)
+    if existing_root in {library, redundant_root} or redundant_root == library:
+        raise OrganizerError("存在目录、冗余目录与全量同步媒体库需分开")
+    strm_enabled = bool(dirs.get("strm_enabled", True))
+    strm_root = Path(str(dirs.get("strm_output_dir") or ""))
+    if strm_enabled and not str(dirs.get("strm_output_dir") or "").strip():
+        raise OrganizerError("请填写 STRM 输出目录")
+    extensions = {
+        token.strip().lower()
+        for token in str(dirs.get("extensions") or "").split(",")
+        if token.strip()
+    }
+    if not extensions:
+        raise OrganizerError("请填写视频扩展名")
+    gateway = str(settings.get("gateway_public_url") or "").strip()
+    strm_format = str(settings.get("strm_format") or "pick_code_name")
+    if strm_format not in {"pick_code", "pick_code_name"}:
+        strm_format = "pick_code_name"
+    strm_keep_ext = str(settings.get("strm_keep_ext") or "true").lower() != "false"
+    backend = backend or _create_p115_organizer_backend(cookies)
+
+    try:
+        library_entries = [
+            entry
+            for entry in backend.list_files(library)
+            if not _cloud_under(entry.get("path") or "", existing_root)
+            and not _cloud_under(entry.get("path") or "", redundant_root)
+        ]
+    except OrganizerError:
+        raise
+    try:
+        existing_entries = backend.list_files(existing_root)
+    except OrganizerError:
+        existing_entries = []
+    try:
+        redundant_entries = backend.list_files(redundant_root)
+    except OrganizerError:
+        redundant_entries = []
+
+    library_by_rel = {entry["rel_path"]: entry for entry in library_entries}
+    library_by_identity: dict[tuple, list[dict]] = {}
+    for entry in library_entries:
+        if PurePosixPath(entry["name"]).suffix.lower() not in extensions:
+            continue
+        identity = _media_identity(parse_media_filename(entry["name"]))
+        library_by_identity.setdefault(identity, []).append(entry)
+    existing_used = {entry["rel_path"] for entry in existing_entries}
+    redundant_used = {entry["rel_path"] for entry in redundant_entries}
+    rules = parse_category_rules((config.get("category") or {}).get("rules") or "")
+    rename = config.get("rename") or {}
+    wash = config.get("wash") or {}
+    ai_config = config.get("ai") or {}
+    tmdb_enabled = bool(str(settings.get("tmdb_api_key") or "").strip())
+    genre_cache: dict[str, dict[int, str]] = {}
+    counts = {
+        "scanned": 0,
+        "moved": 0,
+        "replaced": 0,
+        "kept_existing": 0,
+        "coexisting": 0,
+        "unrecognized": 0,
+        "failed": 0,
+        "strm_created": 0,
+        "strm_updated": 0,
+        "strm_failed": 0,
+    }
+    items: list[dict] = []
+
+    def add_item(
+        entry: dict,
+        target_path: str,
+        action: str,
+        metadata: dict,
+        message: str = "",
+    ) -> None:
+        if len(items) >= 200:
+            return
+        items.append(
+            {
+                "source": entry.get("path") or entry.get("rel_path") or entry.get("name") or "",
+                "target": target_path,
+                "action": action,
+                "title": metadata.get("title") or entry.get("name") or "",
+                "year": metadata.get("year"),
+                "media_type": metadata.get("media_type") or "",
+                "season": metadata.get("season"),
+                "episode": metadata.get("episode"),
+                "category": metadata.get("category") or "",
+                "resolution": metadata.get("resolution") or "",
+                "source_type": metadata.get("source_type") or "",
+                "message": message,
+            }
+        )
+
+    def unique_rel(rel_path: str, used: set[str]) -> str:
+        if rel_path not in used:
+            return rel_path
+        directory = posixpath.dirname(rel_path)
+        filename = posixpath.basename(rel_path)
+        stem, suffix = posixpath.splitext(filename)
+        for index in range(2, 10000):
+            candidate_name = f"{stem} [{index}]{suffix}"
+            candidate = posixpath.join(directory, candidate_name) if directory else candidate_name
+            if candidate not in used:
+                return candidate
+        raise OrganizerError("目标名称冲突过多")
+
+    def move_group(
+        entry: dict,
+        sidecars: list[dict],
+        destination_root: str,
+        relative: str,
+    ) -> str:
+        destination_path = (
+            relative if destination_root == "/" else destination_root.rstrip("/") + "/" + relative
+        )
+        directory = normalize_source_path(posixpath.dirname(destination_path) or "/")
+        name = posixpath.basename(destination_path)
+        if not dry_run:
+            old_name = str(entry.get("name") or name)
+            old_stem = PurePosixPath(old_name).stem
+            backend.move_file(entry, directory, name)
+            new_stem = PurePosixPath(name).stem
+            for sidecar in sidecars:
+                sc_name = str(sidecar.get("name") or "")
+                suffix_part = sc_name[len(old_stem) :] if sc_name.lower().startswith(old_stem.lower()) else PurePosixPath(sc_name).suffix
+                backend.move_file(sidecar, directory, new_stem + suffix_part)
+        entry["name"] = name
+        entry["rel_path"] = relative
+        entry["path"] = destination_path
+        return destination_path
+
+    def write_strm(entry: dict, relative: str) -> None:
+        if dry_run or not strm_enabled:
+            return
+        try:
+            pickcode = str(entry.get("pickcode") or "")
+            if not pickcode or not gateway:
+                raise OrganizerError("缺少 STRM 网关地址或 115 提取码")
+            url = build_p115_direct_url(
+                gateway, pickcode, relative, strm_format, strm_keep_ext
+            )
+            strm_path = strm_root / PurePosixPath(relative).with_suffix(".strm")
+            existed = strm_path.exists()
+            if existed:
+                try:
+                    if strm_path.read_text(encoding="utf-8").strip() == url:
+                        return
+                except OSError:
+                    pass
+            strm_path.parent.mkdir(parents=True, exist_ok=True)
+            strm_path.write_text(url + "\n", encoding="utf-8")
+            if existed:
+                counts["strm_updated"] += 1
+            else:
+                counts["strm_created"] += 1
+        except Exception:  # noqa: BLE001
+            counts["strm_failed"] += 1
+
+    def remove_library_entry(
+        entry: dict, rel_path: str | None = None, name: str | None = None
+    ) -> None:
+        library_by_rel.pop(
+            rel_path if rel_path is not None else (entry.get("rel_path") or ""), None
+        )
+        identity = _media_identity(
+            parse_media_filename(str(name if name is not None else entry.get("name") or ""))
+        )
+        group = library_by_identity.get(identity)
+        if group:
+            group[:] = [item for item in group if item is not entry]
+
+    def move_to_existing(entry: dict, sidecars: list[dict], relative: str, *, old: bool) -> str:
+        if old:
+            old_rel = entry.get("rel_path") or relative
+            old_name = entry.get("name") or ""
+            existing_rel = unique_rel(old_rel, existing_used)
+            dest = move_group(entry, sidecars, existing_root, existing_rel)
+            existing_used.add(existing_rel)
+            remove_library_entry(entry, old_rel, old_name)
+            return dest
+        existing_rel = unique_rel(relative, existing_used)
+        dest = move_group(entry, sidecars, existing_root, existing_rel)
+        existing_used.add(existing_rel)
+        return dest
+
+    for root in source_dirs:
+        try:
+            waiting_entries = backend.list_files(root)
+        except OrganizerError as exc:
+            raise OrganizerError(f"等待整理目录读取失败：{root}（{exc}）") from exc
+        video_entries = [
+            entry
+            for entry in waiting_entries
+            if PurePosixPath(entry["name"]).suffix.lower() in extensions
+        ]
+        sidecar_ids: set[str] = set()
+        for entry in video_entries:
+            sidecars = _cloud_sidecars(entry, waiting_entries)
+            sidecar_ids.update(str(item["id"]) for item in sidecars)
+        for entry in waiting_entries:
+            if str(entry["id"]) in sidecar_ids:
+                continue
+            suffix = PurePosixPath(entry["name"]).suffix.lower()
+            if suffix not in extensions:
+                if _cloud_junk(entry):
+                    counts["unrecognized"] += 1
+                    rel = unique_rel(entry["rel_path"], redundant_used)
+                    dest = move_group(entry, [], redundant_root, rel)
+                    redundant_used.add(rel)
+                    add_item(entry, dest, "unrecognized", {}, "广告或垃圾文件")
+                continue
+            counts["scanned"] += 1
+            sidecars = _cloud_sidecars(entry, waiting_entries)
+            try:
+                if _cloud_junk(entry):
+                    counts["unrecognized"] += 1
+                    rel = unique_rel(entry["rel_path"], redundant_used)
+                    dest = move_group(entry, sidecars, redundant_root, rel)
+                    redundant_used.add(rel)
+                    add_item(entry, dest, "unrecognized", {}, "广告或垃圾视频")
+                    continue
+                parsed = parse_media_filename(entry["name"])
+                metadata = dict(parsed)
+                source_type = "filename"
+                tmdb_meta = _tmdb_lookup(parsed, settings, proxy, genre_cache) if tmdb_enabled else None
+                if tmdb_meta:
+                    metadata.update(tmdb_meta)
+                    source_type = "tmdb"
+                elif ai_config.get("enabled"):
+                    ai_meta = _ai_identify(parsed, ai_config, proxy)
+                    if ai_meta:
+                        for key in ("title", "year", "media_type", "season", "episode"):
+                            if ai_meta.get(key) not in (None, ""):
+                                metadata[key] = ai_meta[key]
+                        metadata["genres"] = [
+                            str(value) for value in ai_meta.get("genres") or [] if value
+                        ]
+                        metadata["original_language"] = str(
+                            ai_meta.get("original_language") or ""
+                        ).lower()
+                        source_type = "ai"
+                metadata["source_type"] = source_type
+                category = _select_category(metadata, rules)
+                metadata["category"] = category
+                title = str(metadata.get("title") or "").strip()
+                if not title or title == "未识别" or (
+                    metadata.get("media_type") == "tv" and not metadata.get("episode")
+                ):
+                    counts["unrecognized"] += 1
+                    rel = unique_rel(entry["rel_path"], redundant_used)
+                    dest = move_group(entry, sidecars, redundant_root, rel)
+                    redundant_used.add(rel)
+                    add_item(entry, dest, "unrecognized", metadata, "未能识别片名或集号")
+                    continue
+                values = {
+                    "title": title,
+                    "year": metadata.get("year") or "",
+                    "season": metadata.get("season") or 1,
+                    "episode": metadata.get("episode") or "",
+                    "resolution": metadata.get("resolution") or "",
+                    "source": metadata.get("source") or "",
+                    "codec": metadata.get("codec") or "",
+                    "group": metadata.get("group") or "",
+                    "tmdb_id": metadata.get("tmdb_id") or "",
+                    "original_name": metadata.get("original_name") or "",
+                    "ext": metadata.get("ext") or PurePosixPath(entry["name"]).suffix,
+                }
+                is_tv = metadata.get("media_type") == "tv"
+                folder_template = rename.get("tv_folder" if is_tv else "movie_folder") or ""
+                file_template = rename.get("tv_file" if is_tv else "movie_file") or ""
+                folder = _render_template(folder_template, values)
+                filename_stem = _render_template(file_template, values)
+                extension = PurePosixPath(entry["name"]).suffix
+                filename = (
+                    filename_stem
+                    if filename_stem.lower().endswith(extension.lower())
+                    else filename_stem + extension
+                )
+                target_rel = _cloud_target_relative(category, folder, filename)
+                identity = _media_identity(metadata)
+                old_candidates = list(library_by_identity.get(identity, []))
+                if not old_candidates and target_rel in library_by_rel:
+                    old_candidates = [library_by_rel[target_rel]]
+                new_score, _ = _quality_score(entry["name"], wash)
+                new_size = int(entry.get("size") or 0)
+                old_entry: dict | None = None
+                if old_candidates:
+                    scored = []
+                    for candidate in old_candidates:
+                        score, _ = _quality_score(str(candidate.get("name") or ""), wash)
+                        scored.append(
+                            (score, int(candidate.get("size") or 0), candidate)
+                        )
+                    old_entry = max(scored, key=lambda value: (value[0], value[1]))[2]
+                if old_entry is not None:
+                    old_score, _ = _quality_score(str(old_entry.get("name") or ""), wash)
+                    old_size = int(old_entry.get("size") or 0)
+                    decision = _decide_wash(new_score, old_score, new_size, old_size, wash)
+                    old_sidecars = _cloud_sidecars(old_entry, library_entries)
+                    if decision == "replace":
+                        counts["replaced"] += 1
+                        # The old version moves to existing_dir, the new one enters the library.
+                        move_to_existing(old_entry, old_sidecars, old_entry.get("rel_path") or "", old=True)
+                        library_entries = [item for item in library_entries if item is not old_entry]
+                        library_rel = unique_rel(target_rel, set(library_by_rel))
+                        dest = move_group(entry, sidecars, library, library_rel)
+                        library_by_rel[library_rel] = entry
+                        library_by_identity.setdefault(identity, []).append(entry)
+                        write_strm(entry, library_rel)
+                        add_item(entry, dest, "replace", metadata, "新版替换旧版，旧版已移入存在目录")
+                    elif decision == "coexist":
+                        counts["coexisting"] += 1
+                        dest = move_to_existing(entry, sidecars, target_rel, old=False)
+                        add_item(entry, dest, "coexist", metadata, "媒体库已有同片，新增版本存入存在目录")
+                    else:
+                        counts["kept_existing"] += 1
+                        dest = move_to_existing(entry, sidecars, target_rel, old=False)
+                        add_item(entry, dest, "skip", metadata, "媒体库已有更合适的版本，本次版本存入存在目录")
+                    continue
+                counts["moved"] += 1
+                library_rel = unique_rel(target_rel, set(library_by_rel))
+                dest = move_group(entry, sidecars, library, library_rel)
+                library_by_rel[library_rel] = entry
+                library_by_identity.setdefault(identity, []).append(entry)
+                write_strm(entry, library_rel)
+                add_item(entry, dest, "move", metadata, "")
+            except Exception as exc:  # noqa: BLE001
+                counts["failed"] += 1
+                add_item(
+                    entry,
+                    "",
+                    "error",
+                    {},
+                    str(exc).strip() or exc.__class__.__name__,
+                )
+    finished_at = datetime.now(timezone.utc).isoformat()
+    return {
+        "storage": "p115",
         "dry_run": bool(dry_run),
         "started_at": started_at,
         "finished_at": finished_at,

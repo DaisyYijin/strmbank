@@ -1574,6 +1574,9 @@ class AppService:
     def get_organizer(self) -> dict:
         with self.db() as conn:
             meta = _meta(conn)
+            sync_row = conn.execute(
+                "SELECT source_path FROM media_sync_config WHERE id = 1"
+            ).fetchone()
         last_run = None
         raw_last = meta.get("organizer_last_run", "")
         if raw_last:
@@ -1587,6 +1590,7 @@ class AppService:
             "config": organizer.load_organizer_config(meta.get("organizer_config", "")),
             "last_run": last_run,
             "variables": organizer.TEMPLATE_VARIABLES,
+            "library_root": str(sync_row["source_path"] or "") if sync_row else "",
         }
 
     def update_organizer(self, payload: dict) -> dict:
@@ -1647,13 +1651,36 @@ class AppService:
                 "organizer",
             )
             try:
-                last_run = organizer.run_organizer(
-                    config,
-                    settings=settings,
-                    dry_run=bool(dry_run),
-                    proxy=str(settings.get("project_proxy") or ""),
+                storage = str(
+                    (config.get("directories") or {}).get("storage") or "p115"
                 )
-            except (organizer.OrganizerError, ValueError) as exc:
+                if storage == "p115":
+                    cookies = self.p115_cookies()
+                    if not cookies:
+                        raise organizer.OrganizerError(
+                            "请先在左侧「账号登陆」中登录 115 账号"
+                        )
+                    with self.db() as conn:
+                        sync_row = conn.execute(
+                            "SELECT source_path FROM media_sync_config WHERE id = 1"
+                        ).fetchone()
+                    library_root = str(sync_row["source_path"] or "") if sync_row else ""
+                    last_run = organizer.run_p115_organizer(
+                        config,
+                        settings=settings,
+                        cookies=cookies,
+                        library_root=library_root,
+                        dry_run=bool(dry_run),
+                        proxy=str(settings.get("project_proxy") or ""),
+                    )
+                else:
+                    last_run = organizer.run_organizer(
+                        config,
+                        settings=settings,
+                        dry_run=bool(dry_run),
+                        proxy=str(settings.get("project_proxy") or ""),
+                    )
+            except (organizer.OrganizerError, ValueError, SourceError) as exc:
                 self.add_log(
                     f"媒体整理失败：{exc}",
                     "error",

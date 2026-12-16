@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+import posixpath
 from pathlib import Path
 from unittest.mock import patch
 
@@ -173,14 +174,17 @@ class OrganizerRunTests(unittest.TestCase):
         self.root = Path(self._tmp.name)
         self.source = self.root / "source"
         self.target = self.root / "media"
+        self.existing = self.root / "existing"
         self.redundant = self.root / "redundant"
         self.strm = self.root / "STRM"
         self.source.mkdir()
         self.config = organizer.load_organizer_config(None)
         self.config["directories"].update(
             {
+                "storage": "local",
                 "source_dirs": [str(self.source)],
                 "target_dir": str(self.target),
+                "existing_dir": str(self.existing),
                 "redundant_dir": str(self.redundant),
                 "strm_output_dir": str(self.strm),
                 "strm_enabled": True,
@@ -281,7 +285,7 @@ class OrganizerRunTests(unittest.TestCase):
         )
         self.assertTrue(
             (
-                self.redundant
+                self.existing
                 / "电影"
                 / "未分类"
                 / "测试电影 (2020)"
@@ -308,14 +312,17 @@ class OrganizerServiceTests(unittest.TestCase):
     def test_update_organizer_and_dry_run(self) -> None:
         source = Path(self._tmp.name) / "source"
         target = Path(self._tmp.name) / "target"
+        existing = Path(self._tmp.name) / "existing"
         redundant = Path(self._tmp.name) / "redundant"
         source.mkdir()
         (source / "示例电影.2021.1080p.WEB-DL.mkv").write_bytes(b"x" * 20)
         saved = self.service.update_organizer(
             {
                 "directories": {
+                    "storage": "local",
                     "source_dirs": str(source),
                     "target_dir": str(target),
+                    "existing_dir": str(existing),
                     "redundant_dir": str(redundant),
                 }
             }
@@ -350,6 +357,312 @@ class OrganizerServiceTests(unittest.TestCase):
         self.assertGreaterEqual(data["total"], 1)
         self.service.clear_logs()
         self.assertEqual(self.service.get_logs(10)["total"], 0)
+
+    def test_cloud_organizer_uses_full_sync_library(self) -> None:
+        with self.service.db() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO media_sync_config "
+                "(id, source_path, output_dir, extensions, image_extensions, "
+                "data_extensions, cron_expression, updated_at) "
+                "VALUES (1, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    "/我的影视库",
+                    "/media",
+                    ".mkv",
+                    ".jpg",
+                    ".nfo",
+                    "",
+                    "2026-01-01T00:00:00Z",
+                ),
+            )
+        self.service.update_organizer(
+            {
+                "directories": {
+                    "storage": "p115",
+                    "source_dirs": ["/等待整理"],
+                    "existing_dir": "/已存在",
+                    "redundant_dir": "/冗余",
+                }
+            }
+        )
+        fake_run = {
+            "storage": "p115",
+            "dry_run": True,
+            "scanned": 0,
+            "moved": 0,
+            "replaced": 0,
+            "kept_existing": 0,
+            "coexisting": 0,
+            "unrecognized": 0,
+            "failed": 0,
+            "strm_created": 0,
+            "strm_updated": 0,
+            "strm_failed": 0,
+            "items": [],
+        }
+        with (
+            patch.object(self.service, "p115_cookies", return_value="cookie"),
+            patch(
+                "app.service.organizer.run_p115_organizer",
+                return_value=fake_run,
+            ) as run_cloud,
+        ):
+            result = self.service.run_organizer(dry_run=True)
+        self.assertEqual(result["last_run"]["storage"], "p115")
+        self.assertEqual(
+            run_cloud.call_args.kwargs["library_root"], "/我的影视库"
+        )
+        self.assertEqual(run_cloud.call_args.kwargs["cookies"], "cookie")
+
+
+class FakeP115OrganizerBackend:
+    def __init__(self, roots: list[str], files: list[dict]):
+        self.dirs = set(roots)
+        self.files = {
+            item["id"]: {
+                "id": item["id"],
+                "name": item["name"],
+                "path": item["path"],
+                "size": item.get("size", 0),
+                "pickcode": item.get("pickcode", ""),
+            }
+            for item in files
+        }
+        self.calls = []
+
+    def list_files(self, root_path: str) -> list[dict]:
+        root = organizer.normalize_source_path(root_path)
+        if root not in self.dirs:
+            raise organizer.OrganizerError(f"115 目录不存在：{root}")
+        entries = []
+        prefix = root.rstrip("/") + "/"
+        for item in self.files.values():
+            if not item["path"].startswith(prefix):
+                continue
+            rel_path = item["path"][len(prefix) :]
+            entries.append(
+                {
+                    **item,
+                    "rel_path": rel_path,
+                }
+            )
+        return sorted(entries, key=lambda item: item["rel_path"])
+
+    def move_file(self, entry: dict, target_dir: str, new_name: str | None = None) -> None:
+        target = organizer.normalize_source_path(target_dir)
+        self.dirs.add(target)
+        record = self.files[entry["id"]]
+        if new_name:
+            record["name"] = new_name
+        record["path"] = posixpath.join(target, record["name"])
+        self.calls.append((entry["id"], target, new_name))
+
+
+class P115OrganizerTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory(prefix="strmbank-cloud-organizer-")
+        self.root = Path(self._tmp.name)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_cloud_organize_and_duplicate_placement(self) -> None:
+        backend = FakeP115OrganizerBackend(
+            ["/waiting", "/library", "/existing", "/redundant"],
+            [
+                {
+                    "id": "1",
+                    "name": "新电影.2024.1080p.BluRay.mkv",
+                    "path": "/waiting/新电影.2024.1080p.BluRay.mkv",
+                    "pickcode": "newpick",
+                    "size": 100,
+                },
+                {
+                    "id": "2",
+                    "name": "新电影.2024.1080p.BluRay.srt",
+                    "path": "/waiting/新电影.2024.1080p.BluRay.srt",
+                },
+                {
+                    "id": "3",
+                    "name": "旧电影.2020.1080p.WEB-DL.mkv",
+                    "path": "/waiting/旧电影.2020.1080p.WEB-DL.mkv",
+                    "pickcode": "oldnew",
+                    "size": 100,
+                },
+                {
+                    "id": "4",
+                    "name": "S01E01.mkv",
+                    "path": "/waiting/S01E01.mkv",
+                    "pickcode": "unknown",
+                },
+                {
+                    "id": "5",
+                    "name": "广告.url",
+                    "path": "/waiting/广告.url",
+                },
+                {
+                    "id": "10",
+                    "name": "旧电影 (2020) 1080p WEB-DL.mkv",
+                    "path": "/library/电影/未分类/旧电影 (2020)/旧电影 (2020) 1080p WEB-DL.mkv",
+                    "pickcode": "oldlib",
+                    "size": 200,
+                },
+            ],
+        )
+        config = organizer.load_organizer_config(None)
+        config["directories"].update(
+            {
+                "storage": "p115",
+                "source_dirs": ["/waiting"],
+                "existing_dir": "/existing",
+                "redundant_dir": "/redundant",
+                "strm_enabled": True,
+                "strm_output_dir": str(self.root / "strm"),
+            }
+        )
+        config["wash"]["mode"] = "skip"
+        result = organizer.run_p115_organizer(
+            config,
+            settings={
+                "gateway_public_url": "http://gw.example.com",
+                "strm_format": "pick_code_name",
+                "strm_keep_ext": "true",
+                "tmdb_api_key": "",
+            },
+            cookies="fake-cookie",
+            library_root="/library",
+            dry_run=False,
+            backend=backend,
+        )
+        self.assertEqual(result["storage"], "p115")
+        self.assertEqual(result["scanned"], 3)
+        self.assertEqual(result["moved"], 1)
+        self.assertEqual(result["kept_existing"], 1)
+        self.assertEqual(result["unrecognized"], 2)
+        self.assertEqual(result["failed"], 0)
+        self.assertEqual(result["strm_created"], 1)
+        self.assertEqual(
+            backend.files["1"]["path"],
+            "/library/电影/未分类/新电影 (2024)/新电影 (2024).mkv",
+        )
+        self.assertEqual(
+            backend.files["2"]["path"],
+            "/library/电影/未分类/新电影 (2024)/新电影 (2024).srt",
+        )
+        self.assertEqual(
+            backend.files["3"]["path"],
+            "/existing/电影/未分类/旧电影 (2020)/旧电影 (2020).mkv",
+        )
+        self.assertEqual(
+            backend.files["10"]["path"],
+            "/library/电影/未分类/旧电影 (2020)/旧电影 (2020) 1080p WEB-DL.mkv",
+        )
+        self.assertEqual(backend.files["4"]["path"], "/redundant/S01E01.mkv")
+        self.assertEqual(backend.files["5"]["path"], "/redundant/广告.url")
+        strm_file = (
+            self.root
+            / "strm"
+            / "电影"
+            / "未分类"
+            / "新电影 (2024)"
+            / "新电影 (2024).strm"
+        )
+        self.assertTrue(strm_file.exists())
+        content = strm_file.read_text(encoding="utf-8").strip()
+        self.assertIn("http://gw.example.com/d/newpick.mkv", content)
+
+    def test_cloud_replace_moves_old_version_to_existing_dir(self) -> None:
+        backend = FakeP115OrganizerBackend(
+            ["/waiting", "/library", "/existing", "/redundant"],
+            [
+                {
+                    "id": "1",
+                    "name": "测试电影.2020.2160p.BluRay.mkv",
+                    "path": "/waiting/测试电影.2020.2160p.BluRay.mkv",
+                    "pickcode": "better",
+                    "size": 300,
+                },
+                {
+                    "id": "10",
+                    "name": "测试电影 (2020) 1080p BluRay.mkv",
+                    "path": "/library/电影/未分类/测试电影 (2020)/测试电影 (2020) 1080p BluRay.mkv",
+                    "pickcode": "older",
+                    "size": 100,
+                },
+            ],
+        )
+        config = organizer.load_organizer_config(None)
+        config["directories"].update(
+            {
+                "storage": "p115",
+                "source_dirs": ["/waiting"],
+                "existing_dir": "/existing",
+                "redundant_dir": "/redundant",
+                "strm_enabled": True,
+                "strm_output_dir": str(self.root / "strm"),
+            }
+        )
+        config["wash"].update({"mode": "better", "prefer_resolution": "max"})
+        result = organizer.run_p115_organizer(
+            config,
+            settings={
+                "gateway_public_url": "http://gw.example.com",
+                "strm_format": "pick_code_name",
+                "strm_keep_ext": "true",
+                "tmdb_api_key": "",
+            },
+            cookies="fake-cookie",
+            library_root="/library",
+            dry_run=False,
+            backend=backend,
+        )
+        self.assertEqual(result["replaced"], 1)
+        self.assertEqual(result["strm_created"], 1)
+        self.assertEqual(
+            backend.files["1"]["path"],
+            "/library/电影/未分类/测试电影 (2020)/测试电影 (2020).mkv",
+        )
+        self.assertEqual(
+            backend.files["10"]["path"],
+            "/existing/电影/未分类/测试电影 (2020)/测试电影 (2020) 1080p BluRay.mkv",
+        )
+
+    def test_p115_backend_wrapper_uses_client_operations(self) -> None:
+        class FakeClient:
+            def __init__(self):
+                self.calls = []
+
+            def fs_makedirs(self, path):
+                self.calls.append(("makedirs", path))
+
+            def fs_rename(self, payload):
+                self.calls.append(("rename", payload))
+
+            def fs_move(self, payload, pid=0):
+                self.calls.append(("move", payload, pid))
+
+        client = FakeClient()
+        ids = {"/waiting": 10, "/library/电影": 20}
+
+        def get_id(_client, *, path, ensure_file=False, refresh=False):
+            return ids.get(path, 0)
+
+        def iter_files(_client, cid, **kwargs):
+            yield {
+                "id": 1,
+                "name": "Movie.mkv",
+                "path": "Movie.mkv",
+                "is_dir": False,
+                "size": 100,
+                "pickcode": "pick",
+            }
+
+        backend = organizer.P115OrganizerBackend(client, iter_files, get_id)
+        entries = backend.list_files("/waiting")
+        self.assertEqual(entries[0]["rel_path"], "Movie.mkv")
+        backend.move_file(entries[0], "/library/电影", "New.mkv")
+        self.assertIn(("rename", ("1", "New.mkv")), client.calls)
+        self.assertIn(("move", "1", 20), client.calls)
 
 
 if __name__ == "__main__":
