@@ -8,7 +8,7 @@
     dashboard: { title: "概览", subtitle: "媒体库状态、生成任务与影栈运行情况" },
     libraries: { title: "媒体库", subtitle: "管理源目录、STRM 输出位置与链接模式" },
     runs: { title: "任务记录", subtitle: "每一次正式生成与试运行都有迹可循" },
-    settings: { title: "设置", subtitle: "站点品牌、播放网关、管理员安全与数据备份" },
+    settings: { title: "设置", subtitle: "站点品牌、播放网关与管理员安全" },
   };
 
   const ICONS = {
@@ -79,7 +79,6 @@
     dashboard: null,
     libraries: [],
     runs: [],
-    backups: [],
     librarySearch: "",
     modal: null,
     lastFocus: null,
@@ -124,14 +123,6 @@
 
   function joinPath(base, child) {
     return `${String(base || "").replace(/[\\/]+$/, "")}/${child}`;
-  }
-
-  function formatBytes(bytes) {
-    const value = Number(bytes) || 0;
-    if (value < 1024) return `${value} B`;
-    if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
-    if (value < 1024 * 1024 * 1024) return `${(value / (1024 * 1024)).toFixed(2)} MB`;
-    return `${(value / (1024 * 1024 * 1024)).toFixed(2)} GB`;
   }
 
   function validDate(iso) {
@@ -1060,30 +1051,6 @@
 
   // ------------------------------------------------------------------ settings
 
-  function backupListHtml() {
-    if (!state.backups.length) {
-      return `<div class="inline-empty">还没有备份文件。创建一份备份，保存当前的管理员、媒体库与设置。</div>`;
-    }
-    return `<div class="backup-list">${state.backups
-      .map(
-        (backup) => `<div class="backup-row">
-          <div class="backup-name">${icon("database", 16)}<code title="${esc(backup.name)}">${esc(backup.name)}</code></div>
-          <div class="backup-meta">${esc(formatDateTime(backup.created_at, true))}</div>
-          <div class="backup-size">${esc(formatBytes(backup.size))}</div>
-          <div class="backup-actions">
-            <button class="btn btn-sm btn-icon btn-ghost" type="button" data-action="download-backup" data-name="${esc(backup.name)}" title="下载备份" aria-label="下载备份 ${esc(backup.name)}">${icon("download", 16)}</button>
-            <button class="btn btn-sm btn-icon btn-ghost btn-danger-ghost" type="button" data-action="delete-backup" data-name="${esc(backup.name)}" title="删除备份" aria-label="删除备份 ${esc(backup.name)}">${icon("trash", 16)}</button>
-          </div>
-        </div>`
-      )
-      .join("")}</div>`;
-  }
-
-  function refreshBackupListDom() {
-    const container = document.getElementById("backup-list");
-    if (container) container.innerHTML = backupListHtml();
-  }
-
   function pathItemHtml(iconName, label, path, badge) {
     return `<div class="path-item">
       <span class="path-item-icon">${icon(iconName, 17)}</span>
@@ -1182,22 +1149,8 @@
           ${pathItemHtml("layers", "STRM 输出", paths.media || "/app/media", "必须")}
           ${pathItemHtml("folder", "媒体源", paths.source || "/app/source", "只读")}
           ${pathItemHtml("image", "自定义 Logo", paths.logo || "/app/logo", "可选")}
-          ${pathItemHtml("download", "数据库备份", paths.backups || "/app/backups", "可选")}
         </div>
         <p class="help">运行日志直接输出到 Docker 日志，使用 <code>docker logs strmbank</code> 查看，无需额外映射目录。</p>
-      </section>
-      <section class="panel settings-card span-2">
-        <div class="card-title-row">
-          <div class="card-title">
-            <span class="card-title-icon blue">${icon("database", 19)}</span>
-            <div><h2>数据备份</h2><p>备份包含管理员、媒体库配置、任务历史与设置，不包含媒体文件和已生成的 STRM。</p></div>
-          </div>
-        </div>
-        <div class="backup-toolbar">
-          <p>自动保留最近 20 份备份。恢复时先停止容器，再用备份文件替换 <code class="inline">config/strmbank.db</code> 并重新启动。</p>
-          <button class="btn btn-primary btn-sm" type="button" data-action="create-backup">${icon("database", 15)}创建备份</button>
-        </div>
-        <div id="backup-list">${backupListHtml()}</div>
       </section>
     </div>`;
   }
@@ -1218,9 +1171,8 @@
       state.runs = data.runs || [];
       data.runs.filter((run) => run.status === "running").forEach((run) => watchRun(run.id));
     } else if (view === "settings") {
-      const [settingsData, backupData] = await Promise.all([api("/api/settings"), api("/api/backups")]);
+      const settingsData = await api("/api/settings");
       setSettings(settingsData.settings);
-      state.backups = backupData.backups || [];
     }
   }
 
@@ -1463,7 +1415,6 @@
     state.dashboard = null;
     state.libraries = [];
     state.runs = [];
-    state.backups = [];
     if (state.boot) state.boot.initialized = true;
     history.replaceState(null, "", location.pathname);
     render();
@@ -1689,68 +1640,6 @@
     });
   }
 
-  async function createBackup(button) {
-    setButtonBusy(button, true, "备份中…");
-    try {
-      const result = await api("/api/backups", { method: "POST" });
-      state.backups = result.backups || [];
-      refreshBackupListDom();
-      showToast("数据库备份已创建", "success");
-      setButtonBusy(button, false);
-    } catch (error) {
-      if (error.status !== 401) showToast(error.message, "error");
-      setButtonBusy(button, false);
-    }
-  }
-
-  function confirmDeleteBackup(name) {
-    openConfirm({
-      title: "删除备份文件",
-      html: `备份「<strong>${esc(name)}</strong>」将被永久移除。`,
-      confirmLabel: "删除备份",
-      danger: true,
-      onConfirm: async () => {
-        await api(`/api/backups/${encodeURIComponent(name)}`, { method: "DELETE" });
-        state.backups = state.backups.filter((backup) => backup.name !== name);
-        refreshBackupListDom();
-        showToast("备份已删除", "success");
-      },
-    });
-  }
-
-  async function downloadBackup(name, button) {
-    setButtonBusy(button, true, "");
-    try {
-      const response = await fetch(`/api/backups/${encodeURIComponent(name)}/download`, {
-        credentials: "same-origin",
-      });
-      if (!response.ok) {
-        let message = `下载未完成（HTTP ${response.status}）`;
-        try {
-          const data = await response.json();
-          if (data && data.error) message = data.error;
-        } catch (error) {
-          /* keep default message */
-        }
-        if (response.status === 401) handleAuthLost();
-        throw new ApiError(message, response.status);
-      }
-      const blob = await response.blob();
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = name;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 2000);
-    } catch (error) {
-      if (error.status !== 401) showToast(error.message, "error");
-    } finally {
-      setButtonBusy(button, false);
-    }
-  }
-
   async function acceptConfirm(button) {
     if (!state.modal || state.modal.type !== "confirm") return;
     const modal = state.modal;
@@ -1846,15 +1735,6 @@
         break;
       case "reset-logo":
         confirmResetLogo();
-        break;
-      case "create-backup":
-        await createBackup(actionEl);
-        break;
-      case "delete-backup":
-        confirmDeleteBackup(actionEl.dataset.name || "");
-        break;
-      case "download-backup":
-        await downloadBackup(actionEl.dataset.name || "", actionEl);
         break;
       default:
         break;

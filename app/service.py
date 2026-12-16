@@ -41,7 +41,6 @@ from .security import (
 logger = logging.getLogger("strmbank")
 
 MAX_LOGO_BYTES = 2 * 1024 * 1024
-MAX_BACKUPS = 20
 
 
 class ServiceError(Exception):
@@ -50,14 +49,6 @@ class ServiceError(Exception):
         self.message = message
         self.status = status
         self.code = code
-
-
-def _iso_from_timestamp(timestamp: float) -> str:
-    return (
-        datetime.fromtimestamp(timestamp, timezone.utc)
-        .isoformat(timespec="seconds")
-        .replace("+00:00", "Z")
-    )
 
 
 def _meta(conn: sqlite3.Connection) -> dict[str, str]:
@@ -88,7 +79,6 @@ class AppService:
             config.media_root,
             config.source_root,
             config.logo_dir,
-            config.backup_dir,
         ):
             directory.mkdir(parents=True, exist_ok=True)
         init_db(config.db_path)
@@ -374,7 +364,6 @@ class AppService:
                 "media": str(self.config.media_root),
                 "source": str(self.config.source_root),
                 "logo": str(self.config.logo_dir),
-                "backups": str(self.config.backup_dir),
             },
         }
 
@@ -459,78 +448,6 @@ class AppService:
             return resolved
         except (OSError, ValueError):
             return None
-
-    # ------------------------------------------------------------------ backups
-    @staticmethod
-    def _backup_name_valid(name: str) -> bool:
-        return bool(re.fullmatch(r"strmbank-\d{8}-\d{6}(?:-\d+)?\.db", name))
-
-    def _backup_path(self, name: str) -> Path:
-        if not self._backup_name_valid(name):
-            raise ServiceError("备份文件名称有误")
-        target = self.config.backup_dir / name
-        try:
-            target.resolve().relative_to(self.config.backup_dir.resolve())
-        except ValueError as exc:
-            raise ServiceError("备份文件名称有误") from exc
-        return target
-
-    def _list_backups(self) -> list[dict]:
-        backups: list[dict] = []
-        if not self.config.backup_dir.exists():
-            return backups
-        for path in self.config.backup_dir.iterdir():
-            if not path.is_file() or not self._backup_name_valid(path.name):
-                continue
-            stat = path.stat()
-            backups.append(
-                {
-                    "name": path.name,
-                    "size": stat.st_size,
-                    "created_at": _iso_from_timestamp(stat.st_mtime),
-                }
-            )
-        backups.sort(key=lambda item: item["created_at"], reverse=True)
-        return backups
-
-    def list_backups(self) -> list[dict]:
-        return self._list_backups()
-
-    def create_backup(self) -> dict:
-        self.config.backup_dir.mkdir(parents=True, exist_ok=True)
-        base = "strmbank-" + datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-        target = self.config.backup_dir / f"{base}.db"
-        counter = 2
-        while target.exists():
-            target = self.config.backup_dir / f"{base}-{counter}.db"
-            counter += 1
-        source = connect(self.config.db_path)
-        destination = sqlite3.connect(str(target))
-        try:
-            source.backup(destination)
-        finally:
-            destination.close()
-            source.close()
-        backups = self._list_backups()
-        for stale in backups[MAX_BACKUPS:]:
-            try:
-                self._backup_path(stale["name"]).unlink(missing_ok=True)
-            except (OSError, ServiceError):
-                pass
-        logger.info("数据库备份已创建：%s", target.name)
-        return next(item for item in self._list_backups() if item["name"] == target.name)
-
-    def delete_backup(self, name: str) -> None:
-        target = self._backup_path(name)
-        if not target.exists():
-            raise ServiceError("备份文件不存在", 404, "not_found")
-        target.unlink()
-
-    def backup_download_path(self, name: str) -> Path:
-        target = self._backup_path(name)
-        if not target.is_file():
-            raise ServiceError("备份文件不存在", 404, "not_found")
-        return target
 
     # ------------------------------------------------------------------ libraries
     def _active_ids(self) -> tuple[int | None, int | None]:

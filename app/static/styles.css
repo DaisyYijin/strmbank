@@ -2184,11 +2184,6 @@ code.inline {
   background: var(--gold-soft);
 }
 
-.card-title-icon.blue {
-  color: var(--blue);
-  background: var(--blue-soft);
-}
-
 .card-title h2 {
   font-size: 16px;
   font-weight: 650;
@@ -2333,87 +2328,6 @@ code.inline {
   color: var(--muted);
   font-size: 11.8px;
   overflow-wrap: anywhere;
-}
-
-.backup-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 11px 13px;
-  background: rgba(255, 255, 255, 0.025);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-}
-
-.backup-toolbar p {
-  flex: 1;
-  min-width: 240px;
-  color: var(--muted);
-  font-size: 12.3px;
-  line-height: 1.6;
-}
-
-.backup-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.backup-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1.6fr) minmax(145px, 1fr) 84px auto;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 13px;
-  background: rgba(0, 0, 0, 0.14);
-  border: 1px solid var(--line);
-  border-radius: 11px;
-}
-
-.backup-name {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  min-width: 0;
-  color: var(--muted);
-}
-
-.backup-name code {
-  overflow: hidden;
-  color: var(--text-soft);
-  font-size: 12.3px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.backup-meta {
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.backup-size {
-  color: var(--subtle);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
-
-.backup-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 2px;
-}
-
-.inline-empty {
-  padding: 22px 16px;
-  color: var(--subtle);
-  font-size: 12.5px;
-  text-align: center;
-  background: rgba(0, 0, 0, 0.1);
-  border: 1px dashed var(--line-strong);
-  border-radius: 12px;
 }
 
 /* ---------- Modal ---------- */
@@ -3025,32 +2939,6 @@ code.inline {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .backup-row {
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 6px 12px;
-  }
-
-  .backup-name {
-    grid-column: 1;
-    grid-row: 1;
-  }
-
-  .backup-meta {
-    grid-column: 1;
-    grid-row: 2;
-  }
-
-  .backup-size {
-    grid-column: 2;
-    grid-row: 2;
-    justify-self: end;
-  }
-
-  .backup-actions {
-    grid-column: 2;
-    grid-row: 1;
-  }
-
   .modal-backdrop {
     align-items: flex-end;
     padding: 12px;
@@ -3179,10 +3067,6 @@ code.inline {
 
   .card-title-icon {
     display: none;
-  }
-
-  .backup-toolbar .btn {
-    width: 100%;
   }
 
   .section-toolbar {

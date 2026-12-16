@@ -21,7 +21,6 @@ services:
       - ./media:/app/media
       - ./logo:/app/logo
       - ./source:/app/source:ro
-      - ./backups:/app/backups
     healthcheck:
       test:
         - CMD

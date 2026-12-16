@@ -1,6 +1,6 @@
 # Strmbank｜影栈
 
-自托管的 STRM 媒体库生成工具。把挂载在容器里的媒体目录扫描成 `.strm` 文件，支持直链与独立播放网关，自带中文管理后台、定时生成、任务记录、数据备份和 Docker 多架构构建。
+自托管的 STRM 媒体库生成工具。把挂载在容器里的媒体目录扫描成 `.strm` 文件，支持直链与独立播放网关，自带中文管理后台、定时生成、任务记录和 Docker 多架构构建。
 
 ![Strmbank 管理后台概览](docs/screenshots/dashboard.png)
 
@@ -14,7 +14,7 @@
 - **增量更新与试运行**：内容未变化的文件自动跳过；正式写入前可先试运行查看新增、更新、删除数量。
 - **安全清理**：只清理本媒体库记录在案、且源文件已移除的 STRM；扫描结果为零时保留全部现有文件，避免挂载掉线造成误删。
 - **定时生成**：每个媒体库可设置独立的生成周期（分钟），后台调度器自动执行。
-- **中文管理后台**：概览、媒体库卡片、任务记录与详情、站点品牌、自定义 Logo、密码修改、数据库备份与下载。
+- **中文管理后台**：概览、媒体库卡片、任务记录与详情、站点品牌、自定义 Logo、密码修改。
 - **为 Docker 设计**：`6060` 管理后台、`6086` 播放网关，SQLite 持久化，支持 `PUID/PGID`，GitHub Actions 构建 `linux/amd64` 与 `linux/arm64` 镜像并推送 GHCR。
 
 ## 界面预览
@@ -95,7 +95,7 @@ STRMBANK_GATEWAY_PUBLIC_URL=http://192.168.1.10:6086
 ### 3. 准备目录
 
 ```bash
-mkdir -p config media logo source backups
+mkdir -p config media logo source
 ```
 
 把媒体放到 `source/` 下，例如 `source/Movies`、`source/Series`；也可以把云盘挂载到 `source`。
@@ -117,7 +117,7 @@ docker logs -f strmbank
 
 打开后台：`http://服务器IP:6060`。
 
-升级时保留 `config`、`logo`、`backups`、`media`、`source` 就会保留配置与生成结果。
+升级时保留 `config`、`logo`、`media`、`source` 就会保留配置与生成结果。
 
 ## 端口与目录映射
 
@@ -138,7 +138,6 @@ docker logs -f strmbank
 | `./media` | `/app/media` | 读写 | 必需 | 生成的 `.strm` 文件。一个媒体库对应一个独立子目录，例如 `/app/media/Movies`。**请勿只读挂载。** |
 | `./logo` | `/app/logo` | 读写 | 建议 | 后台上传的自定义 Logo 文件。不映射时升级容器后回到内置 Logo。 |
 | `./source` | `/app/source` | 只读 | 生成必需 | 被扫描的媒体源目录。推荐使用 `:ro`，让生成器只读取。 |
-| `./backups` | `/app/backups` | 读写 | 建议 | 后台「创建备份」写入的数据库备份，最多保留 20 份。 |
 
 **不需要额外映射的目录：**
 
@@ -152,7 +151,6 @@ volumes:
   - ./config:/app/config
   - ./media:/app/media
   - ./logo:/app/logo
-  - ./backups:/app/backups
   - /mnt/nas/Movies:/app/source/Movies:ro
   - /mnt/nas/Series:/app/source/Series:ro
   - /mnt/nas/Anime:/app/source/Anime:ro
@@ -162,7 +160,7 @@ volumes:
 
 ### 关于 PUID / PGID
 
-容器入口脚本会在需要时把 `/app/config`、`/app/media`、`/app/logo`、`/app/backups` 的属主调整为 `PUID:PGID`，再以该用户身份启动服务。请把 `PUID/PGID` 设成 NAS 上拥有媒体目录的账号（Linux 常用 `1000:1000`），并确保该用户对 `/app/source` 有读取权限。
+容器入口脚本会在需要时把 `/app/config`、`/app/media`、`/app/logo` 的属主调整为 `PUID:PGID`，再以该用户身份启动服务。请把 `PUID/PGID` 设成 NAS 上拥有媒体目录的账号（Linux 常用 `1000:1000`），并确保该用户对 `/app/source` 有读取权限。
 
 入口脚本不会修改只读的 `/app/source` 权限。
 
@@ -259,7 +257,7 @@ rclone mount aliyun:/ /mnt/cloud \
 - **并发**：全局同一时间只运行一个生成/试运行任务；忙碌时手动触发返回提示，定时触发会跳过并在下一轮重试。
 - **定时任务**：调度器每 15 秒检查一次；间隔单位为分钟。只有在「启用」且周期大于 0 时才会自动运行。
 - **任务记录**：保留最近 500 条。
-- **密码找回**：未提供邮件或密保找回。请保存好管理员密码，并定期在后台创建数据库备份。
+- **密码找回**：请妥善保存管理员密码；配置数据库文件位于 `config/strmbank.db`。
 
 ## 环境变量
 
@@ -278,36 +276,11 @@ rclone mount aliyun:/ /mnt/cloud \
 | `STRMBANK_GATEWAY_PORT` | `6086` | 播放网关监听端口。 |
 | `STRMBANK_CONFIG_DIR` | `/app/config` | 配置目录。 |
 | `STRMBANK_MEDIA_ROOT` | `/app/media` | STRM 输出根目录；媒体库输出目录必须位于此目录内。 |
-| `STRMBANK_SOURCE_ROOT` | `/app/source` | 媒体源源根目录；媒体库源目录必须位于此目录内。 |
+| `STRMBANK_SOURCE_ROOT` | `/app/source` | 媒体源根目录；媒体库源目录必须位于此目录内。 |
 | `STRMBANK_LOGO_DIR` | `/app/logo` | Logo 文件目录。 |
-| `STRMBANK_BACKUP_DIR` | `/app/backups` | 数据库备份目录。 |
 | `STRMBANK_LOG_LEVEL` | `INFO` | 日志级别，可选 `DEBUG`、`INFO`、`WARNING`。 |
 
-## 数据备份与恢复
-
-在「设置 → 数据备份」中点击「创建备份」，备份文件位于 `backups/strmbank-YYYYMMDD-HHMMSS.db`，最多保留 20 份，可下载或删除。
-
-备份内容：管理员、会话表结构、媒体库配置、任务记录、生成清单与设置。**不包含**媒体文件、Logo 文件和已生成的 `.strm`。
-
-恢复步骤：
-
-```bash
-docker compose down
-cp backups/strmbank-YYYYMMDD-HHMMSS.db config/strmbank.db
-rm -f config/strmbank.db-wal config/strmbank.db-shm
-docker compose up -d
-```
-
-Windows PowerShell：
-
-```powershell
-docker compose down
-Copy-Item backups\strmbank-YYYYMMDD-HHMMSS.db config\strmbank.db -Force
-Remove-Item config\strmbank.db-wal, config\strmbank.db-shm -ErrorAction SilentlyContinue
-docker compose up -d
-```
-
-恢复后如果媒体目录仍在，可在后台重新生成，补齐 `.strm` 与清单。
+> 所有配置与生成记录都保存在 `config/strmbank.db`。如需自行留存，停止容器后直接复制该文件即可。
 
 ## 反向代理与 HTTPS
 
@@ -387,7 +360,7 @@ python -m app.main
 python -m unittest discover -s tests -v
 ```
 
-测试包含生成器单元测试，以及启动真实服务进程的集成测试：环境变量初始化、首次向导、CSRF、媒体库增删改、试运行、正式生成、网关 302 与路径穿越校验、Logo 上传、备份创建/下载/删除、密码修改与会话失效。
+测试包含生成器单元测试，以及启动真实服务进程的集成测试：环境变量初始化、首次向导、CSRF、媒体库增删改、试运行、正式生成、网关 302 与路径穿越校验、Logo 上传、密码修改与会话失效。
 
 ### 项目结构
 
@@ -398,7 +371,7 @@ python -m unittest discover -s tests -v
 │   ├── db.py            # SQLite 结构与连接
 │   ├── security.py      # PBKDF2、会话令牌、输入校验
 │   ├── generator.py     # 扫描、URL 构建、原子写入、清单清理保护
-│   ├── service.py       # 管理员、媒体库、任务、调度器、备份
+│   ├── service.py       # 管理员、媒体库、任务与调度器
 │   ├── web.py           # 6060 后台与 API
 │   ├── gateway.py       # 6086 播放网关
 │   ├── main.py          # 启动与优雅退出

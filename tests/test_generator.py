@@ -24,7 +24,6 @@ class GeneratorTests(unittest.TestCase):
                 "STRMBANK_MEDIA_ROOT": str(self.root / "media"),
                 "STRMBANK_SOURCE_ROOT": str(self.root / "source"),
                 "STRMBANK_LOGO_DIR": str(self.root / "logo"),
-                "STRMBANK_BACKUP_DIR": str(self.root / "backups"),
             }
         )
         self.source = self.config.source_root / "Movies"

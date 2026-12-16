@@ -4,7 +4,6 @@ config/
 media/
 source/
 logo/
-backups/
 __pycache__/
 *.py[cod]
 *.log

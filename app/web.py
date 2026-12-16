@@ -368,8 +368,6 @@ class WebHandler(BaseHTTPRequestHandler):
             return allow({"POST": WebHandler._api_password})
         if path == "/api/logo":
             return allow({"POST": WebHandler._api_logo_upload, "DELETE": WebHandler._api_logo_reset})
-        if path == "/api/backups":
-            return allow({"GET": WebHandler._api_backups, "POST": WebHandler._api_backup_create})
         if path == "/api/libraries":
             return allow(
                 {"GET": WebHandler._api_libraries, "POST": WebHandler._api_library_create}
@@ -389,12 +387,6 @@ class WebHandler(BaseHTTPRequestHandler):
             return allow({"GET": WebHandler._api_runs})
         if re.fullmatch(r"/api/runs/\d+", path):
             return allow({"GET": WebHandler._api_run_get})
-        backup_download = re.fullmatch(r"/api/backups/([^/]+)/download", path)
-        if backup_download:
-            return allow({"GET": WebHandler._api_backup_download})
-        backup_item = re.fullmatch(r"/api/backups/([^/]+)", path)
-        if backup_item:
-            return allow({"DELETE": WebHandler._api_backup_delete})
         return None
 
     @staticmethod
@@ -502,33 +494,6 @@ class WebHandler(BaseHTTPRequestHandler):
     def _api_logo_reset(self, service, session, token, method, path, query) -> None:
         settings = service.reset_logo()
         self._send_json(200, {"settings": settings})
-
-    def _api_backups(self, service, session, token, method, path, query) -> None:
-        self._send_json(200, {"backups": service.list_backups()})
-
-    def _api_backup_create(self, service, session, token, method, path, query) -> None:
-        backup = service.create_backup()
-        self._send_json(201, {"backup": backup, "backups": service.list_backups()})
-
-    def _api_backup_delete(self, service, session, token, method, path, query) -> None:
-        match = re.fullmatch(r"/api/backups/([^/]+)", path)
-        name = urllib.parse.unquote(match.group(1)) if match else ""
-        service.delete_backup(name)
-        self._send_json(200, {"ok": True})
-
-    def _api_backup_download(self, service, session, token, method, path, query) -> None:
-        match = re.fullmatch(r"/api/backups/([^/]+)/download", path)
-        name = urllib.parse.unquote(match.group(1)) if match else ""
-        target = service.backup_download_path(name)
-        self._send_bytes(
-            200,
-            target.read_bytes(),
-            "application/octet-stream",
-            headers={
-                "Content-Disposition": f'attachment; filename="{target.name}"',
-                "Cache-Control": "no-store",
-            },
-        )
 
 
 def create_web_server(config: Config, service: AppService) -> WebServer:

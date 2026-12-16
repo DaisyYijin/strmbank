@@ -40,7 +40,6 @@ class ServerProcess:
         self.media_root = self.root / "media"
         self.source_root = self.root / "source"
         self.logo_dir = self.root / "logo"
-        self.backup_dir = self.root / "backups"
         self.source_root.mkdir(parents=True)
         self.log_path = self.root / "server.log"
         self._admin_password = admin_password
@@ -55,7 +54,6 @@ class ServerProcess:
                 "STRMBANK_MEDIA_ROOT": str(self.media_root),
                 "STRMBANK_SOURCE_ROOT": str(self.source_root),
                 "STRMBANK_LOGO_DIR": str(self.logo_dir),
-                "STRMBANK_BACKUP_DIR": str(self.backup_dir),
                 "STRMBANK_HOST": "127.0.0.1",
                 "STRMBANK_WEB_PORT": str(self.web_port),
                 "STRMBANK_GATEWAY_PORT": str(self.gateway_port),
@@ -198,7 +196,7 @@ def gateway_request(server: ServerProcess, raw_path: str) -> tuple[int, dict, by
 
 
 class IntegrationTests(unittest.TestCase):
-    def test_full_admin_library_gateway_backup_and_password_flow(self) -> None:
+    def test_full_admin_library_gateway_and_password_flow(self) -> None:
         with running_server() as server:
             client = ApiClient(server.base_url)
 
@@ -350,6 +348,11 @@ class IntegrationTests(unittest.TestCase):
             self.assertEqual(status, 200, payload)
             self.assertEqual(payload["settings"]["site_name"], "我的影栈")
             self.assertEqual(payload["settings"]["gateway_public_url"], server.gateway_url)
+            self.assertEqual(
+                set(payload["settings"]["paths"]), {"config", "media", "source", "logo"}
+            )
+            status, payload, _, _ = client.call("GET", "/api/backups")
+            self.assertEqual(status, 404)
 
             # Custom logo upload, serving, type checks and reset.
             png_bytes = b"\x89PNG\r\n\x1a\n" + b"strmbank-logo-fixture"
@@ -382,20 +385,6 @@ class IntegrationTests(unittest.TestCase):
             self.assertIsNone(payload["settings"]["logo_url"])
             status, _, _, _ = client.call("GET", logo_url)
             self.assertEqual(status, 404)
-
-            # Backups can be created, listed, downloaded and deleted.
-            status, payload, _, _ = client.call("POST", "/api/backups", {})
-            self.assertEqual(status, 201, payload)
-            backup_name = payload["backup"]["name"]
-            self.assertGreater(payload["backup"]["size"], 0)
-            status, payload, _, _ = client.call("GET", "/api/backups")
-            self.assertIn(backup_name, [item["name"] for item in payload["backups"]])
-            status, _, headers, backup_bytes = client.call("GET", f"/api/backups/{backup_name}/download")
-            self.assertEqual(status, 200)
-            self.assertTrue(backup_bytes.startswith(b"SQLite format 3\x00"))
-            self.assertIn("attachment", headers.get("Content-Disposition", ""))
-            status, _, _, _ = client.call("DELETE", f"/api/backups/{backup_name}")
-            self.assertEqual(status, 200)
 
             # Password changes invalidate the old password and issue a fresh CSRF token.
             old_csrf = client.csrf

@@ -15,7 +15,6 @@ class Config:
     media_root: Path
     source_root: Path
     logo_dir: Path
-    backup_dir: Path
     host: str
     web_port: int
     gateway_port: int
@@ -58,7 +57,6 @@ def load_config(env: dict[str, str] | None = None) -> Config:
         media_root=directory("STRMBANK_MEDIA_ROOT", project_root / "data" / "media"),
         source_root=directory("STRMBANK_SOURCE_ROOT", project_root / "data" / "source"),
         logo_dir=directory("STRMBANK_LOGO_DIR", project_root / "data" / "logo"),
-        backup_dir=directory("STRMBANK_BACKUP_DIR", project_root / "data" / "backups"),
         host=(source.get("STRMBANK_HOST") or "0.0.0.0").strip(),
         web_port=_read_port(source, "STRMBANK_WEB_PORT", 6060),
         gateway_port=_read_port(source, "STRMBANK_GATEWAY_PORT", 6086),

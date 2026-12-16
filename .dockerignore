@@ -17,7 +17,6 @@ config
 media
 source
 logo
-backups
 docs
 README.md
 LICENSE
