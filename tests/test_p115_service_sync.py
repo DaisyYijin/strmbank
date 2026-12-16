@@ -243,8 +243,13 @@ class P115ServiceSyncTests(unittest.TestCase):
     def test_sync_cron_is_validated_saved_and_preserved_on_config_save(self) -> None:
         saved = self.service.update_sync_cron({"cron_expression": "*/30 * * * *"})
         self.assertEqual(saved["config"]["cron_expression"], "*/30 * * * *")
+        self.assertEqual(len(saved["cron_next_runs"]), 5)
         with self.assertRaises(ServiceError):
             self.service.update_sync_cron({"cron_expression": "* * * *"})
+        with self.assertRaises(ServiceError):
+            self.service.preview_sync_cron("not-a-cron")
+        self.assertEqual(len(self.service.preview_sync_cron("*/30 * * * *")), 5)
+        self.assertEqual(self.service.preview_sync_cron(""), [])
         overview = self.service.update_sync_config(
             {
                 "source_path": "/电影",
@@ -257,6 +262,7 @@ class P115ServiceSyncTests(unittest.TestCase):
         self.assertEqual(overview["config"]["cron_expression"], "*/30 * * * *")
         cleared = self.service.update_sync_cron({"cron_expression": ""})
         self.assertEqual(cleared["config"]["cron_expression"], "")
+        self.assertEqual(cleared["cron_next_runs"], [])
 
     def test_scheduled_incremental_runs_once_per_matching_minute(self) -> None:
         local_now = datetime.now().astimezone()

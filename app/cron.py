@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import lru_cache
 
 
@@ -143,6 +143,16 @@ def cron_matches(expression: str, moment: datetime) -> bool:
         return False
     if moment.month not in months:
         return False
+    return _day_matches(moment, days, weekdays, day_any, weekday_any)
+
+
+def _day_matches(
+    moment: datetime,
+    days: frozenset[int],
+    weekdays: frozenset[int],
+    day_any: bool,
+    weekday_any: bool,
+) -> bool:
     weekday = (moment.weekday() + 1) % 7
     if day_any and weekday_any:
         return True
@@ -151,3 +161,49 @@ def cron_matches(expression: str, moment: datetime) -> bool:
     if weekday_any:
         return moment.day in days
     return moment.day in days or weekday in weekdays
+
+
+def cron_next_runs(
+    expression: str, start: datetime | None = None, count: int = 5
+) -> list[datetime]:
+    """Return the next matching times strictly after ``start``."""
+
+    normalized = normalize_cron_expression(expression)
+    if not normalized or count <= 0:
+        return []
+    minutes, hours, days, months, weekdays, day_any, weekday_any = _parsed(
+        normalized
+    )
+    base = start or datetime.now().astimezone()
+    candidate = base.replace(second=0, microsecond=0) + timedelta(minutes=1)
+    limit = candidate + timedelta(days=366 * 5)
+    results: list[datetime] = []
+    while candidate <= limit and len(results) < count:
+        if candidate.month not in months:
+            candidate = (
+                candidate.replace(
+                    day=1,
+                    hour=0,
+                    minute=0,
+                    second=0,
+                    microsecond=0,
+                )
+                + timedelta(days=32)
+            ).replace(day=1)
+            continue
+        if not _day_matches(candidate, days, weekdays, day_any, weekday_any):
+            candidate = (
+                candidate + timedelta(days=1)
+            ).replace(hour=0, minute=0, second=0, microsecond=0)
+            continue
+        if candidate.hour not in hours:
+            candidate = (
+                candidate + timedelta(hours=1)
+            ).replace(minute=0, second=0, microsecond=0)
+            continue
+        if candidate.minute not in minutes:
+            candidate += timedelta(minutes=1)
+            continue
+        results.append(candidate)
+        candidate += timedelta(minutes=1)
+    return results

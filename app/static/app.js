@@ -1454,6 +1454,94 @@
     closeModal();
   }
 
+  let cronPreviewTimer = null;
+
+  function cronNextRunsHtml(runs) {
+    if (!Array.isArray(runs) || !runs.length) {
+      return '<li class="cron-next-empty">填写 Cron 后显示未来 5 次运行时间</li>';
+    }
+    return runs
+      .map(
+        (run, index) =>
+          `<li><span class="cron-next-index">${index + 1}</span><time>${esc(formatDateTime(run))}</time></li>`
+      )
+      .join("");
+  }
+
+  async function refreshCronPreview() {
+    const input = document.getElementById("sync-cron");
+    if (!input) return;
+    const expression = input.value.trim();
+    const errorEl = document.getElementById("cron-preview-error");
+    const list = document.getElementById("cron-next-list");
+    if (!list) return;
+    if (errorEl) {
+      errorEl.textContent = "";
+      errorEl.hidden = true;
+    }
+    if (!expression) {
+      list.innerHTML = cronNextRunsHtml([]);
+      return;
+    }
+    try {
+      const data = await api(
+        `/api/sync/cron/preview?expression=${encodeURIComponent(expression)}`
+      );
+      const current = document.getElementById("sync-cron");
+      if (!current || current.value.trim() !== expression) return;
+      list.innerHTML = cronNextRunsHtml(data.next_runs || []);
+    } catch (error) {
+      const current = document.getElementById("sync-cron");
+      if (!current || current.value.trim() !== expression) return;
+      list.innerHTML = cronNextRunsHtml([]);
+      if (errorEl) {
+        errorEl.textContent = error.message || "Cron 表达式格式有误";
+        errorEl.hidden = false;
+      }
+    }
+  }
+
+  function applyCronExpression(expression) {
+    const input = document.getElementById("sync-cron");
+    if (!input) return;
+    input.value = expression;
+    if (cronPreviewTimer) {
+      window.clearTimeout(cronPreviewTimer);
+      cronPreviewTimer = null;
+    }
+    refreshCronPreview();
+  }
+
+  function applyCronDaily() {
+    const input = document.getElementById("cron-daily-time");
+    const raw = input ? input.value.trim() : "";
+    const match = /^(\d{1,2}):(\d{2})$/.exec(raw);
+    if (!match) {
+      showToast("请选择每天执行时间", "warning");
+      return;
+    }
+    const hour = Number(match[1]);
+    const minute = Number(match[2]);
+    if (hour < 0 || hour > 23 || minute < 0 || minute > 59) {
+      showToast("时间格式有误", "warning");
+      return;
+    }
+    applyCronExpression(`${minute} ${hour} * * *`);
+  }
+
+  function applyCronInterval() {
+    const input = document.getElementById("cron-interval");
+    const value = Number(input ? input.value : "");
+    if (!Number.isInteger(value) || value < 1 || value > 60 || 60 % value !== 0) {
+      showToast(
+        "每 N 分钟请输入 60 的约数：1、2、3、4、5、6、10、12、15、20、30、60",
+        "warning"
+      );
+      return;
+    }
+    applyCronExpression(value === 60 ? "0 * * * *" : `*/${value} * * * *`);
+  }
+
   function syncViewHtml() {
     const data = state.sync || {};
     const config = data.config || {};
@@ -1476,13 +1564,44 @@
               <input id="sync-cron" type="text" value="${esc(config.cron_expression || "")}" placeholder="0 3 * * *" spellcheck="false" autocomplete="off">
               <span class="help">例如 <code>*/30 * * * *</code> 表示每 30 分钟，<code>0 3 * * *</code> 表示每天 03:00；留空表示关闭定时增量同步。使用容器本地时区。</span>
             </div>
+            <div class="cron-preview">
+              <div class="cron-preview-head">${icon("clock", 15)}<span>未来 5 次运行时间</span><small>浏览器本地时区</small></div>
+              <div class="form-error" id="cron-preview-error" role="alert" hidden></div>
+              <ol class="cron-next-list" id="cron-next-list">${cronNextRunsHtml(data.cron_next_runs || [])}</ol>
+            </div>
+            <div class="cron-builder-grid">
+              <div class="cron-builder-card">
+                <div class="cron-builder-head"><strong>每天固定时间</strong><small>选择每天执行的时间</small></div>
+                <div class="cron-builder-row">
+                  <input id="cron-daily-time" type="time" value="03:00" aria-label="每天执行时间">
+                  <button class="btn btn-secondary btn-sm" type="button" data-action="apply-cron-daily">应用</button>
+                </div>
+              </div>
+              <div class="cron-builder-card">
+                <div class="cron-builder-head"><strong>每 N 分钟</strong><small>输入 60 的约数</small></div>
+                <div class="cron-builder-row">
+                  <input id="cron-interval" type="number" min="1" max="60" step="1" value="30" inputmode="numeric" aria-label="每 N 分钟">
+                  <span class="cron-unit">分钟</span>
+                  <button class="btn btn-secondary btn-sm" type="button" data-action="apply-cron-interval">应用</button>
+                </div>
+              </div>
+            </div>
+            <div class="cron-presets">
+              <span class="cron-presets-label">快捷方式</span>
+              <button type="button" class="cron-preset" data-action="apply-cron-preset" data-cron="0 * * * *">每小时整点</button>
+              <button type="button" class="cron-preset" data-action="apply-cron-preset" data-cron="*/30 * * * *">每 30 分钟</button>
+              <button type="button" class="cron-preset" data-action="apply-cron-preset" data-cron="0 3 * * *">每天 03:00</button>
+              <button type="button" class="cron-preset" data-action="apply-cron-preset" data-cron="0 3 * * 1">每周一 03:00</button>
+              <button type="button" class="cron-preset" data-action="apply-cron-preset" data-cron="0 3 1 * *">每月 1 日 03:00</button>
+            </div>
+            <span class="help">快捷方式只会填入 Cron 表达式，点击「保存定时设置」后生效。</span>
             ${
               config.saved
                 ? ""
                 : `<div class="inline-note spaced">${icon("info", 15)}<span>请先在「全量同步」页签保存同步设置，并完成一次全量同步。</span></div>`
             }
             <div class="sync-form-actions">
-              <button class="btn btn-primary" type="button" data-action="save-sync-cron" ${running ? "disabled" : ""}>${icon("save", 16)}保存定时设置</button>
+              <button class="btn btn-primary" type="button" data-action="save-sync-cron" ${running || !config.saved ? "disabled" : ""}>${icon("save", 16)}保存定时设置</button>
             </div>
           </div>
         </section>`
@@ -2667,6 +2786,15 @@
       case "save-sync-cron":
         await saveSyncCron();
         break;
+      case "apply-cron-daily":
+        applyCronDaily();
+        break;
+      case "apply-cron-interval":
+        applyCronInterval();
+        break;
+      case "apply-cron-preset":
+        applyCronExpression(actionEl.dataset.cron || "");
+        break;
       case "start-sync-run":
         await startSyncRun(actionEl);
         break;
@@ -2778,6 +2906,11 @@
         const editor = target.closest(".tag-editor");
         if (editor) addTagTokens(editor, target.value);
       }
+      return;
+    }
+    if (target instanceof HTMLInputElement && target.id === "sync-cron") {
+      window.clearTimeout(cronPreviewTimer);
+      cronPreviewTimer = window.setTimeout(() => refreshCronPreview(), 350);
       return;
     }
     if (target instanceof HTMLInputElement && target.id === "library-search") {

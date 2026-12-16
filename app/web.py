@@ -420,6 +420,8 @@ class WebHandler(BaseHTTPRequestHandler):
             return allow({"PUT": WebHandler._api_sync_config})
         if path == "/api/sync/cron":
             return allow({"PUT": WebHandler._api_sync_cron})
+        if path == "/api/sync/cron/preview":
+            return allow({"GET": WebHandler._api_sync_cron_preview})
         if path == "/api/sync/run":
             return allow({"POST": WebHandler._api_sync_run})
         if path == "/api/sync":
@@ -537,6 +539,11 @@ class WebHandler(BaseHTTPRequestHandler):
     def _api_sync_cron(self, service, session, token, method, path, query) -> None:
         payload = self._read_json()
         self._send_json(200, service.update_sync_cron(payload))
+
+    def _api_sync_cron_preview(self, service, session, token, method, path, query) -> None:
+        params = urllib.parse.parse_qs(query)
+        expression = (params.get("expression") or [""])[0]
+        self._send_json(200, {"next_runs": service.preview_sync_cron(expression)})
 
     def _api_sync_run(self, service, session, token, method, path, query) -> None:
         payload = self._read_json()

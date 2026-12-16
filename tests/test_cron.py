@@ -3,7 +3,12 @@ from __future__ import annotations
 import unittest
 from datetime import datetime
 
-from app.cron import CronError, cron_matches, normalize_cron_expression
+from app.cron import (
+    CronError,
+    cron_matches,
+    cron_next_runs,
+    normalize_cron_expression,
+)
 
 
 class CronTests(unittest.TestCase):
@@ -45,6 +50,31 @@ class CronTests(unittest.TestCase):
         self.assertTrue(cron_matches("0 0 * * 0", datetime(2026, 1, 4, 0, 0)))
         self.assertTrue(cron_matches("0 0 * * 7", datetime(2026, 1, 4, 0, 0)))
         self.assertFalse(cron_matches("0 0 * * 1", datetime(2026, 1, 4, 0, 0)))
+
+    def test_next_five_runs(self) -> None:
+        runs = cron_next_runs(
+            "*/30 * * * *", datetime(2026, 1, 5, 12, 10), 5
+        )
+        self.assertEqual(
+            runs,
+            [
+                datetime(2026, 1, 5, 12, 30),
+                datetime(2026, 1, 5, 13, 0),
+                datetime(2026, 1, 5, 13, 30),
+                datetime(2026, 1, 5, 14, 0),
+                datetime(2026, 1, 5, 14, 30),
+            ],
+        )
+        daily = cron_next_runs(
+            "0 3 * * *", datetime(2026, 1, 5, 12, 0), 2
+        )
+        self.assertEqual(
+            daily,
+            [datetime(2026, 1, 6, 3, 0), datetime(2026, 1, 7, 3, 0)],
+        )
+        self.assertEqual(cron_next_runs("", datetime(2026, 1, 5), 5), [])
+        with self.assertRaises(CronError):
+            cron_next_runs("* * * *", datetime(2026, 1, 5), 5)
 
 
 if __name__ == "__main__":

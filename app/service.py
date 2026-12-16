@@ -23,7 +23,12 @@ from .cloud import (
     validate_source_settings,
 )
 from .config import Config
-from .cron import CronError, cron_matches, normalize_cron_expression
+from .cron import (
+    CronError,
+    cron_matches,
+    cron_next_runs,
+    normalize_cron_expression,
+)
 from .db import connect, init_db, parse_utc, utc_in, utc_now
 from .generator import (
     DEFAULT_DATA_EXTENSIONS,
@@ -1419,6 +1424,23 @@ class AppService:
         finally:
             self.run_lock.release()
 
+    def preview_sync_cron(self, expression: str) -> list[str]:
+        if not isinstance(expression, str):
+            raise ServiceError("Cron 表达式格式有误")
+        try:
+            normalized = normalize_cron_expression(expression)
+        except CronError as exc:
+            raise ServiceError(str(exc)) from exc
+        if not normalized:
+            return []
+        try:
+            return [
+                item.isoformat()
+                for item in cron_next_runs(normalized, datetime.now().astimezone(), 5)
+            ]
+        except CronError as exc:
+            raise ServiceError(str(exc)) from exc
+
     def sync_overview(self) -> dict:
         config = self.get_sync_config()
         with self.db() as conn:
@@ -1439,9 +1461,22 @@ class AppService:
             "data": counts.get("data", 0),
             "total": sum(counts.values()),
         }
+        next_runs: list[str] = []
+        expression = str(config.get("cron_expression") or "")
+        if expression:
+            try:
+                next_runs = [
+                    item.isoformat()
+                    for item in cron_next_runs(
+                        expression, datetime.now().astimezone(), 5
+                    )
+                ]
+            except CronError:
+                next_runs = []
         return {
             "config": config,
             "state": state,
+            "cron_next_runs": next_runs,
             "active_run_id": self.active_run_id,
             "p115_logged_in": bool(self.p115_account_state().get("logged_in")),
         }
