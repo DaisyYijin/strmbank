@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from app import cloud
 from app.config import load_config
-from app.service import AppService, ServiceError
+from app.service import AppService
 
 
 class DirectoryBrowserTests(unittest.TestCase):
@@ -35,7 +35,7 @@ class DirectoryBrowserTests(unittest.TestCase):
 
         root = self.service.browse_local_directories("")
         self.assertEqual(Path(root["path"]), self.media)
-        self.assertIsNone(root["parent"])
+        self.assertEqual(Path(root["parent"]), self.media.parent)
         self.assertEqual([item["name"] for item in root["directories"]], ["Movies", "Series"])
         self.assertEqual(root["media_root"], str(self.media))
         self.assertEqual(root["entry_counts"]["files"], 1)
@@ -50,30 +50,21 @@ class DirectoryBrowserTests(unittest.TestCase):
 
         outside = self.media.parent / "outside"
         outside.mkdir(exist_ok=True)
-        with self.assertRaises(ServiceError):
-            self.service.browse_local_directories(str(outside))
+        outside_result = self.service.browse_local_directories(str(outside))
+        self.assertEqual(Path(outside_result["path"]), outside.resolve())
 
-    def test_local_browser_maps_container_media_root_and_opens_parent(self) -> None:
-        (self.media / "Movies" / "SciFi").mkdir(parents=True)
-        (self.media / "Sync").mkdir()
-
-        root = self.service.browse_local_directories(
-            "/app/media/Sync", parent=True
+    def test_local_browser_browses_full_filesystem(self) -> None:
+        config_child = self.config.config_dir / "nested"
+        config_child.mkdir()
+        result = self.service.browse_local_directories(str(self.config.config_dir))
+        self.assertEqual(Path(result["path"]), self.config.config_dir.resolve())
+        self.assertIn(
+            "nested", [item["name"] for item in result["directories"]]
         )
-        self.assertEqual(Path(root["path"]), self.media)
-        self.assertIn("Movies", [item["name"] for item in root["directories"]])
-        self.assertIn("Sync", [item["name"] for item in root["directories"]])
-
-        parent = self.service.browse_local_directories(
-            "/app/media/Movies/SciFi", parent=True
-        )
-        self.assertEqual(Path(parent["path"]), self.media / "Movies")
-        self.assertEqual(
-            [item["name"] for item in parent["directories"]], ["SciFi"]
-        )
+        self.assertEqual(result["parent"], str(self.config.config_dir.parent.resolve()))
 
     @unittest.skipIf(os.name == "nt", "POSIX symlink semantics")
-    def test_local_browser_lists_symlinked_directories_inside_media_root(self) -> None:
+    def test_local_browser_lists_symlinked_directories(self) -> None:
         (self.media / "Movies").mkdir()
         outside = self.media.parent / "outside"
         outside.mkdir()
@@ -86,8 +77,8 @@ class DirectoryBrowserTests(unittest.TestCase):
         result = self.service.browse_local_directories("")
         names = [item["name"] for item in result["directories"]]
         self.assertIn("LinkedMovies", names)
-        self.assertNotIn("OutsideLink", names)
-        self.assertEqual(result["entry_counts"]["blocked_links"], 1)
+        self.assertIn("OutsideLink", names)
+        self.assertEqual(result["entry_counts"]["blocked_links"], 0)
 
     def test_p115_browser_lists_only_directories(self) -> None:
         client = object()

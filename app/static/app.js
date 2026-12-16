@@ -505,7 +505,7 @@
       source_username: "",
       source_password: "",
       source_password_set: false,
-      output_dir: joinPath(paths.media || "/app/media", "Movies"),
+      output_dir: joinPath(paths.media || "/media", "Movies"),
       base_url: "",
       query_string: "",
       url_mode: "direct",
@@ -617,8 +617,8 @@
             <span class="help" id="lib-credential-help" ${is115 ? "hidden" : ""}>${is115 ? "" : "OpenList 可填写用户名和密码，或让用户名留空、在密码栏填写 API Token。WebDAV 填写 Basic Auth 用户名和密码。无需认证时都留空。"}</span>
             <div class="field">
               <label for="lib-output">STRM 输出目录（容器内）</label>
-              <input id="lib-output" name="output_dir" type="text" value="${esc(lib.output_dir)}" placeholder="/app/media/Movies" spellcheck="false" autocomplete="off">
-              <span class="help">每个媒体库使用独立目录，例如 <code>/app/media/Movies</code>。生成的 STRM 会保存到这里。</span>
+              <input id="lib-output" name="output_dir" type="text" value="${esc(lib.output_dir)}" placeholder="/media/Movies" spellcheck="false" autocomplete="off">
+              <span class="help">每个媒体库使用独立目录，例如 <code>/media/Movies</code>。生成的 STRM 会保存到这里。</span>
             </div>
             <div class="field" id="lib-base-field" ${is115 ? "hidden" : ""}>
               <label for="lib-base">媒体源地址</label>
@@ -1298,10 +1298,10 @@
           <div class="field">
             <label for="sync-output-dir">本地媒体目录</label>
             <div class="path-input-row">
-              <input id="sync-output-dir" name="output_dir" type="text" value="${esc(config.output_dir || "")}" placeholder="/app/media/Sync" spellcheck="false" autocomplete="off">
+              <input id="sync-output-dir" name="output_dir" type="text" value="${esc(config.output_dir || "")}" placeholder="/media/Sync" spellcheck="false" autocomplete="off">
               <button class="btn btn-secondary path-browse-btn" type="button" data-action="browse-directory" data-kind="local" data-target="sync-output-dir">${icon("folder", 15)}<span>浏览</span></button>
             </div>
-            <span class="help">需位于媒体根目录内，例如 <code>/app/media/Sync</code>；同步的 STRM 与媒体文件会写到这里。</span>
+            <span class="help">可选择容器内任意可写目录，例如 <code>/media/Sync</code>；同步的 STRM 与媒体文件会写到这里。</span>
           </div>
         </div>
         <div class="form-grid two">
@@ -1413,14 +1413,6 @@
         message = "没有匹配的子文件夹";
       } else if (Number(counts.files) > 0) {
         message = `此目录下没有子文件夹（发现 ${Number(counts.files)} 个文件）`;
-      } else if (
-        modal.kind === "local" &&
-        !modal.parent &&
-        Number(counts.files) === 0 &&
-        Number(counts.blocked_links) === 0 &&
-        Number(counts.unreadable) === 0
-      ) {
-        message = `当前媒体根目录为空，请确认宿主机的媒体目录已映射到容器路径 ${modal.media_root || modal.path || "媒体根目录"}，映射后点「刷新」`;
       } else {
         message = "此目录下没有子文件夹";
       }
@@ -1459,7 +1451,7 @@
     const loading = Boolean(modal.loading);
     const subtitle = isP115
       ? "点击文件夹进入子目录，选择当前目录作为设置值"
-      : "仅显示媒体根目录内的文件夹；这里显示的是容器内路径";
+      : "显示容器内全部本地目录；可浏览根目录、媒体目录和配置目录";
     return `<div class="modal modal-lg dir-browser-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
       ${modalHeader(isP115 ? "115 DIRECTORIES" : "LOCAL DIRECTORIES", isP115 ? "浏览 115 目录" : "浏览本地媒体目录", subtitle)}
       <div class="modal-body">
@@ -1599,7 +1591,8 @@
     const input = document.getElementById(targetField);
     if (!input) return;
     const initial = input.value.trim();
-    const cached = getCachedDirectory(kind, initial, "");
+    const requestedPath = kind === "local" ? "/" : initial;
+    const cached = getCachedDirectory(kind, requestedPath, "");
     if (cached) {
       directoryLoadToken += 1;
       openModal({
@@ -1621,7 +1614,7 @@
       kind,
       targetField,
       loading: true,
-      path: initial || "/",
+      path: requestedPath || "/",
       directories: [],
       parent: null,
       stack: [],
@@ -1631,17 +1624,16 @@
     try {
       let data;
       try {
-        const parentParam = kind === "local" && initial ? "&parent=1" : "";
         data = await api(
-          `/api/browse/${kind}?path=${encodeURIComponent(initial)}${parentParam}`
+          `/api/browse/${kind}?path=${encodeURIComponent(requestedPath)}`
         );
       } catch (firstError) {
         if (kind === "p115" && initial && initial !== "/") {
           data = await api("/api/browse/p115?path=%2F");
           showToast("原 115 路径不可用，已打开 115 根目录", "warning");
-        } else if (kind === "local" && initial) {
+        } else if (kind === "local") {
           data = await api("/api/browse/local?path=");
-          showToast("原目录不可用，已打开媒体根目录", "warning");
+          showToast("根目录读取受限，已打开媒体根目录", "warning");
         } else {
           throw firstError;
         }
@@ -1654,7 +1646,7 @@
       ) {
         return;
       }
-      setCachedDirectory(kind, initial, "", data);
+      setCachedDirectory(kind, requestedPath, "", data);
       state.modal = {
         ...state.modal,
         ...data,
@@ -2176,9 +2168,9 @@
           </div>
         </div>
         <div class="path-list">
-          ${pathItemHtml("database", "配置与数据库", paths.config || "/app/config", "必须")}
-          ${pathItemHtml("layers", "STRM 输出", paths.media || "/app/media", "必须")}
-          ${pathItemHtml("image", "自定义 Logo", paths.logo || "/app/logo", "可选")}
+          ${pathItemHtml("database", "配置与数据库", paths.config || "/config", "必须")}
+          ${pathItemHtml("layers", "STRM 输出", paths.media || "/media", "必须")}
+          ${pathItemHtml("image", "自定义 Logo", paths.logo || "/logo", "可选")}
         </div>
         <p class="help">运行日志直接输出到 Docker 日志，使用 <code>docker logs strmbank</code> 查看，无需额外映射目录。</p>
       </section>

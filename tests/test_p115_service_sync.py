@@ -279,6 +279,24 @@ class P115ServiceSyncTests(unittest.TestCase):
             self.assertFalse(self.service._check_scheduled_incremental(local_now))
         starter.assert_called_once_with("incremental", trigger="schedule")
 
+    def test_sync_output_can_use_local_directory_outside_media_root(self) -> None:
+        outside = self.config.config_dir / "sync-output"
+        outside.mkdir()
+        overview = self.service.update_sync_config(
+            {
+                "source_path": "/电影",
+                "output_dir": str(outside),
+                "extensions": ".mp4,.mkv",
+                "image_extensions": ".jpg",
+                "data_extensions": ".nfo",
+            }
+        )
+        self.assertEqual(overview["config"]["output_dir"], str(outside.resolve()))
+        self.assertEqual(
+            self.service._resolve_sync_output_directory("/app/media/Sync"),
+            (self.config.media_root / "Sync").resolve(),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

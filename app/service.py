@@ -136,6 +136,7 @@ class AppService:
             directory.mkdir(parents=True, exist_ok=True)
         init_db(config.db_path)
         self._migrate_legacy_p115_account()
+        self._migrate_legacy_media_paths()
         self.run_lock = threading.Lock()
         self._state_lock = threading.Lock()
         self._login_lock = threading.Lock()
@@ -485,6 +486,30 @@ class AppService:
                     logger.exception("迁移旧 115 账号数据失败")
                     return
             conn.execute("DROP TABLE p115_account")
+
+    def _migrate_legacy_media_paths(self) -> None:
+        old_prefix = "/app/media"
+        media_root = self.config.media_root.resolve()
+        if str(media_root) == old_prefix:
+            return
+        with self.db() as conn:
+            for table, column in (
+                ("libraries", "output_dir"),
+                ("media_sync_config", "output_dir"),
+            ):
+                rows = conn.execute(
+                    f"SELECT id, {column} AS path FROM {table}"
+                ).fetchall()
+                for row in rows:
+                    value = str(row["path"] or "")
+                    if value != old_prefix and not value.startswith(old_prefix + "/"):
+                        continue
+                    relative = value[len(old_prefix):].lstrip("/")
+                    mapped = media_root / relative if relative else media_root
+                    conn.execute(
+                        f"UPDATE {table} SET {column} = ? WHERE id = ?",
+                        (str(mapped), row["id"]),
+                    )
 
     def _load_p115_record(self) -> dict | None:
         return p115_store.load_account(self.config.config_dir)
@@ -1141,32 +1166,26 @@ class AppService:
     def browse_local_directories(self, path: str, parent: bool = False) -> dict:
         media_root = self.config.media_root.resolve()
         raw = str(path or "").strip()
-        if raw:
-            container_root = "/app/media"
-            if raw == container_root or raw.startswith(container_root + "/"):
-                raw = raw[len(container_root):].lstrip("/")
-        candidate = Path(raw) if raw else media_root
-        if not candidate.is_absolute():
-            candidate = media_root / candidate
-        try:
-            resolved = candidate.resolve(strict=False)
-        except OSError as exc:
-            raise ServiceError("目录路径格式有误") from exc
-        try:
-            resolved.relative_to(media_root)
-        except ValueError as exc:
-            raise ServiceError("请选择媒体根目录内的文件夹") from exc
-        current = resolved
-        while not current.is_dir():
-            if current == media_root or current.parent == current:
-                current = media_root
-                break
-            current = current.parent
-        if parent and current != media_root:
+        if not raw:
+            current = media_root
+        else:
+            candidate = Path(raw).expanduser()
+            if not candidate.is_absolute():
+                candidate = media_root / candidate
+            try:
+                current = candidate.resolve(strict=False)
+            except OSError as exc:
+                raise ServiceError("目录路径格式有误") from exc
+            while not current.is_dir():
+                if current.parent == current:
+                    break
+                current = current.parent
+            if not current.is_dir():
+                raise ServiceError("目录读取失败，请检查目录权限")
+        if parent and current.parent != current:
             current = current.parent
         directories: list[dict] = []
         file_count = 0
-        blocked_links = 0
         unreadable = 0
         try:
             with os.scandir(current) as entries:
@@ -1178,28 +1197,20 @@ class AppService:
                     except OSError:
                         unreadable += 1
                         continue
-                    child = Path(entry.path)
-                    try:
-                        resolved = child.resolve(strict=False)
-                        resolved.relative_to(media_root)
-                    except OSError:
-                        unreadable += 1
-                        continue
-                    except ValueError:
-                        blocked_links += 1
-                        continue
-                    directories.append({"name": entry.name, "path": str(resolved)})
+                    directories.append(
+                        {"name": entry.name, "path": str(Path(entry.path))}
+                    )
         except OSError as exc:
             raise ServiceError("目录读取失败，请检查目录权限") from exc
         directories.sort(key=lambda item: item["name"].lower())
         return {
             "path": str(current),
             "media_root": str(media_root),
-            "parent": None if current == media_root else str(current.parent),
+            "parent": None if current.parent == current else str(current.parent),
             "directories": directories,
             "entry_counts": {
                 "files": file_count,
-                "blocked_links": blocked_links,
+                "blocked_links": 0,
                 "unreadable": unreadable,
             },
         }
@@ -1311,6 +1322,25 @@ class AppService:
         config["updated_at"] = row["updated_at"]
         return config
 
+    def _resolve_sync_output_directory(self, raw: object) -> Path:
+        value = str(raw or "").strip()
+        if not value:
+            raise GenerationError("请填写本地媒体目录")
+        legacy_prefix = "/app/media"
+        if value == legacy_prefix or value.startswith(legacy_prefix + "/"):
+            relative = value[len(legacy_prefix):].lstrip("/")
+            value = str(self.config.media_root / relative if relative else self.config.media_root)
+        candidate = Path(value).expanduser()
+        if not candidate.is_absolute():
+            candidate = self.config.media_root / candidate
+        try:
+            resolved = candidate.resolve(strict=False)
+        except OSError as exc:
+            raise GenerationError("本地媒体目录路径有误") from exc
+        if resolved.exists() and not resolved.is_dir():
+            raise GenerationError("本地媒体目录需为文件夹")
+        return resolved
+
     def _normalize_sync_config(self, payload: dict) -> dict:
         if not isinstance(payload, dict):
             raise ServiceError("提交的数据格式有误")
@@ -1322,9 +1352,7 @@ class AppService:
             raise ServiceError("请填写本地媒体目录")
         try:
             source_path = normalize_source_path(source_raw)
-            output_dir = resolve_under(
-                self.config.media_root, output_raw, "本地媒体目录"
-            )
+            output_dir = self._resolve_sync_output_directory(output_raw)
             extensions = normalize_extensions(
                 payload.get("extensions", DEFAULT_EXTENSIONS)
             )
@@ -1611,8 +1639,8 @@ class AppService:
                 raise ServiceError(
                     "请先在左侧「账号登陆」中登录 115 账号", 409, "p115_not_logged_in"
                 )
-            output_root = resolve_under(
-                self.config.media_root, config["output_dir"], "本地媒体目录"
+            output_root = self._resolve_sync_output_directory(
+                config["output_dir"]
             )
             video_extensions = parse_extensions(config["extensions"])
             image_extensions = parse_extensions(config["image_extensions"])

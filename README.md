@@ -12,7 +12,7 @@
   - 115 网盘：通过 [p115client](https://github.com/ChenyangGao/p115client) 使用账号登陆后的 Cookies 直接扫描目录并记录 `pickcode`，播放时由 6086 网关实时换取下载链接。所有 115 媒体库自动使用当前登录账号，无需逐个媒体库粘贴 Cookies。
   - OpenList / AList：调用 `/api/fs/list` 递归列目录，自动分页；支持账号密码登录，或用户名留空、密码栏填 API Token。
   - WebDAV：使用 `PROPFIND Depth: 1` 递归遍历，支持 Basic Auth，可用于 OpenList WebDAV、CloudDrive2 等 WebDAV 服务。
-- **STRM 批量生成**：按网盘相对目录结构在 `/app/media` 生成 `.strm`，自动进行 URL 编码。
+- **STRM 批量生成**：按网盘相对目录结构在 `/media` 生成 `.strm`，自动进行 URL 编码。
 - **两种链接模式**：直链模式直接写入媒体源地址；播放网关模式经 `6086` 返回 `302` 跳转到真实媒体源。115 网盘固定使用播放网关实时换链。
 - **增量更新与试运行**：内容未变化的文件自动跳过；正式写入前可先试运行查看新增、更新、删除数量。
 - **115 生活日志媒体同步**：左侧「媒体同步」直接配置 115 来源路径、本地媒体目录和视频/媒体图片/数据文件三类后缀，不需要选择媒体库。全量同步读取 115 全部可用操作事件；增量同步只需填写 Cron 表达式，由后台调度器定时从上次成功游标继续读取。视频生成 STRM，媒体图片与数据文件下载到本地输出目录。
@@ -54,9 +54,9 @@
 ```text
 浏览器 ───────▶ 6060  管理后台 / API
                         │
-                        ├─ 读取数据库 /app/config/strmbank.db 与 115 凭据 config/p115_account.json
+                        ├─ 读取数据库 /config/strmbank.db 与 115 凭据 config/p115_account.json
                         ├─ 调用 OpenList API、WebDAV PROPFIND 或 p115client 列目录
-                        └─ 写入 /app/media/**/*.strm
+                        └─ 写入 /media/**/*.strm
                                   │
 播放器 ───────▶ 读取 .strm ──▶ 媒体源地址（OpenList / WebDAV / 其它 HTTP 服务）
                      │
@@ -149,9 +149,9 @@ docker logs -f strmbank
 
 | 宿主目录 | 容器目录 | 权限 | 是否必需 | 用途与建议 |
 | --- | --- | --- | --- | --- |
-| `./config` | `/app/config` | 读写 | 必需 | SQLite 数据库（管理员、会话、媒体库配置、同步状态、网盘凭据、任务记录）以及 SQLite 的 WAL/SHM 文件。 |
-| `./media` | `/app/media` | 读写 | 必需 | 生成的 `.strm` 文件，以及媒体同步下载的图片与数据文件。媒体库输出目录和媒体同步目录都位于此根目录内，例如 `/app/media/Movies`、`/app/media/Sync`。**请勿只读挂载。** |
-| `./logo` | `/app/logo` | 读写 | 建议 | 后台上传的自定义 Logo 文件。不映射时升级容器后回到内置 Logo。 |
+| `./config` | `/config` | 读写 | 必需 | SQLite 数据库（管理员、会话、媒体库配置、同步状态、网盘凭据、任务记录）以及 SQLite 的 WAL/SHM 文件。 |
+| `./media` | `/media` | 读写 | 必需 | 生成的 `.strm` 文件，以及媒体同步下载的图片与数据文件。媒体库输出目录需位于此根目录内，例如 `/media/Movies`；媒体同步的本地媒体目录可选择容器内其他可写目录。**请勿只读挂载。** |
+| `./logo` | `/logo` | 读写 | 建议 | 后台上传的自定义 Logo 文件。不映射时升级容器后回到内置 Logo。 |
 
 **不需要额外映射的目录：**
 
@@ -161,7 +161,7 @@ docker logs -f strmbank
 
 ### 关于 PUID / PGID
 
-容器入口脚本会在需要时把 `/app/config`、`/app/media`、`/app/logo` 的属主调整为 `PUID:PGID`，再以该用户身份启动服务。Linux 常用 `1000:1000`，NAS 上可设成拥有数据目录的账号。
+容器入口脚本会在需要时把 `/config`、`/media`、`/logo` 的属主调整为 `PUID:PGID`，再以该用户身份启动服务。Linux 常用 `1000:1000`，NAS 上可设成拥有数据目录的账号。
 
 ## 添加第一个媒体库
 
@@ -179,7 +179,7 @@ docker logs -f strmbank
 | 来源用户名 | 可留空 | 填写后使用账号密码登录换取 API Token；留空则把「密码 / Token」当作 API Token。两者都留空时匿名访问公开接口。 |
 | 密码 / Token | 密码或 Token | 编辑媒体库时留空表示保持原凭据；可勾选「清除已保存的来源凭据」。 |
 | 链接模式 | 直链模式 / 播放网关 | 按需选择，可随时修改后重新生成。 |
-| STRM 输出目录 | `/app/media/Movies` | 需位于 `/app/media` 内，且不同媒体库使用不同目录。 |
+| STRM 输出目录 | `/media/Movies` | 需位于 `/media` 内，且不同媒体库使用不同目录。 |
 | 媒体源地址 | `http://192.168.1.10:5244/d/aliyun/Movies` | 播放器实际访问的 HTTP 目录地址。 |
 | 附加查询参数 | 可选，例如 `?sign=abc` | 拼接到最终媒体链接末尾。 |
 | 自动生成周期 | `360` | 单位分钟，`0` 表示只手动生成。首次保存后调度器会在后台自动执行一次。 |
@@ -204,7 +204,7 @@ docker logs -f strmbank
 | --- | --- | --- |
 | 来源类型 | 115 网盘 | 自动使用「账号登陆」中已登录的 115 账号。 |
 | 115 来源路径 | `/电影/科幻` | 115 网盘内要扫描的目录，从根目录开始的完整路径。 |
-| STRM 输出目录 | `/app/media/Movies` | 需位于 `/app/media` 内，且不同媒体库使用不同目录。 |
+| STRM 输出目录 | `/media/Movies` | 需位于 `/media` 内，且不同媒体库使用不同目录。 |
 | 自动生成周期 | `360` | 单位分钟，`0` 表示只手动生成。 |
 | 视频扩展名 | `.mp4,.mkv,.avi` | 逗号或空格分隔，开头的点可省略。 |
 | 排除规则 | `*sample*` | 每行一条通配符，匹配相对路径或文件名。 |
@@ -230,7 +230,7 @@ docker logs -f strmbank
 - 退出 115 账号会同时清空已保存的 115 凭据和媒体库中旧的 Cookies，重新扫码登录即可恢复扫描与播放。
 - 登录状态失效后，扫描任务会失败并给出原因，播放网关会返回 `502`；请到「账号登陆」重新扫码登录。
 - 二维码会话保存在内存中，有效期约 5 分钟；容器重启或二维码过期后需要重新生成。
-- 容器入口会把 `HOME` 指向 `/app/config/.p115-home`，确保 p115client 以非 root 用户运行时也能创建缓存目录；该目录不可写时会自动回退到临时目录。
+- 容器入口会把 `HOME` 指向 `/config/.p115-home`，确保 p115client 以非 root 用户运行时也能创建缓存目录；该目录不可写时会自动回退到临时目录。
 - 扫描使用 `p115client` 的 `iter_files(..., with_path=True)`，并发限制为 3、冷却 0.5 秒，降低 115 接口风控触发概率。大目录首次扫描需要一定时间，任务会在后台运行。
 - 115 网盘允许同目录存在重名文件；STRM 只能对应其中一个同名文件，影栈按扫描结果去重保留一个。
 - p115client 0.0.9.8.5.1 在 Python 3.12 下会引用 Python 3.13 新增的 `os.process_cpu_count`，项目已在 [app/__init__.py](app/__init__.py) 中提供兼容处理。
@@ -250,13 +250,13 @@ docker logs -f strmbank
 4. 点击「保存设置」，再点击「开始全量同步」；也可以直接点击「开始全量同步」，页面会先保存当前设置。
 5. 全量同步成功后切换到「增量同步」，填写 Cron 表达式并保存即可。后续由调度器自动执行，不需要重复点击。
 
-来源路径和本地媒体目录旁都提供「浏览」按钮：115 来源路径浏览当前 115 账号的网盘目录，本地媒体目录浏览 `/app/media` 下的文件夹。本地目录浏览从当前路径的上级目录开始，方便直接查看同级文件夹；容器路径 `/app/media/...` 会自动映射到媒体根目录。115 目录逐级按目录标识导航；填写的路径不存在或当前账号无权访问时，会自动打开 115 根目录继续选择。
+来源路径和本地媒体目录旁都提供「浏览」按钮：115 来源路径浏览当前 115 账号的网盘目录，本地媒体目录浏览容器内全部本地目录，默认从根目录 `/` 开始，可直接看到 `/media`、`/config`、`/logo` 等目录。115 目录逐级按目录标识导航；填写的路径不存在或当前账号无权访问时，会自动打开 115 根目录继续选择。
 
-目录弹窗会立即打开并显示加载状态。目录列表支持搜索，每批显示 200 个子文件夹，滚动到底部后可点击「显示更多」；已访问的目录和返回上级时使用页面会话缓存，避免重复请求。媒体根目录内的符号链接目录会正常显示，指向根目录外的符号链接不会列出，并会在空目录提示中说明。
+目录弹窗会立即打开并显示加载状态。目录列表支持搜索，每批显示 200 个子文件夹，滚动到底部后可点击「显示更多」；已访问的目录和返回上级时使用页面会话缓存，避免重复请求。目录里的符号链接目录会正常显示。
 
-本地目录浏览读取的是容器内的媒体根目录（默认 `/app/media`）。如果宿主机目录已经映射但弹窗仍显示空目录，请确认 `docker-compose.yml` 中媒体卷的目标路径为 `/app/media`；如果使用其他容器路径，请在 `.env` 中设置 `STRMBANK_MEDIA_ROOT` 为该路径。映射调整后重启容器，再点击目录弹窗中的「刷新」。弹窗会同时显示当前目录下的文件数量，便于区分目录为空和挂载路径不一致。
+本地目录浏览读取的是容器内文件系统。如果宿主机目录已经映射但 `/media` 仍为空，请确认 `docker-compose.yml` 中媒体卷的目标路径为 `/media`；如果使用其他容器路径，请在 `.env` 中设置 `STRMBANK_MEDIA_ROOT` 为该路径。映射调整后重启容器，再点击目录弹窗中的「刷新」。弹窗会同时显示当前目录下的文件数量，便于区分目录为空和挂载路径不一致。
 
-目录选择器只显示媒体根目录内的文件夹，用于选择 STRM 和媒体文件的输出位置；`/app/config`、`/app/logo`、日志等应用数据目录不会出现在候选中。
+媒体同步的「本地媒体目录」可以选择容器内任意可写本地目录；媒体库的「STRM 输出目录」仍要求位于 `/media`（`STRMBANK_MEDIA_ROOT`）内。
 
 三类后缀以标签形式管理，输入后缀后按回车或逗号添加，点击标签上的 × 移除。
 
@@ -281,7 +281,7 @@ docker logs -f strmbank
 | 来源服务地址 | `http://192.168.1.10:5244/dav` |
 | 来源路径 | `/Movies` |
 | 来源用户名 / 密码 | WebDAV 的 Basic Auth 账号密码；公开服务可都留空 |
-| STRM 输出目录 | `/app/media/Movies` |
+| STRM 输出目录 | `/media/Movies` |
 | 媒体源地址 | 与来源路径同层级的可播放 HTTP 地址，例如 `http://192.168.1.10:5244/d/aliyun/Movies` |
 
 WebDAV 需要支持 `PROPFIND`（大多数 OpenList WebDAV、Nextcloud、坚果云、群晖 WebDAV 等均支持）。HTTPS 地址需使用受系统信任的证书。
@@ -299,7 +299,7 @@ WebDAV 需要支持 `PROPFIND`（大多数 OpenList WebDAV、Nextcloud、坚果�
 网盘文件 `Movies/星际穿越 (2014)/星际穿越.2014.2160p.mkv` 会生成：
 
 ```text
-/app/media/Movies/星际穿越 (2014)/星际穿越.2014.2160p.strm
+/media/Movies/星际穿越 (2014)/星际穿越.2014.2160p.strm
 ```
 
 内容为一行编码后的 URL：
@@ -369,9 +369,9 @@ Location: http://192.168.1.10:5244/d/aliyun/Movies/...?sign=movies
 | `STRMBANK_HOST` | `0.0.0.0` | 服务监听地址。 |
 | `STRMBANK_WEB_PORT` | `6060` | 管理后台监听端口。使用自定义 compose 时同步修改端口映射。 |
 | `STRMBANK_GATEWAY_PORT` | `6086` | 播放网关监听端口。 |
-| `STRMBANK_CONFIG_DIR` | `/app/config` | 配置目录。 |
-| `STRMBANK_MEDIA_ROOT` | `/app/media` | STRM 输出根目录；媒体库输出目录必须位于此目录内。 |
-| `STRMBANK_LOGO_DIR` | `/app/logo` | Logo 文件目录。 |
+| `STRMBANK_CONFIG_DIR` | `/config` | 配置目录。 |
+| `STRMBANK_MEDIA_ROOT` | `/media` | 媒体根目录；媒体库输出目录必须位于此目录内，媒体同步的本地媒体目录可选择任意本地目录。 |
+| `STRMBANK_LOGO_DIR` | `/logo` | Logo 文件目录。 |
 | `STRMBANK_LOG_LEVEL` | `INFO` | 日志级别，可选 `DEBUG`、`INFO`、`WARNING`。 |
 
 > 管理员账号、媒体库配置与生成记录保存在 `config/strmbank.db`；115 登录凭据单独保存在 `config/p115_account.json`，两个文件都位于 `config` 目录。如需自行留存，停止容器后复制这两个文件即可。
@@ -398,6 +398,8 @@ docker compose up -d --build
 docker compose pull
 docker compose up -d
 ```
+
+> 容器内目录已统一为 `/config`、`/media`、`/logo`。使用旧版 `docker-compose.yml` 时，请把三个卷的目标路径从 `/app/config`、`/app/media`、`/app/logo` 改为 `/config`、`/media`、`/logo`，宿主机源目录保持不变。
 
 ## GitHub Actions 自动构建
 

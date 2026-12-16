@@ -6,18 +6,18 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     STRMBANK_HOST=0.0.0.0 \
     STRMBANK_WEB_PORT=6060 \
     STRMBANK_GATEWAY_PORT=6086 \
-    STRMBANK_CONFIG_DIR=/app/config \
-    STRMBANK_MEDIA_ROOT=/app/media \
-    STRMBANK_LOGO_DIR=/app/logo \
-    HOME=/app/config/.p115-home
+    STRMBANK_CONFIG_DIR=/config \
+    STRMBANK_MEDIA_ROOT=/media \
+    STRMBANK_LOGO_DIR=/logo \
+    HOME=/config/.p115-home
 
 WORKDIR /app
 
 RUN apk add --no-cache su-exec tzdata libstdc++ \
     && addgroup -S -g 1000 strmbank \
     && adduser -S -D -H -u 1000 -G strmbank strmbank \
-    && mkdir -p /app/config /app/media /app/logo /app/config/.p115-home \
-    && chown -R strmbank:strmbank /app/config /app/media /app/logo
+    && mkdir -p /config /media /logo /config/.p115-home \
+    && chown -R strmbank:strmbank /config /media /logo
 
 COPY requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r /app/requirements.txt
@@ -30,7 +30,7 @@ RUN mkdir -p /tmp/p115-smoke \
     && rm -rf /tmp/p115-smoke
 
 EXPOSE 6060 6086
-VOLUME ["/app/config", "/app/media", "/app/logo"]
+VOLUME ["/config", "/media", "/logo"]
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=12s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:6060/healthz', timeout=3)"

@@ -12,15 +12,17 @@ services:
       PUID: ${PUID:-1000}
       PGID: ${PGID:-1000}
       TZ: ${TZ:-Asia/Shanghai}
-      STRMBANK_MEDIA_ROOT: ${STRMBANK_MEDIA_ROOT:-/app/media}
+      STRMBANK_CONFIG_DIR: ${STRMBANK_CONFIG_DIR:-/config}
+      STRMBANK_MEDIA_ROOT: ${STRMBANK_MEDIA_ROOT:-/media}
+      STRMBANK_LOGO_DIR: ${STRMBANK_LOGO_DIR:-/logo}
       STRMBANK_ADMIN_USERNAME: ${STRMBANK_ADMIN_USERNAME:-admin}
       STRMBANK_ADMIN_PASSWORD: ${STRMBANK_ADMIN_PASSWORD:-}
       STRMBANK_GATEWAY_PUBLIC_URL: ${STRMBANK_GATEWAY_PUBLIC_URL:-}
       STRMBANK_COOKIE_SECURE: ${STRMBANK_COOKIE_SECURE:-false}
     volumes:
-      - ./config:/app/config
-      - ./media:/app/media
-      - ./logo:/app/logo
+      - ./config:/config
+      - ./media:/media
+      - ./logo:/logo
     healthcheck:
       test:
         - CMD
