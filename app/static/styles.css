@@ -4302,9 +4302,16 @@ html[data-theme="light"] .tag-chip {
 
 .dir-summary {
   flex: none;
+  max-width: 62%;
   color: var(--muted);
   font-size: 11.5px;
-  white-space: nowrap;
+  line-height: 1.45;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.dir-refresh {
+  flex: none;
 }
 
 .dir-row {

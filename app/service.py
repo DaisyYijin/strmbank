@@ -1165,22 +1165,43 @@ class AppService:
         if parent and current != media_root:
             current = current.parent
         directories: list[dict] = []
+        file_count = 0
+        blocked_links = 0
+        unreadable = 0
         try:
-            for child in current.iterdir():
-                if not child.is_dir() or child.is_symlink():
-                    continue
-                try:
-                    child.resolve().relative_to(media_root)
-                except (OSError, ValueError):
-                    continue
-                directories.append({"name": child.name, "path": str(child)})
+            with os.scandir(current) as entries:
+                for entry in entries:
+                    try:
+                        if not entry.is_dir(follow_symlinks=True):
+                            file_count += 1
+                            continue
+                    except OSError:
+                        unreadable += 1
+                        continue
+                    child = Path(entry.path)
+                    try:
+                        resolved = child.resolve(strict=False)
+                        resolved.relative_to(media_root)
+                    except OSError:
+                        unreadable += 1
+                        continue
+                    except ValueError:
+                        blocked_links += 1
+                        continue
+                    directories.append({"name": entry.name, "path": str(resolved)})
         except OSError as exc:
             raise ServiceError("目录读取失败，请检查目录权限") from exc
         directories.sort(key=lambda item: item["name"].lower())
         return {
             "path": str(current),
+            "media_root": str(media_root),
             "parent": None if current == media_root else str(current.parent),
             "directories": directories,
+            "entry_counts": {
+                "files": file_count,
+                "blocked_links": blocked_links,
+                "unreadable": unreadable,
+            },
         }
 
     def browse_p115_directories(self, path: str, cid: int | str | None = None) -> dict:

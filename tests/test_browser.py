@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -36,6 +37,8 @@ class DirectoryBrowserTests(unittest.TestCase):
         self.assertEqual(Path(root["path"]), self.media)
         self.assertIsNone(root["parent"])
         self.assertEqual([item["name"] for item in root["directories"]], ["Movies", "Series"])
+        self.assertEqual(root["media_root"], str(self.media))
+        self.assertEqual(root["entry_counts"]["files"], 1)
 
         child = self.service.browse_local_directories(str(self.media / "Movies"))
         self.assertEqual(Path(child["path"]), self.media / "Movies")
@@ -68,6 +71,23 @@ class DirectoryBrowserTests(unittest.TestCase):
         self.assertEqual(
             [item["name"] for item in parent["directories"]], ["SciFi"]
         )
+
+    @unittest.skipIf(os.name == "nt", "POSIX symlink semantics")
+    def test_local_browser_lists_symlinked_directories_inside_media_root(self) -> None:
+        (self.media / "Movies").mkdir()
+        outside = self.media.parent / "outside"
+        outside.mkdir()
+        (self.media / "LinkedMovies").symlink_to(
+            self.media / "Movies", target_is_directory=True
+        )
+        (self.media / "OutsideLink").symlink_to(
+            outside, target_is_directory=True
+        )
+        result = self.service.browse_local_directories("")
+        names = [item["name"] for item in result["directories"]]
+        self.assertIn("LinkedMovies", names)
+        self.assertNotIn("OutsideLink", names)
+        self.assertEqual(result["entry_counts"]["blocked_links"], 1)
 
     def test_p115_browser_lists_only_directories(self) -> None:
         client = object()

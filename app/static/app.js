@@ -1386,7 +1386,16 @@
     if (String(modal.filter || "").trim()) {
       return `匹配 ${filtered.length} / 共 ${all.length} 个子文件夹`;
     }
-    return `共 ${all.length} 个子文件夹`;
+    const counts = modal.entry_counts || {};
+    const parts = [`共 ${all.length} 个子文件夹`];
+    if (Number(counts.files) > 0) parts.push(`${Number(counts.files)} 个文件`);
+    if (Number(counts.blocked_links) > 0) {
+      parts.push(`${Number(counts.blocked_links)} 个软链接未显示`);
+    }
+    if (Number(counts.unreadable) > 0) {
+      parts.push(`${Number(counts.unreadable)} 个条目权限不足`);
+    }
+    return parts.join(" · ");
   }
 
   function directoryRowsHtml(modal) {
@@ -1398,11 +1407,34 @@
       : "";
     const directories = filteredDirectories(modal);
     if (!directories.length) {
-      return `${parentRow}<div class="dir-empty">${
-        String(modal.filter || "").trim()
-          ? "没有匹配的子文件夹"
-          : "此目录下没有子文件夹"
-      }</div>`;
+      const counts = modal.entry_counts || {};
+      let message;
+      if (String(modal.filter || "").trim()) {
+        message = "没有匹配的子文件夹";
+      } else if (Number(counts.files) > 0) {
+        message = `此目录下没有子文件夹（发现 ${Number(counts.files)} 个文件）`;
+      } else if (
+        modal.kind === "local" &&
+        !modal.parent &&
+        Number(counts.files) === 0 &&
+        Number(counts.blocked_links) === 0 &&
+        Number(counts.unreadable) === 0
+      ) {
+        message = `当前媒体根目录为空，请确认宿主机的媒体目录已映射到容器路径 ${modal.media_root || modal.path || "媒体根目录"}，映射后点「刷新」`;
+      } else {
+        message = "此目录下没有子文件夹";
+      }
+      if (!String(modal.filter || "").trim()) {
+        const extras = [];
+        if (Number(counts.blocked_links) > 0) {
+          extras.push(`${Number(counts.blocked_links)} 个软链接指向媒体根目录外，未显示`);
+        }
+        if (Number(counts.unreadable) > 0) {
+          extras.push(`${Number(counts.unreadable)} 个条目因权限不足未读取`);
+        }
+        if (extras.length) message += `；${extras.join("；")}`;
+      }
+      return `${parentRow}<div class="dir-empty">${esc(message)}</div>`;
     }
     const limit = Math.max(
       DIRECTORY_PAGE_SIZE,
@@ -1432,6 +1464,7 @@
         <div class="dir-toolbar">
           <input id="dir-filter" class="dir-filter" type="search" placeholder="搜索当前目录" value="${esc(modal.filter || "")}" autocomplete="off" ${loading ? "disabled" : ""}>
           <span class="dir-summary" id="dir-summary">${esc(directorySummaryText(modal))}</span>
+          <button class="btn btn-secondary btn-sm dir-refresh" type="button" data-action="browse-dir-refresh" ${loading ? "disabled" : ""}>${icon("refresh", 14)}刷新</button>
         </div>
         <div class="dir-list" id="dir-list">${directoryRowsHtml(modal)}</div>
       </div>
@@ -1460,6 +1493,48 @@
     modal.visibleCount =
       (Number(modal.visibleCount) || DIRECTORY_PAGE_SIZE) + DIRECTORY_PAGE_SIZE;
     updateDirectoryList({ keepScroll: true });
+  }
+
+  async function refreshDirectoryBrowser() {
+    const modal = state.modal;
+    if (!modal || modal.type !== "directory-browser" || modal.loading) return;
+    const targetPath = modal.path || "";
+    const targetCid =
+      modal.cid === undefined || modal.cid === null ? "" : String(modal.cid);
+    const token = ++directoryLoadToken;
+    directoryCache.clear();
+    state.modal = { ...modal, loading: true };
+    renderModal();
+    const params = new URLSearchParams();
+    params.set("path", targetPath);
+    if (modal.kind === "p115" && targetCid) params.set("cid", targetCid);
+    try {
+      const data = await api(`/api/browse/${modal.kind}?${params.toString()}`);
+      if (
+        token !== directoryLoadToken ||
+        !state.modal ||
+        state.modal.type !== "directory-browser" ||
+        state.modal.targetField !== modal.targetField
+      ) {
+        return;
+      }
+      setCachedDirectory(modal.kind, targetPath, targetCid, data);
+      state.modal = {
+        ...modal,
+        ...data,
+        loading: false,
+        stack: Array.isArray(modal.stack) ? modal.stack : [],
+        filter: "",
+        visibleCount: DIRECTORY_PAGE_SIZE,
+      };
+      renderModal();
+    } catch (error) {
+      if (token === directoryLoadToken) {
+        state.modal = { ...modal, loading: false };
+        renderModal();
+      }
+      showToast(error.message, "error");
+    }
   }
 
   function showDirectoryData(modal, data, { parent = false } = {}) {
@@ -3058,6 +3133,9 @@
         break;
       case "browse-dir-more":
         loadMoreDirectories();
+        break;
+      case "browse-dir-refresh":
+        await refreshDirectoryBrowser();
         break;
       case "choose-directory":
         chooseCurrentDirectory();
