@@ -438,6 +438,7 @@
     else if (state.modal.type === "run") inner = runModalHtml(state.modal.run);
     else if (state.modal.type === "confirm") inner = confirmModalHtml(state.modal);
     else if (state.modal.type === "p115-devices") inner = p115DevicesModalHtml(state.modal);
+    else if (state.modal.type === "directory-browser") inner = directoryBrowserModalHtml(state.modal);
     root.innerHTML = `<div class="modal-backdrop" data-action="backdrop-close">${inner}</div>`;
     document.body.classList.add("modal-open");
     if (state.modal.type === "library") updateLibrarySourceUi();
@@ -1234,40 +1235,125 @@
     </div>`;
   }
 
+  function extensionTokens(raw) {
+    return Array.from(
+      new Set(
+        String(raw || "")
+          .split(/[\s,;，；]+/)
+          .map((token) => token.trim().replace(/^\.+/, "").toLowerCase())
+          .filter(Boolean)
+      )
+    );
+  }
+
+  function tagChipHtml(token) {
+    return `<span class="tag-chip" data-value="${esc(token)}">${esc(token)}<button type="button" data-action="remove-tag" data-value="${esc(token)}" aria-label="移除 ${esc(token)}">${icon("x", 12)}</button></span>`;
+  }
+
+  function tagEditorHtml(name, label, raw) {
+    const tokens = extensionTokens(raw);
+    return `<div class="tag-editor" data-tag-editor="${esc(name)}">
+      <div class="tag-chips">
+        ${tokens.map(tagChipHtml).join("")}
+        <input class="tag-entry" type="text" placeholder="输入后缀后回车" aria-label="添加${esc(label)}" autocomplete="off" spellcheck="false">
+      </div>
+      <input type="hidden" name="${esc(name)}" value="${esc(tokens.map((token) => `.${token}`).join(","))}">
+    </div>`;
+  }
+
+  function normalizeTagToken(raw) {
+    const value = String(raw || "").trim().replace(/^\.+/, "").toLowerCase();
+    if (!value) return "";
+    return /^[a-z0-9]{1,12}$/.test(value) ? value : null;
+  }
+
+  function tagEditorTokens(editor) {
+    return Array.from(editor.querySelectorAll(".tag-chip")).map((chip) => chip.dataset.value || "");
+  }
+
+  function syncTagEditor(editor) {
+    const hidden = editor.querySelector('input[type="hidden"]');
+    if (hidden) {
+      hidden.value = tagEditorTokens(editor)
+        .filter(Boolean)
+        .map((token) => `.${token}`)
+        .join(",");
+    }
+  }
+
+  function addTagTokens(editor, raw) {
+    if (!editor) return;
+    const entry = editor.querySelector(".tag-entry");
+    const rawTokens = String(raw || "")
+      .split(/[\s,;，；]+/)
+      .filter(Boolean);
+    if (!rawTokens.length) {
+      if (entry) entry.value = "";
+      return;
+    }
+    const existing = tagEditorTokens(editor);
+    const invalid = [];
+    for (const rawToken of rawTokens) {
+      const token = normalizeTagToken(rawToken);
+      if (!token) {
+        invalid.push(rawToken);
+        continue;
+      }
+      if (existing.includes(token)) continue;
+      existing.push(token);
+      const holder = document.createElement("span");
+      holder.innerHTML = tagChipHtml(token);
+      const chip = holder.firstElementChild;
+      const chips = editor.querySelector(".tag-chips");
+      if (chips && chip) chips.insertBefore(chip, entry || null);
+    }
+    if (invalid.length) {
+      showToast(`文件后缀格式有误：${invalid.join("、")}`, "warning");
+    }
+    if (entry) entry.value = "";
+    syncTagEditor(editor);
+  }
+
   function syncConfigFormHtml(config, { running, p115Ready }) {
     const saveDisabled = running;
     const startDisabled = running || !p115Ready;
-    return `<form id="sync-config-form" novalidate onsubmit="return false">
+    return `<form id="sync-config-form" novalidate>
       <div class="form-error" id="sync-form-error" role="alert" hidden></div>
       <div class="form-stack">
         <div class="form-grid two">
           <div class="field">
             <label for="sync-source-path">115 来源路径</label>
-            <input id="sync-source-path" name="source_path" type="text" value="${esc(config.source_path || "/")}" placeholder="/电影" spellcheck="false" autocomplete="off">
+            <div class="path-input-row">
+              <input id="sync-source-path" name="source_path" type="text" value="${esc(config.source_path || "/")}" placeholder="/电影" spellcheck="false" autocomplete="off">
+              <button class="btn btn-secondary path-browse-btn" type="button" data-action="browse-directory" data-kind="p115" data-target="sync-source-path">${icon("folder", 15)}<span>浏览</span></button>
+            </div>
             <span class="help">填写 115 网盘内要同步的目录，从根目录开始的完整路径；根目录填 <code>/</code>。</span>
           </div>
           <div class="field">
             <label for="sync-output-dir">本地媒体目录</label>
-            <input id="sync-output-dir" name="output_dir" type="text" value="${esc(config.output_dir || "")}" placeholder="/app/media/Sync" spellcheck="false" autocomplete="off">
+            <div class="path-input-row">
+              <input id="sync-output-dir" name="output_dir" type="text" value="${esc(config.output_dir || "")}" placeholder="/app/media/Sync" spellcheck="false" autocomplete="off">
+              <button class="btn btn-secondary path-browse-btn" type="button" data-action="browse-directory" data-kind="local" data-target="sync-output-dir">${icon("folder", 15)}<span>浏览</span></button>
+            </div>
             <span class="help">需位于媒体根目录内，例如 <code>/app/media/Sync</code>；同步的 STRM 与媒体文件会写到这里。</span>
           </div>
         </div>
         <div class="form-grid two">
           <div class="field">
-            <label for="sync-video-ext">视频文件后缀</label>
-            <input id="sync-video-ext" name="extensions" type="text" value="${esc(config.extensions || "")}" spellcheck="false" autocomplete="off">
-            <span class="help">匹配的视频生成 <code>.strm</code>；用逗号或空格分隔，开头的点可省略。</span>
+            <label>视频文件后缀</label>
+            ${tagEditorHtml("extensions", "视频文件后缀", config.extensions || "")}
+            <span class="help">输入后缀后按回车添加，点 × 移除；匹配的视频生成 <code>.strm</code>。</span>
           </div>
           <div class="field">
-            <label for="sync-image-ext">媒体图片后缀</label>
-            <input id="sync-image-ext" name="image_extensions" type="text" value="${esc(config.image_extensions || "")}" placeholder=".jpg,.jpeg,.png,.webp,.gif" spellcheck="false" autocomplete="off">
-            <span class="help">媒体同步时下载到本地媒体目录；留空表示不同步图片。</span>
+            <label>媒体图片后缀</label>
+            ${tagEditorHtml("image_extensions", "媒体图片后缀", config.image_extensions || "")}
+            <span class="help">输入后缀后按回车添加，点 × 移除；留空表示不同步图片。</span>
           </div>
         </div>
         <div class="field">
-          <label for="sync-data-ext">数据文件后缀</label>
-          <input id="sync-data-ext" name="data_extensions" type="text" value="${esc(config.data_extensions || "")}" placeholder=".nfo,.srt,.ass" spellcheck="false" autocomplete="off">
-          <span class="help">字幕、NFO 等数据文件在媒体同步时下载到本地；留空表示不同步数据文件。三类后缀请保持互不重复。</span>
+          <label>数据文件后缀</label>
+          ${tagEditorHtml("data_extensions", "数据文件后缀", config.data_extensions || "")}
+          <span class="help">输入后缀后按回车添加，点 × 移除；字幕、NFO 等数据文件在媒体同步时下载到本地，留空表示不同步数据文件。三类后缀请保持互不重复。</span>
         </div>
         <div class="sync-form-actions">
           <button class="btn btn-secondary" type="button" data-action="save-sync-config" ${saveDisabled ? "disabled" : ""}>${icon("save", 16)}保存设置</button>
@@ -1286,6 +1372,91 @@
       <div><span>媒体图片后缀</span><code title="${esc(config.image_extensions || "")}">${esc(config.image_extensions || "未设置")}</code></div>
       <div><span>数据文件后缀</span><code title="${esc(config.data_extensions || "")}">${esc(config.data_extensions || "未设置")}</code></div>
     </div>`;
+  }
+
+  function directoryBrowserModalHtml(modal) {
+    const isP115 = modal.kind === "p115";
+    const directories = modal.directories || [];
+    const parentRow = modal.parent
+      ? `<button type="button" class="dir-row dir-row-parent" data-action="browse-dir-open" data-path="${esc(modal.parent)}">${icon("arrowRight", 16, "dir-back-icon")}<span class="dir-name">返回上级</span></button>`
+      : "";
+    const rows = directories
+      .map(
+        (directory) =>
+          `<button type="button" class="dir-row" data-action="browse-dir-open" data-path="${esc(directory.path)}">${icon("folder", 16)}<span class="dir-name">${esc(directory.name)}</span>${icon("chevronRight", 14)}</button>`
+      )
+      .join("");
+    return `<div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      ${modalHeader(isP115 ? "115 DIRECTORIES" : "LOCAL DIRECTORIES", isP115 ? "浏览 115 目录" : "浏览本地媒体目录", "点击文件夹进入子目录，选择当前目录作为设置值")}
+      <div class="modal-body">
+        <div class="dir-current"><span>当前目录</span><code>${esc(modal.path || "/")}</code></div>
+        <div class="dir-list">${parentRow}${rows || '<div class="dir-empty">此目录下没有子文件夹</div>'}</div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" type="button" data-action="close-modal">取消</button>
+        <button class="btn btn-primary" type="button" data-action="choose-directory" data-autofocus>${icon("check", 16)}选择当前目录</button>
+      </div>
+    </div>`;
+  }
+
+  async function openDirectoryBrowser(button) {
+    const kind = button.dataset.kind === "p115" ? "p115" : "local";
+    const targetField = button.dataset.target || "";
+    const input = document.getElementById(targetField);
+    if (!input) return;
+    const initial = input.value.trim();
+    setButtonBusy(button, true, "加载中…");
+    try {
+      let data;
+      try {
+        data = await api(`/api/browse/${kind}?path=${encodeURIComponent(initial)}`);
+      } catch (firstError) {
+        if (kind === "p115" && initial && initial !== "/") {
+          data = await api("/api/browse/p115?path=%2F");
+          showToast("原 115 路径不可用，已打开 115 根目录", "warning");
+        } else if (kind === "local") {
+          data = await api("/api/browse/local?path=");
+          showToast("原目录不可用，已打开媒体根目录", "warning");
+        } else {
+          throw firstError;
+        }
+      }
+      openModal({ type: "directory-browser", kind, targetField, ...data });
+    } catch (error) {
+      showToast(error.message, "error");
+    } finally {
+      if (document.body.contains(button)) setButtonBusy(button, false);
+    }
+  }
+
+  async function browseDirectoryTo(path) {
+    const modal = state.modal;
+    if (!modal || modal.type !== "directory-browser") return;
+    try {
+      const data = await api(`/api/browse/${modal.kind}?path=${encodeURIComponent(path)}`);
+      if (
+        !state.modal ||
+        state.modal.type !== "directory-browser" ||
+        state.modal.targetField !== modal.targetField
+      ) {
+        return;
+      }
+      state.modal = { ...state.modal, ...data };
+      renderModal();
+    } catch (error) {
+      showToast(error.message, "error");
+    }
+  }
+
+  function chooseCurrentDirectory() {
+    const modal = state.modal;
+    if (!modal || modal.type !== "directory-browser") return;
+    const input = document.getElementById(modal.targetField);
+    if (input) {
+      input.value = modal.path || "";
+      input.focus();
+    }
+    closeModal();
   }
 
   function syncViewHtml() {
@@ -1377,6 +1548,10 @@
       errorEl.textContent = "";
       errorEl.hidden = true;
     }
+    form.querySelectorAll(".tag-editor").forEach((editor) => {
+      const entry = editor.querySelector(".tag-entry");
+      if (entry && entry.value.trim()) addTagTokens(editor, entry.value);
+    });
     const payload = {
       source_path: form.elements.source_path.value.trim(),
       output_dir: form.elements.output_dir.value.trim(),
@@ -2475,6 +2650,26 @@
       case "start-sync-run":
         await startSyncRun(actionEl);
         break;
+      case "remove-tag": {
+        const editor = actionEl.closest(".tag-editor");
+        const chip = actionEl.closest(".tag-chip");
+        if (editor && chip) {
+          chip.remove();
+          syncTagEditor(editor);
+          const entry = editor.querySelector(".tag-entry");
+          if (entry) entry.focus();
+        }
+        break;
+      }
+      case "browse-directory":
+        await openDirectoryBrowser(actionEl);
+        break;
+      case "browse-dir-open":
+        await browseDirectoryTo(actionEl.dataset.path || "");
+        break;
+      case "choose-directory":
+        chooseCurrentDirectory();
+        break;
       case "edit-library":
         openLibraryEdit(Number(actionEl.dataset.id));
         break;
@@ -2551,9 +2746,28 @@
 
   document.addEventListener("input", (event) => {
     const target = event.target;
+    if (target instanceof HTMLInputElement && target.classList.contains("tag-entry")) {
+      if (/[\s,;，；]/.test(target.value)) {
+        const editor = target.closest(".tag-editor");
+        if (editor) addTagTokens(editor, target.value);
+      }
+      return;
+    }
     if (target instanceof HTMLInputElement && target.id === "library-search") {
       state.librarySearch = target.value;
       refreshLibraryResultsDom();
+    }
+  });
+
+  document.addEventListener("focusout", (event) => {
+    const target = event.target;
+    if (
+      target instanceof HTMLInputElement &&
+      target.classList.contains("tag-entry") &&
+      target.value.trim()
+    ) {
+      const editor = target.closest(".tag-editor");
+      if (editor) addTagTokens(editor, target.value);
     }
   });
 
@@ -2575,6 +2789,27 @@
   });
 
   document.addEventListener("keydown", (event) => {
+    const tagEntry =
+      event.target instanceof HTMLElement ? event.target.closest(".tag-entry") : null;
+    if (tagEntry) {
+      const key = event.key;
+      if (["Enter", ",", "，", ";", "；", " "].includes(key)) {
+        event.preventDefault();
+        const editor = tagEntry.closest(".tag-editor");
+        if (editor) addTagTokens(editor, tagEntry.value);
+        return;
+      }
+      if (key === "Backspace" && !tagEntry.value) {
+        const editor = tagEntry.closest(".tag-editor");
+        const chips = editor ? editor.querySelectorAll(".tag-chip") : [];
+        if (chips.length) {
+          event.preventDefault();
+          chips[chips.length - 1].remove();
+          syncTagEditor(editor);
+        }
+        return;
+      }
+    }
     if (!state.modal) return;
     if (event.key === "Escape") {
       event.preventDefault();

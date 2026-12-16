@@ -195,6 +195,50 @@ class P115ServiceSyncTests(unittest.TestCase):
                 }
             )
 
+    def test_reordering_suffixes_keeps_state_while_changing_set_resets_it(self) -> None:
+        with self.service.db() as conn:
+            conn.execute(
+                "INSERT INTO media_sync_state (id, full_last_at, full_last_status, "
+                "full_ok_at, updated_at) VALUES (1, ?, 'success', ?, ?)",
+                ("2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"),
+            )
+            conn.execute(
+                "INSERT INTO media_sync_entries (file_id, source_rel, output_rel, kind, "
+                "pickcode, sha1, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    "v1",
+                    "movie.mp4",
+                    "movie.strm",
+                    "video",
+                    "pick",
+                    "sha",
+                    "2026-01-01T00:00:00Z",
+                ),
+            )
+        same_set = self.service.update_sync_config(
+            {
+                "source_path": "/电影",
+                "output_dir": str(self.config.media_root / "Sync"),
+                "extensions": ".mkv,.mp4",
+                "image_extensions": ".jpg",
+                "data_extensions": ".nfo",
+            }
+        )
+        self.assertIsNotNone(same_set["state"]["full_ok_at"])
+        self.assertEqual(same_set["state"]["entries"]["video"], 1)
+
+        changed_set = self.service.update_sync_config(
+            {
+                "source_path": "/电影",
+                "output_dir": str(self.config.media_root / "Sync"),
+                "extensions": ".mkv,.mp4,.avi",
+                "image_extensions": ".jpg",
+                "data_extensions": ".nfo",
+            }
+        )
+        self.assertIsNone(changed_set["state"]["full_ok_at"])
+        self.assertEqual(changed_set["state"]["entries"]["total"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -409,6 +409,70 @@ def _new_p115_client(cookies: str):
         raise SourceError(f"115 客户端初始化失败：{_p115_error(exc)}") from exc
 
 
+def _load_p115_browse_tools():
+    try:
+        prepare_p115client()
+        from p115client.tool import get_id, iterdir
+    except Exception as exc:  # noqa: BLE001
+        raise SourceError(f"115 目录浏览组件加载失败：{_p115_error(exc)}") from exc
+    return get_id, iterdir
+
+
+def browse_p115_directories(cookies: str, path: str = "/") -> dict:
+    cookies = str(cookies or "").strip()
+    if not cookies:
+        raise SourceError("请先在左侧「账号登陆」中登录 115 账号")
+    current = normalize_source_path(path)
+    get_id, iterdir = _load_p115_browse_tools()
+    client = _new_p115_client(cookies)
+    if current == "/":
+        cid = 0
+    else:
+        try:
+            cid = int(get_id(client, path=current, ensure_file=False))
+        except Exception as exc:  # noqa: BLE001
+            raise SourceError(
+                f"115 目录不存在或当前 Cookies 无权访问：{current}"
+            ) from exc
+        if cid <= 0:
+            raise SourceError(f"115 目录不存在：{current}")
+
+    directories: list[dict] = []
+    seen: set[str] = set()
+    iterator = None
+    try:
+        iterator = iterdir(
+            client,
+            cid,
+            show_dir=1,
+            page_size=1000,
+            cooldown=0.2,
+            escape=None,
+        )
+        for attr in iterator:
+            if not isinstance(attr, dict) or not attr.get("is_dir"):
+                continue
+            name = str(attr.get("name") or "").strip()
+            if not name:
+                continue
+            child = posixpath.join(current, name)
+            if child in seen:
+                continue
+            seen.add(child)
+            directories.append({"name": name, "path": child})
+    except Exception as exc:  # noqa: BLE001
+        raise SourceError(f"115 目录读取失败：{_p115_error(exc)}") from exc
+    finally:
+        if iterator is not None:
+            try:
+                iterator.close()
+            except Exception:  # noqa: BLE001
+                pass
+    directories.sort(key=lambda item: item["name"].lower())
+    parent = None if current == "/" else (posixpath.dirname(current) or "/")
+    return {"path": current, "parent": parent, "directories": directories}
+
+
 def list_p115_entries(library: dict) -> list[dict]:
     cookies = str(library.get("source_password") or "").strip()
     if not cookies:

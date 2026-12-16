@@ -422,6 +422,10 @@ class WebHandler(BaseHTTPRequestHandler):
             return allow({"POST": WebHandler._api_sync_run})
         if path == "/api/sync":
             return allow({"GET": WebHandler._api_sync})
+        if path == "/api/browse/local":
+            return allow({"GET": WebHandler._api_browse_local})
+        if path == "/api/browse/p115":
+            return allow({"GET": WebHandler._api_browse_p115})
         if path == "/api/runs":
             return allow({"GET": WebHandler._api_runs})
         if re.fullmatch(r"/api/runs/\d+", path):
@@ -538,6 +542,16 @@ class WebHandler(BaseHTTPRequestHandler):
 
     def _api_sync(self, service, session, token, method, path, query) -> None:
         self._send_json(200, service.sync_overview())
+
+    def _api_browse_local(self, service, session, token, method, path, query) -> None:
+        params = urllib.parse.parse_qs(query)
+        path_value = (params.get("path") or [""])[0]
+        self._send_json(200, service.browse_local_directories(path_value))
+
+    def _api_browse_p115(self, service, session, token, method, path, query) -> None:
+        params = urllib.parse.parse_qs(query)
+        path_value = (params.get("path") or [""])[0]
+        self._send_json(200, service.browse_p115_directories(path_value))
 
     def _api_runs(self, service, session, token, method, path, query) -> None:
         params = urllib.parse.parse_qs(query)

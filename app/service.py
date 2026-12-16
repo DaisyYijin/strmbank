@@ -17,6 +17,7 @@ from pathlib import Path
 from . import p115_auth, p115_store, p115_sync
 from .cloud import (
     SourceError,
+    browse_p115_directories as browse_p115_directories_in_cloud,
     list_source_entries,
     normalize_source_path,
     validate_source_settings,
@@ -1130,6 +1131,56 @@ class AppService:
             conn.execute("DELETE FROM libraries WHERE id = ?", (library_id,))
 
     # ------------------------------------------------------------------ media sync
+    def browse_local_directories(self, path: str) -> dict:
+        media_root = self.config.media_root.resolve()
+        raw = str(path or "").strip()
+        candidate = Path(raw) if raw else media_root
+        if not candidate.is_absolute():
+            candidate = media_root / candidate
+        try:
+            resolved = candidate.resolve(strict=False)
+        except OSError as exc:
+            raise ServiceError("目录路径格式有误") from exc
+        try:
+            resolved.relative_to(media_root)
+        except ValueError as exc:
+            raise ServiceError("请选择媒体根目录内的文件夹") from exc
+        current = resolved
+        while not current.is_dir():
+            if current == media_root or current.parent == current:
+                current = media_root
+                break
+            current = current.parent
+        directories: list[dict] = []
+        try:
+            for child in current.iterdir():
+                if not child.is_dir() or child.is_symlink():
+                    continue
+                try:
+                    child.resolve().relative_to(media_root)
+                except (OSError, ValueError):
+                    continue
+                directories.append({"name": child.name, "path": str(child)})
+        except OSError as exc:
+            raise ServiceError("目录读取失败，请检查目录权限") from exc
+        directories.sort(key=lambda item: item["name"].lower())
+        return {
+            "path": str(current),
+            "parent": None if current == media_root else str(current.parent),
+            "directories": directories,
+        }
+
+    def browse_p115_directories(self, path: str) -> dict:
+        cookies = self.p115_cookies()
+        if not cookies:
+            raise ServiceError(
+                "请先在左侧「账号登陆」中登录 115 账号", 409, "p115_not_logged_in"
+            )
+        try:
+            return browse_p115_directories_in_cloud(cookies, path)
+        except SourceError as exc:
+            raise ServiceError(str(exc), 502, "p115_browse_failed") from exc
+
     @staticmethod
     def _write_sync_state(conn: sqlite3.Connection, state: dict) -> None:
         keys = (
@@ -1279,16 +1330,19 @@ class AppService:
                     "SELECT source_path, output_dir, extensions, image_extensions, "
                     "data_extensions FROM media_sync_config WHERE id = 1"
                 ).fetchone()
-                changed = existing is None or any(
-                    str(existing[key]) != str(data[key])
-                    for key in (
-                        "source_path",
-                        "output_dir",
-                        "extensions",
-                        "image_extensions",
-                        "data_extensions",
+                changed = existing is None
+                if existing is not None:
+                    changed = (
+                        str(existing["source_path"]) != str(data["source_path"])
+                        or str(existing["output_dir"]) != str(data["output_dir"])
                     )
-                )
+                    if not changed:
+                        for key in ("extensions", "image_extensions", "data_extensions"):
+                            if parse_extensions(existing[key] or "") != parse_extensions(
+                                data[key] or ""
+                            ):
+                                changed = True
+                                break
                 conn.execute(
                     "INSERT INTO media_sync_config (id, source_path, output_dir, "
                     "extensions, image_extensions, data_extensions, updated_at) "
