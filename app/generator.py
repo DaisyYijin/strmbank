@@ -203,6 +203,7 @@ def generate_library(
     gateway_public_url: str,
     previous_artifacts: list[str],
     dry_run: bool = False,
+    pickcodes: dict[str, str] | None = None,
 ) -> dict:
     output_dir = resolve_under(config.media_root, library["output_dir"], "STRM 输出目录")
     if output_dir.exists() and not output_dir.is_dir():
@@ -278,6 +279,7 @@ def generate_library(
         "output_dir": str(output_dir),
     }
     previous = set(previous_artifacts)
+    pickcode_map = pickcodes or {}
 
     if dry_run:
         for output_rel, source_rel in planned.items():
@@ -321,6 +323,7 @@ def generate_library(
         try:
             target = safe_target(output_dir, output_rel)
             url = make_url(source_rel)
+            pickcode = pickcode_map.get(source_rel, "")
             expected = (url + "\n").encode("utf-8")
             was_known = output_rel in previous
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -339,13 +342,19 @@ def generate_library(
                                 "rel_path": output_rel,
                                 "source_rel": source_rel,
                                 "url": url,
+                                "pickcode": pickcode,
                             }
                         )
                 elif overwrite:
                     _atomic_write(target, expected)
                     result["updated"] += 1
                     produced.append(
-                        {"rel_path": output_rel, "source_rel": source_rel, "url": url}
+                        {
+                            "rel_path": output_rel,
+                            "source_rel": source_rel,
+                            "url": url,
+                            "pickcode": pickcode,
+                        }
                     )
                 else:
                     result["skipped"] += 1
@@ -355,13 +364,19 @@ def generate_library(
                                 "rel_path": output_rel,
                                 "source_rel": source_rel,
                                 "url": url,
+                                "pickcode": pickcode,
                             }
                         )
             else:
                 _atomic_write(target, expected)
                 result["created"] += 1
                 produced.append(
-                    {"rel_path": output_rel, "source_rel": source_rel, "url": url}
+                    {
+                        "rel_path": output_rel,
+                        "source_rel": source_rel,
+                        "url": url,
+                        "pickcode": pickcode,
+                    }
                 )
         except Exception as exc:  # noqa: BLE001 - reported per file
             result["failed"] += 1

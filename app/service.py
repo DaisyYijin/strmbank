@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .cloud import SourceError, list_source_files, validate_source_settings
+from .cloud import SourceError, list_source_entries, validate_source_settings
 from .config import Config
 from .db import connect, init_db, parse_utc, utc_in, utc_now
 from .generator import (
@@ -508,8 +508,12 @@ class AppService:
                 field("source_path", "/"),
             )
             output_dir = resolve_under(self.config.media_root, field("output_dir"), "STRM 输出目录")
-            base_url = normalize_http_url(field("base_url"), "媒体源地址")
-            query_string = normalize_query(field("query_string", ""))
+            if source_type == "p115":
+                base_url = ""
+                query_string = ""
+            else:
+                base_url = normalize_http_url(field("base_url"), "媒体源地址")
+                query_string = normalize_query(field("query_string", ""))
             extensions = normalize_extensions(field("extensions", DEFAULT_EXTENSIONS))
             patterns = normalize_patterns(field("exclude_patterns", ""))
         except (GenerationError, SourceError) as exc:
@@ -532,19 +536,35 @@ class AppService:
         clear_secret = payload.get("clear_source_password", False)
         if not isinstance(clear_secret, bool):
             raise ServiceError("clear_source_password 需为布尔值")
+        type_changed = existing is not None and existing.get("source_type") != source_type
         if existing is None:
             source_password = secret_raw
+        elif type_changed:
+            source_password = "" if clear_secret else secret_raw
         elif clear_secret:
             source_password = ""
         elif secret_raw:
             source_password = secret_raw
         else:
             source_password = str(existing.get("source_password") or "")
-        if len(source_password) > 512:
-            raise ServiceError("来源密码请控制在 512 个字符以内")
+        max_secret_length = 8192 if source_type == "p115" else 512
+        if len(source_password) > max_secret_length:
+            raise ServiceError(
+                "115 Cookies 过长，请控制在 8192 个字符以内"
+                if source_type == "p115"
+                else "来源密码请控制在 512 个字符以内"
+            )
 
         url_mode = field("url_mode", "direct")
-        if url_mode not in {"direct", "gateway"}:
+        if source_type == "p115":
+            source_url = ""
+            source_username = ""
+            query_string = ""
+            url_mode = "gateway"
+            source_password = " ".join(source_password.split())
+            if not source_password:
+                raise ServiceError("请填写 115 Cookies")
+        elif url_mode not in {"direct", "gateway"}:
             raise ServiceError("链接模式有误")
 
         flags: dict[str, bool] = {}
@@ -788,7 +808,13 @@ class AppService:
                 ]
                 gateway_public_url = _meta(conn).get("gateway_public_url", "")
 
-            discovered = list_source_files(library)
+            entries = list_source_entries(library)
+            discovered = [entry["path"] for entry in entries]
+            pickcodes = {
+                entry["path"]: entry["pickcode"]
+                for entry in entries
+                if entry.get("pickcode")
+            }
             result = generate_library(
                 self.config,
                 library,
@@ -796,6 +822,7 @@ class AppService:
                 gateway_public_url,
                 previous,
                 dry_run=dry_run,
+                pickcodes=pickcodes,
             )
             status = "success"
             if result["failed"] > 0:
@@ -838,16 +865,18 @@ class AppService:
                     for artifact in result["artifacts"]:
                         conn.execute(
                             "INSERT INTO artifacts (library_id, output_dir, rel_path, source_rel, "
-                            "url, generated_at) VALUES (?, ?, ?, ?, ?, ?) "
+                            "url, pickcode, generated_at) VALUES (?, ?, ?, ?, ?, ?, ?) "
                             "ON CONFLICT(library_id, rel_path) DO UPDATE SET "
                             "output_dir = excluded.output_dir, source_rel = excluded.source_rel, "
-                            "url = excluded.url, generated_at = excluded.generated_at",
+                            "url = excluded.url, pickcode = excluded.pickcode, "
+                            "generated_at = excluded.generated_at",
                             (
                                 library_id,
                                 result["output_dir"],
                                 artifact["rel_path"],
                                 artifact["source_rel"],
                                 artifact["url"],
+                                artifact.get("pickcode", ""),
                                 now,
                             ),
                         )

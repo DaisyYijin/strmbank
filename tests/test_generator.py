@@ -52,6 +52,7 @@ class GeneratorTests(unittest.TestCase):
         previous: list[str] | None = None,
         dry_run: bool = False,
         gateway: str = "http://gateway.local:6086",
+        pickcodes: dict[str, str] | None = None,
     ) -> dict:
         return generate_library(
             self.config,
@@ -60,6 +61,7 @@ class GeneratorTests(unittest.TestCase):
             gateway,
             previous or [],
             dry_run=dry_run,
+            pickcodes=pickcodes,
         )
 
     # ------------------------------------------------------------------ tests
@@ -233,6 +235,24 @@ class GeneratorTests(unittest.TestCase):
         outside.mkdir()
         with self.assertRaises(GenerationError):
             self.run_generation(["A.mp4"], self.library(output_dir=str(outside)))
+
+    def test_pickcodes_are_attached_to_gateway_artifacts(self) -> None:
+        library = self.library(
+            url_mode="gateway",
+            id=5,
+            base_url="",
+            extensions=".mp4",
+        )
+        result = self.run_generation(
+            ["A.mp4"],
+            library,
+            pickcodes={"A.mp4": "pc-a-115"},
+        )
+        self.assertEqual(result["artifacts"][0]["pickcode"], "pc-a-115")
+        self.assertEqual(
+            result["artifacts"][0]["url"],
+            "http://gateway.local:6086/p/5/A.mp4",
+        )
 
     def test_validation_helpers(self) -> None:
         self.assertEqual(normalize_extensions("MP4, .mkv;mp4"), ".mp4,.mkv")

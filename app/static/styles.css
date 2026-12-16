@@ -887,6 +887,10 @@ code.inline {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
+.form-grid.single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .form-grid.three {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
@@ -937,6 +941,10 @@ code.inline {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
+}
+
+.mode-options.three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .mode-option {
@@ -2932,6 +2940,10 @@ code.inline {
   }
 
   .mode-options {
+    grid-template-columns: 1fr;
+  }
+
+  .mode-options.three {
     grid-template-columns: 1fr;
   }
 

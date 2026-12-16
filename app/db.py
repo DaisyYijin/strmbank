@@ -28,7 +28,8 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE TABLE IF NOT EXISTS libraries (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
-    source_type TEXT NOT NULL DEFAULT 'openlist' CHECK (source_type IN ('openlist', 'webdav')),
+    source_type TEXT NOT NULL DEFAULT 'openlist'
+        CHECK (source_type IN ('openlist', 'webdav', 'p115')),
     source_url TEXT NOT NULL DEFAULT '',
     source_path TEXT NOT NULL DEFAULT '/',
     source_username TEXT NOT NULL DEFAULT '',
@@ -76,6 +77,7 @@ CREATE TABLE IF NOT EXISTS artifacts (
     rel_path TEXT NOT NULL,
     source_rel TEXT NOT NULL,
     url TEXT NOT NULL,
+    pickcode TEXT NOT NULL DEFAULT '',
     generated_at TEXT NOT NULL,
     PRIMARY KEY (library_id, rel_path)
 );
@@ -121,7 +123,7 @@ def init_db(db_path: str | Path) -> None:
         conn.execute("PRAGMA journal_mode = WAL")
         conn.execute("PRAGMA synchronous = NORMAL")
         conn.executescript(SCHEMA)
-        conn.execute("PRAGMA user_version = 2")
+        conn.execute("PRAGMA user_version = 3")
         conn.commit()
     finally:
         conn.close()

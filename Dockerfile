@@ -12,11 +12,14 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-RUN apk add --no-cache su-exec tzdata \
+RUN apk add --no-cache su-exec tzdata libstdc++ \
     && addgroup -S -g 1000 strmbank \
     && adduser -S -D -H -u 1000 -G strmbank strmbank \
     && mkdir -p /app/config /app/media /app/logo \
     && chown -R strmbank:strmbank /app/config /app/media /app/logo
+
+COPY requirements.txt /app/requirements.txt
+RUN pip install --no-cache-dir -r /app/requirements.txt
 
 COPY --chown=strmbank:strmbank app /app/app
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh

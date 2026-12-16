@@ -7,6 +7,7 @@ import re
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from .cloud import SourceError, resolve_p115_download_url
 from .config import Config
 from .generator import GenerationError, normalize_http_url, normalize_query, parse_extensions
 from .service import AppService
@@ -118,19 +119,29 @@ class GatewayHandler(BaseHTTPRequestHandler):
         try:
             with self.server.service.db() as conn:
                 row = conn.execute(
-                    "SELECT base_url, query_string, extensions, enabled FROM libraries WHERE id = ?",
+                    "SELECT base_url, query_string, extensions, enabled, source_type, "
+                    "source_password FROM libraries WHERE id = ?",
                     (library_id,),
                 ).fetchone()
-            if not row or not row["enabled"]:
-                self._text(404, "媒体库未启用或已删除")
-                return
-            extension = posixpath.splitext(rel_path)[1].lower()
-            if extension not in parse_extensions(row["extensions"]):
-                self._text(403, "该文件类型未加入此媒体库")
-                return
-            base_url = normalize_http_url(row["base_url"], "媒体源地址")
-            query = normalize_query(row["query_string"])
-            location = base_url + "/" + urllib.parse.quote(rel_path, safe="/") + query
+                if not row or not row["enabled"]:
+                    self._text(404, "媒体库未启用或已删除")
+                    return
+                extension = posixpath.splitext(rel_path)[1].lower()
+                if extension not in parse_extensions(row["extensions"]):
+                    self._text(403, "该文件类型未加入此媒体库")
+                    return
+                if row["source_type"] == "p115":
+                    artifact = conn.execute(
+                        "SELECT pickcode FROM artifacts WHERE library_id = ? AND source_rel = ? "
+                        "ORDER BY generated_at DESC LIMIT 1",
+                        (library_id, rel_path),
+                    ).fetchone()
+                    pickcode = artifact["pickcode"] if artifact else ""
+                else:
+                    pickcode = ""
+                    base_url = normalize_http_url(row["base_url"], "媒体源地址")
+                    query = normalize_query(row["query_string"])
+                    location = base_url + "/" + urllib.parse.quote(rel_path, safe="/") + query
         except (GenerationError, ValueError):
             self._text(404, "媒体库配置有误")
             return
@@ -138,6 +149,21 @@ class GatewayHandler(BaseHTTPRequestHandler):
             logger.exception("网关跳转处理异常")
             self._text(500, "网关暂时不可用")
             return
+
+        if row["source_type"] == "p115":
+            if not pickcode:
+                self._text(404, "该 STRM 尚未关联 115 文件，请重新生成媒体库")
+                return
+            try:
+                location = resolve_p115_download_url(
+                    {"source_password": row["source_password"]},
+                    pickcode,
+                    self.headers.get("User-Agent") or "",
+                )
+            except SourceError as exc:
+                logger.warning("115 换链失败（媒体库 #%s）：%s", library_id, exc)
+                self._text(502, "115 下载链接获取失败，请检查 Cookies 或稍后重试")
+                return
 
         self.send_response(302)
         self.send_header("Location", location)

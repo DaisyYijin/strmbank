@@ -1,6 +1,6 @@
 # Strmbank｜影栈
 
-自托管的 STRM 媒体库生成工具。后台直接填写 OpenList/AList 或 WebDAV 来源，程序通过接口扫描网盘目录并生成 `.strm` 文件，无需把网盘挂载到宿主机或容器。
+自托管的 STRM 媒体库生成工具。后台直接填写 OpenList/AList、WebDAV 或 115 网盘来源，程序通过接口扫描网盘目录并生成 `.strm` 文件，无需把网盘挂载到宿主机或容器。
 
 ![Strmbank 管理后台概览](docs/screenshots/dashboard.png)
 
@@ -10,8 +10,9 @@
 - **直接扫描网盘**：
   - OpenList / AList：调用 `/api/fs/list` 递归列目录，自动分页；支持账号密码登录，或用户名留空、密码栏填 API Token。
   - WebDAV：使用 `PROPFIND Depth: 1` 递归遍历，支持 Basic Auth，可用于 OpenList WebDAV、CloudDrive2 等 WebDAV 服务。
+  - 115 网盘：通过 [p115client](https://github.com/ChenyangGao/p115client) 使用 115 Cookies 直接扫描目录并记录 `pickcode`，播放时由 6086 网关实时换取下载链接。
 - **STRM 批量生成**：按网盘相对目录结构在 `/app/media` 生成 `.strm`，自动进行 URL 编码。
-- **两种链接模式**：直链模式直接写入媒体源地址；播放网关模式经 `6086` 返回 `302` 跳转到真实媒体源。
+- **两种链接模式**：直链模式直接写入媒体源地址；播放网关模式经 `6086` 返回 `302` 跳转到真实媒体源。115 网盘固定使用播放网关实时换链。
 - **增量更新与试运行**：内容未变化的文件自动跳过；正式写入前可先试运行查看新增、更新、删除数量。
 - **安全清理**：只清理本媒体库记录在案的失效 STRM；扫描结果为零时保留全部现有文件。
 - **定时生成**：每个媒体库可设置独立的生成周期（分钟），后台调度器自动执行。
@@ -30,16 +31,16 @@
 浏览器 ───────▶ 6060  管理后台 / API
                         │
                         ├─ 读取数据库 /app/config/strmbank.db
-                        ├─ 调用 OpenList API 或 WebDAV PROPFIND 列目录
+                        ├─ 调用 OpenList API、WebDAV PROPFIND 或 p115client 列目录
                         └─ 写入 /app/media/**/*.strm
                                   │
 播放器 ───────▶ 读取 .strm ──▶ 媒体源地址（OpenList / WebDAV / 其它 HTTP 服务）
                      │
-                     └─ 或经 6086 播放网关返回 302 后跳转到媒体源地址
+                     └─ 或经 6086 网关：普通来源跳转到媒体源地址，115 来源实时换链后跳转
 ```
 
 - `6060`：中文管理后台与 API。
-- `6086`：播放网关，只负责校验媒体库与扩展名并返回 `302 Location`，实际播放由播放器向媒体源发起。
+- `6086`：播放网关，校验媒体库与扩展名后返回 `302 Location`；115 来源会先调用 p115client 换取新的下载链接，再跳转。
 - 影栈只读取网盘的文件树和文件名，不下载视频内容；原始媒体始终留在网盘。
 
 ## 快速开始
@@ -160,6 +161,41 @@ docker logs -f strmbank
 
 保存后先点「试运行」检查连接、扫描数量和链接，再点「立即生成」。
 
+### 115 网盘
+
+先在「设置 → 播放网关公网地址」填写播放器可访问的 6086 地址，例如 `http://192.168.1.10:6086`。然后新建媒体库并选择「115 网盘」：
+
+| 字段 | 示例 | 说明 |
+| --- | --- | --- |
+| 来源类型 | 115 网盘 | 使用 p115client 直接扫描 115。 |
+| 115 来源路径 | `/电影/科幻` | 115 网盘内要扫描的目录，从根目录开始的完整路径。 |
+| 115 Cookies | `UID=...; CID=...; KID=...; SEID=...` | 从已登录 115 的浏览器请求头复制，至少包含 UID、CID、KID、SEID 等字段。 |
+| STRM 输出目录 | `/app/media/Movies` | 需位于 `/app/media` 内，且不同媒体库使用不同目录。 |
+| 自动生成周期 | `360` | 单位分钟，`0` 表示只手动生成。 |
+| 视频扩展名 | `.mp4,.mkv,.avi` | 逗号或空格分隔，开头的点可省略。 |
+| 排除规则 | `*sample*` | 每行一条通配符，匹配相对路径或文件名。 |
+
+115 来源会隐藏「链接模式」「媒体源地址」等字段，自动使用播放网关。保存后先点「试运行」检查扫描结果，再点「立即生成」。
+
+播放流程：
+
+```text
+播放器读取 .strm
+  └─▶ http://192.168.1.10:6086/p/<媒体库ID>/电影/科幻/电影.mp4
+        └─▶ 影栈按 媒体库 + 相对路径 查找 pickcode
+              └─▶ p115client.download_url(pickcode, 播放器 User-Agent)
+                    └─▶ 302 跳转到新的 115 下载链接
+```
+
+说明：
+
+- 115 下载链接带有效期，重新生成 STRM 不会延长链接寿命；真正的换链发生在播放请求到达 6086 时。
+- Cookies 保存在 `config/strmbank.db`，接口不会返回明文。编辑同一来源类型的媒体库时，密码栏留空表示保持已保存的 Cookies；更换来源类型需要重新填写凭据。
+- Cookies 失效后，扫描任务会失败并给出原因，播放网关会返回 `502`；请更新 115 Cookies 后重新生成。
+- 扫描使用 `p115client` 的 `iter_files(..., with_path=True)`，并发限制为 3、冷却 0.5 秒，降低 115 接口风控触发概率。大目录首次扫描需要一定时间，任务会在后台运行。
+- 115 网盘允许同目录存在重名文件；STRM 只能对应其中一个同名文件，影栈按扫描结果去重保留一个。
+- 当前第一版 115 接入使用 Cookies 粘贴，暂未提供网页扫码登录。
+
 ### WebDAV
 
 假设 WebDAV 根地址为 `http://192.168.1.10:5244/dav`，电影目录为 `/Movies`：
@@ -220,6 +256,8 @@ Location: http://192.168.1.10:5244/d/aliyun/Movies/...?sign=movies
 
 播放网关本身不增加额外的访问控制；能否播放仍由媒体源（例如 OpenList）的鉴权决定。
 
+115 网盘的播放网关不只是一个固定跳转：6086 网关会使用媒体库保存的 115 Cookies，按 STRM 中的相对路径找到对应文件的 `pickcode`，调用 `p115client.download_url` 生成新的下载链接后返回 302。修改 115 Cookies 后，对已有 STRM 直接重新播放即可。
+
 ### 关于 OpenList 私有存储的直链
 
 影栈按「媒体源地址 + 相对路径 + 查询参数」生成固定的播放链接。OpenList 存储若开启了目录密码或逐文件临时签名，固定链接可能打不开；请为该目录配置公开访问/固定 Token，或使用支持固定地址的 WebDAV/HTTP 播放入口。账号密码或 API Token 仅用于扫描列目录。
@@ -237,6 +275,7 @@ Location: http://192.168.1.10:5244/d/aliyun/Movies/...?sign=movies
 - **定时任务**：调度器每 15 秒检查一次；间隔单位为分钟。只有在「启用」且周期大于 0 时才会自动运行。
 - **任务记录**：保留最近 500 条。
 - **来源凭据**：保存在 `config/strmbank.db` 中，后台接口不会返回明文密码；编辑媒体库时留空表示保持已保存的凭据。
+- **115 换链**：115 来源的 `.strm` 始终指向 6086 网关；请保留 6086 对播放器可达，并确保播放网关公网地址配置正确。
 - **扫描范围**：OpenList 路径密码未处理；如果目标目录需要额外密码，请在 OpenList 中开放该路径访问或改用 WebDAV。两步验证账号建议直接填写 API Token。
 - **密码找回**：请妥善保存管理员密码；配置数据库文件位于 `config/strmbank.db`。
 
@@ -326,9 +365,10 @@ docker compose up -d
 
 ## 本地开发与测试
 
-需要 Python 3.11+，运行时没有第三方 Python 依赖。
+需要 Python 3.12（Docker 镜像已内置依赖）。本地运行先安装依赖：
 
 ```bash
+python -m pip install -r requirements.txt
 python -m app.main
 ```
 
@@ -342,9 +382,10 @@ python -m unittest discover -s tests -v
 
 测试包含：
 
-- 生成器单元测试：编码、增量更新、试运行、重名冲突、清单清理保护、路径越界防护。
-- 云盘适配测试：OpenList 登录/Token/分页/错误处理，WebDAV Basic Auth/PROPFIND 递归/错误处理。
+- 生成器单元测试：编码、增量更新、试运行、重名冲突、清单清理保护、路径越界防护、pickcode 写入清单。
+- 云盘适配测试：OpenList 登录/Token/分页/错误处理，WebDAV Basic Auth/PROPFIND 递归/错误处理，115 目录扫描与换链参数。
 - 真实服务集成测试：环境变量初始化、首次向导、CSRF、媒体库增删改、OpenList 来源扫描、试运行、正式生成、网关 302 与路径穿越校验、Logo 上传、密码修改与会话失效。
+- 115 网关测试：强制播放网关、凭据隐藏、pickcode 查找、实时换链 302、Cookies 失效 502、停用媒体库 404。
 
 ### 项目结构
 
@@ -354,7 +395,7 @@ python -m unittest discover -s tests -v
 │   ├── config.py        # 环境变量与路径
 │   ├── db.py            # SQLite 结构与连接
 │   ├── security.py      # PBKDF2、会话令牌、输入校验
-│   ├── cloud.py         # OpenList / WebDAV 网盘扫描适配
+│   ├── cloud.py         # OpenList / WebDAV / 115 网盘扫描与换链
 │   ├── generator.py     # URL 构建、原子写入、清单清理保护
 │   ├── service.py       # 管理员、媒体库、任务与调度器
 │   ├── web.py           # 6060 后台与 API
@@ -366,14 +407,16 @@ python -m unittest discover -s tests -v
 ├── docker-compose.yml
 ├── Dockerfile
 ├── docker-entrypoint.sh
+├── requirements.txt     # p115client（Docker 构建时安装）
 └── .github/workflows/docker.yml
 ```
 
 ## 已知边界
 
-- 扫描来源支持 OpenList/AList API 与 WebDAV；其它网盘需要先接入 OpenList 或提供 WebDAV 接口。
+- 扫描来源支持 OpenList/AList API、WebDAV 与 115 网盘；其它网盘需要先接入 OpenList 或提供 WebDAV 接口。
 - 只生成视频文件的 `.strm`；字幕、NFO、封面图片不处理。
-- 不做媒体刮削、转码、播放代理或 STRM 内容缓存。播放网关仅做 `302` 跳转。
+- 不做媒体刮削、转码、播放代理或 STRM 内容缓存。播放网关只做 `302` 跳转，不转发视频流量。
+- 115 接入使用 [p115client](https://github.com/ChenyangGao/p115client)（MIT，固定版本 `0.0.9.8.5.1`）；其它网盘通过 OpenList 或 WebDAV 接入。
 - 单一管理员账号模型，适合个人或家庭自托管场景。
 - SQLite 单文件数据库，适合常规个人媒体库规模；任务记录保留最近 500 条。
 

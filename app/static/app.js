@@ -382,6 +382,7 @@
     else if (state.modal.type === "confirm") inner = confirmModalHtml(state.modal);
     root.innerHTML = `<div class="modal-backdrop" data-action="backdrop-close">${inner}</div>`;
     document.body.classList.add("modal-open");
+    if (state.modal.type === "library") updateLibrarySourceUi();
     const target =
       root.querySelector("[data-autofocus]") ||
       root.querySelector(".modal input:not([type=hidden]):not([type=radio]):not([type=checkbox]), .modal select, .modal textarea") ||
@@ -458,12 +459,15 @@
     const editing = modal.mode === "edit";
     const lib = editing && modal.library ? modal.library : libraryDefaults();
     const isGateway = lib.url_mode === "gateway";
+    const sourceType = lib.source_type || "openlist";
+    const is115 = sourceType === "p115";
+    const isWebdav = sourceType === "webdav";
     const gatewayKnown = Boolean(state.settings?.gateway_public_url);
     const title = editing ? "编辑媒体库" : "新建媒体库";
     const interval = Number(lib.interval_minutes ?? 0);
     return `<div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="modal-title">
       ${modalHeader(editing ? "LIBRARY SETTINGS" : "NEW LIBRARY", title)}
-      <form id="library-form" novalidate>
+      <form id="library-form" novalidate data-source-type="${esc(sourceType)}" data-source-password-set="${lib.source_password_set ? "true" : "false"}">
         <div class="modal-body">
           <div class="form-stack">
             <div class="form-error" id="library-form-error" role="alert" hidden></div>
@@ -473,24 +477,32 @@
             </div>
             <div class="field">
               <label>网盘来源</label>
-              <div class="mode-options">
+              <div class="mode-options three">
                 <label class="mode-option">
-                  <input type="radio" name="source_type" value="openlist" ${lib.source_type !== "webdav" ? "checked" : ""}>
+                  <input type="radio" name="source_type" value="openlist" ${!isWebdav && !is115 ? "checked" : ""}>
                   <span class="mode-card">
                     <span class="mode-icon">${icon("server", 16)}</span>
-                    <span><strong>OpenList / AList</strong><small>通过列目录 API 扫描网盘，密码栏可填账号密码或 Token</small></span>
+                    <span><strong>OpenList</strong><small>通过列目录 API 扫描聚合网盘</small></span>
                   </span>
                 </label>
                 <label class="mode-option">
-                  <input type="radio" name="source_type" value="webdav" ${lib.source_type === "webdav" ? "checked" : ""}>
+                  <input type="radio" name="source_type" value="webdav" ${isWebdav ? "checked" : ""}>
                   <span class="mode-card">
                     <span class="mode-icon">${icon("folder", 16)}</span>
-                    <span><strong>WebDAV</strong><small>扫描 OpenList WebDAV、CloudDrive2 等 WebDAV 服务</small></span>
+                    <span><strong>WebDAV</strong><small>扫描 OpenList、CloudDrive2 等 WebDAV 服务</small></span>
+                  </span>
+                </label>
+                <label class="mode-option">
+                  <input type="radio" name="source_type" value="p115" ${is115 ? "checked" : ""}>
+                  <span class="mode-card">
+                    <span class="mode-icon">${icon("key", 16)}</span>
+                    <span><strong>115 网盘</strong><small>Cookies 扫描，6086 播放时实时换链</small></span>
                   </span>
                 </label>
               </div>
             </div>
-            <div class="field">
+            <div class="inline-note spaced" id="lib-p115-note" ${is115 ? "" : "hidden"}>${icon("info", 15)}<span>115 网盘固定通过 6086 播放网关实时换取下载链接。请先在「设置 → 播放网关公网地址」填写播放器可访问的 6086 地址，再生成媒体库。</span></div>
+            <div class="field" id="lib-url-mode-field" ${is115 ? "hidden" : ""}>
               <label>链接模式</label>
               <div class="mode-options">
                 <label class="mode-option">
@@ -514,43 +526,43 @@
                   : `<div class="inline-note spaced">${icon("info", 15)}<span>播放网关地址尚未配置。可先保存媒体库，再到「设置」中填写，然后生成。</span></div>`
               }
             </div>
-            <div class="form-grid two">
-              <div class="field">
+            <div class="form-grid two ${is115 ? "single" : ""}" id="lib-source-grid">
+              <div class="field" id="lib-source-url-field" ${is115 ? "hidden" : ""}>
                 <label for="lib-source-url">来源服务地址</label>
                 <input id="lib-source-url" name="source_url" type="text" value="${esc(lib.source_url)}" placeholder="http://192.168.1.10:5244" spellcheck="false" autocomplete="off">
               </div>
               <div class="field">
-                <label for="lib-source-path">来源路径</label>
-                <input id="lib-source-path" name="source_path" type="text" value="${esc(lib.source_path)}" placeholder="/aliyun/Movies" spellcheck="false" autocomplete="off">
+                <label for="lib-source-path" id="lib-source-path-label">${is115 ? "115 来源路径" : "来源路径"}</label>
+                <input id="lib-source-path" name="source_path" type="text" value="${esc(lib.source_path)}" placeholder="${is115 ? "/电影" : "/aliyun/Movies"}" spellcheck="false" autocomplete="off">
               </div>
             </div>
-            <span class="help">OpenList 填服务根地址（如 <code>http://IP:5244</code>）与存储路径（如 <code>/aliyun/Movies</code>）；WebDAV 填 WebDAV 根地址（如 <code>http://IP:5244/dav</code>）与目录路径（如 <code>/Movies</code>）。</span>
-            <div class="form-grid two">
-              <div class="field">
+            <span class="help" id="lib-source-help">${is115 ? "填写 115 网盘内要扫描的目录，从根目录开始的完整路径，例如 /电影/科幻。" : "OpenList 填服务根地址（如 http://IP:5244）与存储路径（如 /aliyun/Movies）；WebDAV 填 WebDAV 根地址（如 http://IP:5244/dav）与目录路径（如 /Movies）。"}</span>
+            <div class="form-grid two ${is115 ? "single" : ""}" id="lib-cred-grid">
+              <div class="field" id="lib-source-user-field" ${is115 ? "hidden" : ""}>
                 <label for="lib-source-user">来源用户名 <span class="optional">可选</span></label>
                 <input id="lib-source-user" name="source_username" type="text" value="${esc(lib.source_username)}" maxlength="128" placeholder="OpenList 或 WebDAV 用户名" spellcheck="false" autocomplete="off">
               </div>
               <div class="field">
-                <label for="lib-source-pass">密码 / Token <span class="optional">可选</span></label>
+                <label for="lib-source-pass"><span id="lib-secret-label">${is115 ? "115 Cookies" : "密码 / Token"}</span> <span class="optional" id="lib-secret-optional" ${is115 ? "hidden" : ""}>可选</span></label>
                 <div class="input-wrap">
-                  <input id="lib-source-pass" name="source_password" type="password" value="" maxlength="512" autocomplete="new-password" placeholder="${lib.source_password_set ? "已保存，留空保持不变" : "密码或 API Token"}">
+                  <input id="lib-source-pass" name="source_password" type="password" value="" maxlength="8192" autocomplete="new-password" placeholder="${lib.source_password_set ? "已保存，留空保持不变" : (is115 ? "粘贴 115 Cookies" : "密码或 API Token")}">
                   <button class="input-affix" type="button" data-action="toggle-password" data-target="lib-source-pass" aria-label="显示密码">${icon("eye", 17)}</button>
                 </div>
               </div>
             </div>
-            <span class="help">OpenList 可填写用户名和密码，或让用户名留空、在密码栏填写 API Token。WebDAV 填写 Basic Auth 用户名和密码。无需认证时都留空。</span>
+            <span class="help" id="lib-credential-help">${is115 ? "粘贴浏览器请求中的 115 Cookies，至少包含 UID、CID、KID、SEID 等字段。保存后接口不会返回明文；更换来源类型时需要重新填写凭据。" : "OpenList 可填写用户名和密码，或让用户名留空、在密码栏填写 API Token。WebDAV 填写 Basic Auth 用户名和密码。无需认证时都留空。"}</span>
             <div class="field">
               <label for="lib-output">STRM 输出目录（容器内）</label>
               <input id="lib-output" name="output_dir" type="text" value="${esc(lib.output_dir)}" placeholder="/app/media/Movies" spellcheck="false" autocomplete="off">
               <span class="help">每个媒体库使用独立目录，例如 <code>/app/media/Movies</code>。生成的 STRM 会保存到这里。</span>
             </div>
-            <div class="field">
+            <div class="field" id="lib-base-field" ${is115 ? "hidden" : ""}>
               <label for="lib-base">媒体源地址</label>
               <input id="lib-base" name="base_url" type="text" value="${esc(lib.base_url)}" placeholder="http://192.168.1.10:5244/d/aliyun/Movies" spellcheck="false" autocomplete="off">
               <span class="help">直链模式下写入 STRM；网关模式下作为 6086 跳转的目标地址。请填写到目录一级，并使用播放器可访问的地址（局域网 IP 或域名）。</span>
             </div>
             <div class="form-grid two">
-              <div class="field">
+              <div class="field" id="lib-query-field" ${is115 ? "hidden" : ""}>
                 <label for="lib-query">附加查询参数 <span class="optional">可选</span></label>
                 <input id="lib-query" name="query_string" type="text" value="${esc(lib.query_string)}" placeholder="?sign=abc" spellcheck="false" autocomplete="off">
                 <span class="help">会附加在媒体链接末尾，开头的 ? 可省略。</span>
@@ -575,7 +587,7 @@
               ${
                 lib.source_password_set
                   ? `<label class="toggle-row">
-                <span class="toggle-copy"><strong>清除已保存的来源凭据</strong><small>开启后，本次保存会清空已保存的密码或 Token。</small></span>
+                <span class="toggle-copy"><strong>清除已保存的来源凭据</strong><small>开启后，本次保存会清空已保存的密码、Token 或 Cookies。</small></span>
                 <input type="checkbox" name="clear_source_password">
                 <span class="switch" aria-hidden="true"></span>
               </label>`
@@ -605,6 +617,54 @@
         </div>
       </form>
     </div>`;
+  }
+
+  function updateLibrarySourceUi() {
+    const form = document.getElementById("library-form");
+    if (!form) return;
+    const type = form.querySelector('input[name="source_type"]:checked')?.value || "openlist";
+    const is115 = type === "p115";
+    const setHidden = (id, hide) => {
+      const el = document.getElementById(id);
+      if (el) el.hidden = hide;
+    };
+    setHidden("lib-p115-note", !is115);
+    setHidden("lib-url-mode-field", is115);
+    setHidden("lib-base-field", is115);
+    setHidden("lib-query-field", is115);
+    setHidden("lib-source-url-field", is115);
+    setHidden("lib-source-user-field", is115);
+    setHidden("lib-secret-optional", is115);
+    document.getElementById("lib-source-grid")?.classList.toggle("single", is115);
+    document.getElementById("lib-cred-grid")?.classList.toggle("single", is115);
+
+    const pathLabel = document.getElementById("lib-source-path-label");
+    const pathInput = document.getElementById("lib-source-path");
+    const sourceHelp = document.getElementById("lib-source-help");
+    const secretLabel = document.getElementById("lib-secret-label");
+    const credentialHelp = document.getElementById("lib-credential-help");
+    const passwordInput = document.getElementById("lib-source-pass");
+    if (pathLabel) pathLabel.textContent = is115 ? "115 来源路径" : "来源路径";
+    if (pathInput) pathInput.placeholder = is115 ? "/电影" : "/aliyun/Movies";
+    if (sourceHelp) {
+      sourceHelp.textContent = is115
+        ? "填写 115 网盘内要扫描的目录，从根目录开始的完整路径，例如 /电影/科幻。"
+        : "OpenList 填服务根地址（如 http://IP:5244）与存储路径（如 /aliyun/Movies）；WebDAV 填 WebDAV 根地址（如 http://IP:5244/dav）与目录路径（如 /Movies）。";
+    }
+    if (secretLabel) secretLabel.textContent = is115 ? "115 Cookies" : "密码 / Token";
+    if (credentialHelp) {
+      credentialHelp.textContent = is115
+        ? "粘贴浏览器请求中的 115 Cookies，至少包含 UID、CID、KID、SEID 等字段。保存后接口不会返回明文；更换来源类型时需要重新填写凭据。"
+        : "OpenList 可填写用户名和密码，或让用户名留空、在密码栏填写 API Token。WebDAV 填写 Basic Auth 用户名和密码。无需认证时都留空。";
+    }
+    if (passwordInput) {
+      const savedForCurrent = form.dataset.sourcePasswordSet === "true" && form.dataset.sourceType === type;
+      passwordInput.placeholder = savedForCurrent
+        ? "已保存，留空保持不变"
+        : is115
+          ? "粘贴 115 Cookies"
+          : "密码或 API Token";
+    }
   }
 
   function runModalHtml(run) {
@@ -659,10 +719,10 @@
       <div class="auth-copy">
         <span class="eyebrow">YOUR MEDIA, YOUR STACK</span>
         <h1>把云端媒体，<span>整理成一座可播放的影栈。</span></h1>
-        <p>连接 OpenList 或 WebDAV，直接扫描网盘并批量生成 .strm 文件。直链或播放网关，由你自由选择。</p>
+        <p>连接 OpenList、WebDAV 或 115 网盘，直接扫描网盘并批量生成 .strm 文件。</p>
         <ul class="feature-list">
-          <li><span class="feature-icon">${icon("layers", 17)}</span><span>连接 OpenList / WebDAV，直接枚举网盘文件</span></li>
-          <li><span class="feature-icon">${icon("globe", 17)}</span><span>直链与 6086 播放网关，按媒体库自由切换</span></li>
+          <li><span class="feature-icon">${icon("layers", 17)}</span><span>连接 OpenList / WebDAV / 115 网盘，直接枚举文件</span></li>
+          <li><span class="feature-icon">${icon("globe", 17)}</span><span>直链与 6086 播放网关，115 播放时实时换链</span></li>
           <li><span class="feature-icon">${icon("shield", 17)}</span><span>自托管数据，容器重建后配置依旧保留</span></li>
         </ul>
       </div>
@@ -918,7 +978,7 @@
         <div class="hero-copy">
           <span class="eyebrow">${esc(greetingLabel())}，${esc(state.user?.username || "管理员")}</span>
           <h2>把云端媒体，变成<span>可播放的 STRM 影栈。</span></h2>
-          <p>连接 OpenList 或 WebDAV，配置播放地址，剩下的交给影栈。每一次生成都会留下记录，每一条链接都可控。</p>
+          <p>连接 OpenList、WebDAV 或 115 网盘，剩下的交给影栈。每一次生成都会留下记录，每一条链接都可控。</p>
           <div class="hero-actions">
             <button class="btn btn-primary" type="button" data-action="new-library">${icon("plus", 17)}新建媒体库</button>
             <a class="btn btn-secondary" href="#/runs">查看任务记录 ${icon("arrowRight", 16)}</a>
@@ -961,7 +1021,14 @@
     const keyword = state.librarySearch.trim().toLowerCase();
     if (!keyword) return state.libraries;
     return state.libraries.filter((lib) => {
-      return [lib.name, lib.source_url, lib.source_path, lib.output_dir, lib.base_url]
+      return [
+        lib.name,
+        lib.source_type === "p115" ? "115 网盘" : "",
+        lib.source_url,
+        lib.source_path,
+        lib.output_dir,
+        lib.base_url,
+      ]
         .filter(Boolean)
         .some((value) => String(value).toLowerCase().includes(keyword));
     });
@@ -977,9 +1044,13 @@
     const running = Boolean(lib.is_running);
     const tone = lib.last_status === "failed" ? "is-danger" : lib.last_status === "partial" ? "is-warning" : "";
     const gateway = state.settings?.gateway_public_url || "";
-    const sourceName = lib.source_type === "webdav" ? "WebDAV" : "OpenList";
+    const sourceName =
+      lib.source_type === "p115" ? "115 网盘" : lib.source_type === "webdav" ? "WebDAV" : "OpenList";
     const sourcePath = lib.source_path && lib.source_path !== "/" ? lib.source_path : "";
-    const sourceLabel = `${sourceName} · ${lib.source_url}${sourcePath}`;
+    const sourceLabel =
+      lib.source_type === "p115"
+        ? `${sourceName} · ${lib.source_path || "/"}`
+        : `${sourceName} · ${lib.source_url}${sourcePath}`;
     const targetText =
       lib.url_mode === "gateway" ? `网关 ${gateway || "地址未设置"}` : lib.base_url;
     const targetTitle = lib.url_mode === "gateway" ? `${gateway || "网关地址未设置"} → ${lib.base_url}` : lib.base_url;
@@ -1033,7 +1104,7 @@
       return `<section class="panel empty-state">
         <span class="empty-icon">${icon("film", 26)}</span>
         <h3>从第一个媒体库开始</h3>
-        <p>填写 OpenList / WebDAV 来源和播放地址，影栈会直接扫描网盘并生成 STRM。</p>
+        <p>填写 OpenList、WebDAV 或 115 网盘来源，影栈会直接扫描网盘并生成 STRM。</p>
         <div class="empty-actions"><button class="btn btn-primary" type="button" data-action="new-library">${icon("plus", 16)}新建媒体库</button></div>
       </section>`;
     }
@@ -1508,18 +1579,23 @@
     const modal = state.modal;
     if (!modal || modal.type !== "library") return;
     const elements = form.elements;
+    const editing = modal.mode === "edit" && modal.library;
+    const sourceType = form.querySelector('input[name="source_type"]:checked')?.value || "openlist";
+    const is115 = sourceType === "p115";
+    const enteredSecret = elements.source_password.value;
+    const clearChecked = Boolean(elements.clear_source_password?.checked);
     const payload = {
       name: elements.name.value.trim(),
-      source_type: form.querySelector('input[name="source_type"]:checked')?.value || "openlist",
-      source_url: elements.source_url.value.trim(),
+      source_type: sourceType,
+      source_url: is115 ? "" : elements.source_url.value.trim(),
       source_path: elements.source_path.value.trim(),
-      source_username: elements.source_username.value.trim(),
-      source_password: elements.source_password.value,
-      clear_source_password: Boolean(elements.clear_source_password?.checked),
+      source_username: is115 ? "" : elements.source_username.value.trim(),
+      source_password: enteredSecret,
+      clear_source_password: clearChecked && !enteredSecret,
       output_dir: elements.output_dir.value.trim(),
-      base_url: elements.base_url.value.trim(),
-      query_string: elements.query_string.value.trim(),
-      url_mode: form.querySelector('input[name="url_mode"]:checked')?.value || "direct",
+      base_url: is115 ? "" : elements.base_url.value.trim(),
+      query_string: is115 ? "" : elements.query_string.value.trim(),
+      url_mode: is115 ? "gateway" : (form.querySelector('input[name="url_mode"]:checked')?.value || "direct"),
       extensions: elements.extensions.value.trim(),
       exclude_patterns: elements.exclude_patterns.value,
       overwrite: elements.overwrite.checked,
@@ -1528,13 +1604,22 @@
       interval_minutes: Number(elements.interval_minutes.value || 0),
     };
     if (!payload.name) return setFormError("library-form-error", "请填写媒体库名称");
-    if (!payload.source_url) return setFormError("library-form-error", "请填写来源服务地址");
     if (!payload.output_dir) return setFormError("library-form-error", "请填写 STRM 输出目录");
-    if (!payload.base_url) return setFormError("library-form-error", "请填写媒体源地址");
+    if (is115) {
+      if (!payload.source_path) return setFormError("library-form-error", "请填写 115 来源路径");
+      const keepSavedCookies = Boolean(
+        editing && editing.source_type === "p115" && editing.source_password_set
+      );
+      if (!enteredSecret && (!keepSavedCookies || clearChecked)) {
+        return setFormError("library-form-error", "请填写 115 Cookies");
+      }
+    } else {
+      if (!payload.source_url) return setFormError("library-form-error", "请填写来源服务地址");
+      if (!payload.base_url) return setFormError("library-form-error", "请填写媒体源地址");
+    }
     if (!Number.isInteger(payload.interval_minutes) || payload.interval_minutes < 0 || payload.interval_minutes > 10080) {
       return setFormError("library-form-error", "自动生成周期需为 0–10080 之间的整数分钟");
     }
-    const editing = modal.mode === "edit" && modal.library;
     const button = form.querySelector('button[type="submit"]');
     setButtonBusy(button, true, "保存中…");
     try {
@@ -1820,6 +1905,14 @@
 
   document.addEventListener("change", async (event) => {
     const target = event.target;
+    if (
+      target instanceof HTMLInputElement &&
+      target.name === "source_type" &&
+      target.closest("#library-form")
+    ) {
+      updateLibrarySourceUi();
+      return;
+    }
     if (target instanceof HTMLInputElement && target.id === "logo-file") {
       const file = target.files && target.files[0];
       target.value = "";

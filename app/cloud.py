@@ -40,7 +40,9 @@ def normalize_source_type(value: object) -> str:
         return "openlist"
     if text == "webdav":
         return "webdav"
-    raise SourceError("来源类型仅支持 OpenList 或 WebDAV")
+    if text in {"p115", "115"}:
+        return "p115"
+    raise SourceError("来源类型仅支持 OpenList、WebDAV 或 115")
 
 
 def normalize_source_url(value: object) -> str:
@@ -69,11 +71,11 @@ def normalize_source_path(value: object) -> str:
 def validate_source_settings(
     source_type: object, source_url: object, source_path: object
 ) -> tuple[str, str, str]:
-    return (
-        normalize_source_type(source_type),
-        normalize_source_url(source_url),
-        normalize_source_path(source_path),
-    )
+    normalized_type = normalize_source_type(source_type)
+    normalized_path = normalize_source_path(source_path)
+    if normalized_type == "p115":
+        return normalized_type, "", normalized_path
+    return normalized_type, normalize_source_url(source_url), normalized_path
 
 
 def _host_label(url: str) -> str:
@@ -384,12 +386,122 @@ def list_webdav_files(
     return sorted(files)
 
 
-def list_source_files(library: dict) -> list[str]:
+def _p115_error(exc: Exception) -> str:
+    message = str(exc).strip() or exc.__class__.__name__
+    return message.replace("\n", " ")[:280]
+
+
+def _load_p115client():
+    try:
+        from p115client import P115Client
+        from p115client.tool import get_id, iter_files
+    except ImportError as exc:
+        raise SourceError("当前镜像缺少 p115client 依赖，请重新构建镜像") from exc
+    return P115Client, get_id, iter_files
+
+
+def _new_p115_client(cookies: str):
+    P115Client, _, _ = _load_p115client()
+    try:
+        return P115Client(cookies)
+    except Exception as exc:  # noqa: BLE001 - surface a sanitized error
+        raise SourceError(f"115 客户端初始化失败：{_p115_error(exc)}") from exc
+
+
+def list_p115_entries(library: dict) -> list[dict]:
+    cookies = str(library.get("source_password") or "").strip()
+    if not cookies:
+        raise SourceError("请先填写 115 Cookies")
+    root_path = normalize_source_path(library.get("source_path"))
+    _, get_id, iter_files = _load_p115client()
+    client = _new_p115_client(cookies)
+    try:
+        cid = int(get_id(client, path=root_path, ensure_file=False))
+    except Exception as exc:  # noqa: BLE001
+        raise SourceError(f"115 目录不存在或当前 Cookies 无权访问：{root_path}") from exc
+    if cid <= 0:
+        raise SourceError(f"115 目录不存在：{root_path}")
+
+    entries: list[dict] = []
+    seen_paths: set[str] = set()
+    try:
+        attrs = iter_files(
+            client,
+            cid,
+            type=99,
+            with_path=True,
+            max_workers=3,
+            cooldown=0.5,
+        )
+        for attr in attrs:
+            if not isinstance(attr, dict) or attr.get("is_dir"):
+                continue
+            raw_path = attr.get("path")
+            if not raw_path:
+                continue
+            full_path = "/" + str(raw_path).lstrip("/")
+            if root_path == "/":
+                rel_path = full_path.lstrip("/")
+            elif full_path.startswith(root_path + "/"):
+                rel_path = full_path[len(root_path) + 1:]
+            else:
+                # Some iter_files versions return a path relative to the target directory.
+                rel_path = str(raw_path).lstrip("/")
+            if not rel_path or rel_path in seen_paths:
+                continue
+            pickcode = str(attr.get("pickcode") or attr.get("pick_code") or "")
+            if not pickcode and attr.get("id") is not None:
+                try:
+                    pickcode = str(client.to_pickcode(int(attr["id"])))
+                except Exception:  # noqa: BLE001
+                    pickcode = ""
+            if not pickcode:
+                continue
+            seen_paths.add(rel_path)
+            entries.append({"path": rel_path, "pickcode": pickcode})
+    except SourceError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise SourceError(f"115 扫描失败：{_p115_error(exc)}") from exc
+    return sorted(entries, key=lambda item: item["path"])
+
+
+def resolve_p115_download_url(library: dict, pickcode: str, user_agent: str = "") -> str:
+    cookies = str(library.get("source_password") or "").strip()
+    if not cookies:
+        raise SourceError("媒体库缺少 115 Cookies")
+    if not pickcode:
+        raise SourceError("缺少 115 文件标识")
+    client = _new_p115_client(cookies)
+    try:
+        url = str(
+            client.download_url(
+                str(pickcode),
+                user_agent=str(user_agent or "")[:512],
+                app="android",
+            )
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise SourceError(f"115 下载链接获取失败：{_p115_error(exc)}") from exc
+    if not url.startswith(("http://", "https://")):
+        raise SourceError("115 返回的下载地址格式有误")
+    return url
+
+
+def list_source_entries(library: dict) -> list[dict]:
     source_type = normalize_source_type(library.get("source_type"))
+    if source_type == "p115":
+        return list_p115_entries(library)
     source_url = str(library.get("source_url") or "")
     source_path = str(library.get("source_path") or "/")
     username = str(library.get("source_username") or "")
     password = str(library.get("source_password") or "")
     if source_type == "openlist":
-        return list_openlist_files(source_url, source_path, username, password)
-    return list_webdav_files(source_url, source_path, username, password)
+        paths = list_openlist_files(source_url, source_path, username, password)
+    else:
+        paths = list_webdav_files(source_url, source_path, username, password)
+    return [{"path": path, "pickcode": ""} for path in paths]
+
+
+def list_source_files(library: dict) -> list[str]:
+    return [entry["path"] for entry in list_source_entries(library)]

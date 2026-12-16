@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
 
 from app.cloud import (
     SourceError,
     list_openlist_files,
+    list_p115_entries,
     list_source_files,
     list_webdav_files,
     normalize_source_path,
+    resolve_p115_download_url,
     validate_source_settings,
 )
 from tests.fake_sources import FakeOpenList, FakeWebDAV
@@ -137,6 +140,14 @@ class SourceSettingsTests(unittest.TestCase):
             validate_source_settings("openlist", "ftp://host", "/")
         with self.assertRaises(SourceError):
             validate_source_settings("openlist", "http://user:pass@host", "/")
+        self.assertEqual(
+            validate_source_settings("p115", "", "/电影/科幻"),
+            ("p115", "", "/电影/科幻"),
+        )
+        self.assertEqual(
+            validate_source_settings("115", "ignored", "/"),
+            ("p115", "", "/"),
+        )
         library = {
             "source_type": "openlist",
             "source_url": "http://127.0.0.1:1",
@@ -146,6 +157,119 @@ class SourceSettingsTests(unittest.TestCase):
         }
         with self.assertRaises(SourceError):
             list_source_files(library)
+
+
+class FakeP115Client:
+    def __init__(self, cookies):
+        self.cookies = cookies
+        self.download_calls = []
+
+    def download_url(self, pickcode, user_agent="", app=""):
+        self.download_calls.append((pickcode, user_agent, app))
+        return f"https://cdn.115.test/download/{pickcode}?ua={user_agent}"
+
+    def to_pickcode(self, file_id):
+        return f"pc-from-id-{file_id}"
+
+
+class P115SourceTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.client_holder = {}
+
+        def fake_loader():
+            outer = self
+
+            def fake_client_factory(cookies):
+                client = FakeP115Client(cookies)
+                outer.client_holder["client"] = client
+                return client
+
+            def fake_get_id(client, path="", ensure_file=None):
+                if path == "/电影/科幻":
+                    return 42
+                raise FileNotFoundError(path)
+
+            def fake_iter_files(client, cid, type=99, with_path=False, **kwargs):
+                if cid != 42:
+                    return
+                yield {
+                    "is_dir": False,
+                    "name": "电影 一号.mp4",
+                    "path": "/电影/科幻/电影 一号.mp4",
+                    "pickcode": "pc-one",
+                }
+                yield {
+                    "is_dir": False,
+                    "name": "子目录",
+                    "path": "/电影/科幻/子目录/第二部.mkv",
+                    "pick_code": "pc-two",
+                }
+                yield {
+                    "is_dir": True,
+                    "name": "目录",
+                    "path": "/电影/科幻/目录",
+                }
+                yield {
+                    "is_dir": False,
+                    "name": "隐藏.mp4",
+                    "path": "/电影/科幻/.hidden.mp4",
+                    "pickcode": "pc-hidden",
+                }
+
+            return fake_client_factory, fake_get_id, fake_iter_files
+
+        self.loader = fake_loader
+
+    def test_lists_relative_paths_with_pickcodes(self) -> None:
+        library = {
+            "source_type": "p115",
+            "source_path": "/电影/科幻",
+            "source_password": "UID=1; CID=2; SEID=3; KID=4",
+        }
+        with patch("app.cloud._load_p115client", side_effect=self.loader):
+            entries = list_p115_entries(library)
+        self.assertEqual(
+            entries,
+            [
+                {"path": ".hidden.mp4", "pickcode": "pc-hidden"},
+                {"path": "子目录/第二部.mkv", "pickcode": "pc-two"},
+                {"path": "电影 一号.mp4", "pickcode": "pc-one"},
+            ],
+        )
+
+    def test_missing_root_directory_is_reported(self) -> None:
+        library = {
+            "source_type": "p115",
+            "source_path": "/不存在",
+            "source_password": "UID=1; CID=2; SEID=3; KID=4",
+        }
+        with patch("app.cloud._load_p115client", side_effect=self.loader):
+            with self.assertRaises(SourceError) as context:
+                list_p115_entries(library)
+        self.assertIn("目录不存在", str(context.exception))
+
+    def test_cookie_is_required(self) -> None:
+        library = {"source_type": "p115", "source_path": "/", "source_password": ""}
+        with self.assertRaises(SourceError) as context:
+            list_p115_entries(library)
+        self.assertIn("Cookies", str(context.exception))
+        with self.assertRaises(SourceError):
+            resolve_p115_download_url(library, "pc-one")
+
+    def test_download_url_uses_player_user_agent(self) -> None:
+        library = {"source_password": "UID=1; CID=2; SEID=3; KID=4"}
+        with patch("app.cloud._load_p115client", side_effect=self.loader):
+            url = resolve_p115_download_url(library, "pc-one", "TestPlayer/1.0")
+        self.assertEqual(
+            url,
+            "https://cdn.115.test/download/pc-one?ua=TestPlayer/1.0",
+        )
+        fake_client = self.client_holder["client"]
+        self.assertEqual(fake_client.cookies, library["source_password"])
+        self.assertEqual(
+            fake_client.download_calls,
+            [("pc-one", "TestPlayer/1.0", "android")],
+        )
 
 
 if __name__ == "__main__":
