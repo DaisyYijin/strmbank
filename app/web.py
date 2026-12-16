@@ -157,6 +157,22 @@ class WebHandler(BaseHTTPRequestHandler):
         peer = self.client_address[0] if self.client_address else "unknown"
         return peer or "unknown"
 
+    def _auto_gateway_url(self) -> str:
+        host_header = (self.headers.get("Host") or "").strip()
+        if not host_header:
+            return ""
+        try:
+            parsed = urllib.parse.urlsplit("//" + host_header)
+            hostname = parsed.hostname
+            parsed.port
+        except ValueError:
+            return ""
+        if not hostname:
+            return ""
+        host = f"[{hostname}]" if ":" in hostname else hostname
+        scheme = "https" if self.server.config.cookie_secure else "http"
+        return f"{scheme}://{host}:{self.server.config.gateway_port}"
+
     def _authenticate(self, require_csrf: bool) -> tuple[dict, str]:
         token = self._session_token()
         session = self.server.service.get_session(token)
@@ -166,6 +182,7 @@ class WebHandler(BaseHTTPRequestHandler):
             supplied = self.headers.get("X-CSRF-Token") or ""
             if not hmac.compare_digest(supplied, session["csrf"]):
                 raise ServiceError("页面会话已过期，请刷新后重试", 403, "csrf_failed")
+        self.server.service.remember_gateway_url(self._auto_gateway_url())
         return session, token
 
     # ------------------------------------------------------------------ methods
@@ -314,6 +331,7 @@ class WebHandler(BaseHTTPRequestHandler):
                 return
             payload = self._read_json()
             service.setup(payload)
+            service.remember_gateway_url(self._auto_gateway_url())
             session = service.create_session()
             settings = service.get_settings(str(payload.get("username", "")).strip())
             self._send_json(
@@ -333,6 +351,7 @@ class WebHandler(BaseHTTPRequestHandler):
                 return
             payload = self._read_json()
             user = service.login(payload.get("username"), payload.get("password"), self._client_ip())
+            service.remember_gateway_url(self._auto_gateway_url())
             session = service.create_session()
             settings = service.get_settings(user["username"])
             self._send_json(

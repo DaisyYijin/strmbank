@@ -8,7 +8,7 @@
     dashboard: { title: "概览", subtitle: "媒体库状态、生成任务与影栈运行情况" },
     libraries: { title: "媒体库", subtitle: "管理网盘来源、STRM 输出位置与链接模式" },
     runs: { title: "任务记录", subtitle: "每一次正式生成与试运行都有迹可循" },
-    settings: { title: "设置", subtitle: "站点品牌、播放网关与管理员安全" },
+    settings: { title: "设置", subtitle: "品牌 Logo、管理员安全与目录映射" },
   };
 
   const ICONS = {
@@ -436,7 +436,7 @@
     return {
       id: null,
       name: "",
-      source_type: "openlist",
+      source_type: "p115",
       source_url: "",
       source_path: "",
       source_username: "",
@@ -501,7 +501,7 @@
                 </label>
               </div>
             </div>
-            <div class="inline-note spaced" id="lib-p115-note" ${is115 ? "" : "hidden"}>${icon("info", 15)}<span>115 网盘固定通过 6086 播放网关实时换取下载链接。请先在「设置 → 播放网关公网地址」填写播放器可访问的 6086 地址，再生成媒体库。</span></div>
+            <div class="inline-note spaced" id="lib-p115-note" ${is115 ? "" : "hidden"}>${icon("info", 15)}<span>115 网盘固定通过 6086 播放网关实时换取下载链接。网关地址已根据后台访问地址自动识别，请确保播放器能访问该 6086 地址。</span></div>
             <div class="field" id="lib-url-mode-field" ${is115 ? "hidden" : ""}>
               <label>链接模式</label>
               <div class="mode-options">
@@ -523,7 +523,7 @@
               ${
                 gatewayKnown
                   ? ""
-                  : `<div class="inline-note spaced">${icon("info", 15)}<span>播放网关地址尚未配置。可先保存媒体库，再到「设置」中填写，然后生成。</span></div>`
+                  : `<div class="inline-note spaced">${icon("info", 15)}<span>播放网关地址尚未识别。请通过服务器 IP 访问后台并刷新页面；高级场景可在 .env 中设置 STRMBANK_GATEWAY_PUBLIC_URL。</span></div>`
               }
             </div>
             <div class="form-grid two ${is115 ? "single" : ""}" id="lib-source-grid">
@@ -717,16 +717,16 @@
         <div class="auth-brand-text"><strong>Strmbank</strong><span>影栈 · STRM WORKSHOP</span></div>
       </div>
       <div class="auth-copy">
-        <span class="eyebrow">YOUR MEDIA, YOUR STACK</span>
-        <h1>把云端媒体，<span>整理成一座可播放的影栈。</span></h1>
-        <p>连接 OpenList、WebDAV 或 115 网盘，直接扫描网盘并批量生成 .strm 文件。</p>
+        <span class="eyebrow">115 CLOUD · STRM LIBRARY</span>
+        <h1>把 115 网盘，<span>整理成一座可播放的影栈。</span></h1>
+        <p>专为 115 网盘打造的 STRM 媒体库工具。使用 Cookies 直接扫描目录，播放时经 6086 网关实时换链。</p>
         <ul class="feature-list">
-          <li><span class="feature-icon">${icon("layers", 17)}</span><span>连接 OpenList / WebDAV / 115 网盘，直接枚举文件</span></li>
-          <li><span class="feature-icon">${icon("globe", 17)}</span><span>直链与 6086 播放网关，115 播放时实时换链</span></li>
+          <li><span class="feature-icon">${icon("layers", 17)}</span><span>使用 115 Cookies 直接扫描网盘目录，批量生成 STRM</span></li>
+          <li><span class="feature-icon">${icon("globe", 17)}</span><span>播放时通过 6086 实时换取下载链接，避免直链过期</span></li>
           <li><span class="feature-icon">${icon("shield", 17)}</span><span>自托管数据，容器重建后配置依旧保留</span></li>
         </ul>
       </div>
-      <div class="auth-foot">STRMBANK · SELF-HOSTED · DOCKER READY</div>
+      <div class="auth-foot">STRMBANK · 115 · SELF-HOSTED · DOCKER READY</div>
     </section>`;
   }
 
@@ -735,13 +735,12 @@
     const defaults = state.boot?.defaults || {};
     const currentName = state.settings?.site_name || state.boot?.site_name || "影栈";
     const setup = !initialized;
-    const gatewayHint = defaults.gateway_public_url || "http://192.168.1.10:6086";
     const usernameValue = setup ? defaults.username || "admin" : "";
     const panel = setup
       ? `<div class="auth-card setup">
           <span class="eyebrow">FIRST RUN SETUP</span>
           <h2>建立你的影栈</h2>
-          <p>创建管理员账号并为站点命名。完成后即可进入后台，添加第一个媒体库。</p>
+          <p>创建管理员账号。完成后即可进入后台，添加第一个 115 网盘媒体库。</p>
           <form id="setup-form" class="form-stack" novalidate>
             <div class="field">
               <label for="setup-username">管理员账号</label>
@@ -762,15 +761,6 @@
               </div>
             </div>
             <span class="help">密码需为 8–128 位，并同时包含字母和数字。</span>
-            <div class="field">
-              <label for="setup-site">站点名称</label>
-              <input id="setup-site" name="site_name" type="text" value="${esc(defaults.site_name || currentName || "影栈")}" maxlength="40" autocomplete="off">
-            </div>
-            <div class="field">
-              <label for="setup-gateway">播放网关公网地址 <span class="optional">可选</span></label>
-              <input id="setup-gateway" name="gateway_public_url" type="text" value="${esc(defaults.gateway_public_url || "")}" placeholder="${esc(gatewayHint)}" spellcheck="false" autocomplete="off">
-              <span class="help">使用「播放网关」模式时，.strm 会指向这个地址。可稍后在设置中补填。</span>
-            </div>
             <div class="form-error" id="auth-error" role="alert" hidden></div>
             <button class="btn btn-primary btn-block" type="submit">创建管理员并进入影栈 ${icon("arrowRight", 17)}</button>
           </form>
@@ -962,7 +952,7 @@
       : emptyStateHtml({
           iconName: "film",
           title: "还没有媒体库",
-          text: "添加一个网盘来源和播放地址，就能开始生成 STRM。",
+          text: "添加一个 115 媒体库并粘贴 Cookies，就能开始生成 STRM。",
           compact: true,
           actions: `<button class="btn btn-primary btn-sm" type="button" data-action="new-library">${icon("plus", 15)}新建媒体库</button>`,
         });
@@ -978,7 +968,7 @@
         <div class="hero-copy">
           <span class="eyebrow">${esc(greetingLabel())}，${esc(state.user?.username || "管理员")}</span>
           <h2>把云端媒体，变成<span>可播放的 STRM 影栈。</span></h2>
-          <p>连接 OpenList、WebDAV 或 115 网盘，剩下的交给影栈。每一次生成都会留下记录，每一条链接都可控。</p>
+          <p>使用 115 Cookies 扫描网盘目录，播放时经 6086 网关实时换取下载链接。每一次生成都会留下记录。</p>
           <div class="hero-actions">
             <button class="btn btn-primary" type="button" data-action="new-library">${icon("plus", 17)}新建媒体库</button>
             <a class="btn btn-secondary" href="#/runs">查看任务记录 ${icon("arrowRight", 16)}</a>
@@ -1104,7 +1094,7 @@
       return `<section class="panel empty-state">
         <span class="empty-icon">${icon("film", 26)}</span>
         <h3>从第一个媒体库开始</h3>
-        <p>填写 OpenList、WebDAV 或 115 网盘来源，影栈会直接扫描网盘并生成 STRM。</p>
+        <p>填写 115 来源路径与 Cookies，影栈会直接扫描网盘并生成 STRM。</p>
         <div class="empty-actions"><button class="btn btn-primary" type="button" data-action="new-library">${icon("plus", 16)}新建媒体库</button></div>
       </section>`;
     }
@@ -1198,26 +1188,9 @@
         <div class="card-title-row">
           <div class="card-title">
             <span class="card-title-icon">${icon("sparkles", 19)}</span>
-            <div><h2>站点与播放网关</h2><p>设置后台显示名称，以及网关模式 .strm 使用的 6086 公网地址。</p></div>
+            <div><h2>品牌与 Logo</h2><p>站点名称固定为「影栈」。自定义 Logo 会显示在登录页与后台侧边栏。</p></div>
           </div>
         </div>
-        <form id="site-form" class="form-stack" novalidate>
-          <div class="form-grid two">
-            <div class="field">
-              <label for="site-name">站点名称</label>
-              <input id="site-name" name="site_name" type="text" maxlength="40" value="${esc(settings.site_name)}" autocomplete="off">
-              <span class="help">显示在登录页、侧边栏和浏览器标题中。</span>
-            </div>
-            <div class="field">
-              <label for="gateway-url">播放网关公网地址</label>
-              <input id="gateway-url" name="gateway_public_url" type="text" value="${esc(gatewayValue)}" placeholder="http://192.168.1.10:6086" spellcheck="false" autocomplete="off">
-              <span class="help">需让播放器可以访问；修改后请重新生成使用网关模式的 STRM。</span>
-            </div>
-          </div>
-          <div class="form-error" id="site-form-error" role="alert" hidden></div>
-          <div class="form-actions"><button class="btn btn-primary" type="submit">${icon("save", 16)}保存设置</button></div>
-        </form>
-        <div class="divider"></div>
         <div class="logo-editor">
           <div class="logo-preview">${settings.logo_url ? `<img src="${esc(settings.logo_url)}" alt="当前站点 Logo">` : logoMark("xl")}</div>
           <div class="logo-copy">
@@ -1230,6 +1203,7 @@
           </div>
         </div>
         <input type="file" id="logo-file" class="sr-only" accept="image/png,image/jpeg,image/webp,image/gif" tabindex="-1">
+        <div class="inline-note spaced">${icon("globe", 15)}<span>115 播放网关地址由后台访问地址自动识别：<code>${esc(gatewayValue || "等待识别")}</code>。如需自定义，可在 <code>.env</code> 中设置 <code>STRMBANK_GATEWAY_PUBLIC_URL</code>。</span></div>
       </section>
       <section class="panel settings-card">
         <div class="card-title-row">
@@ -1472,8 +1446,6 @@
     const username = form.elements.username.value.trim();
     const password = form.elements.password.value;
     const password2 = form.elements.password2.value;
-    const site = form.elements.site_name.value.trim();
-    const gateway = form.elements.gateway_public_url.value.trim();
     if (!username) {
       setFormError("auth-error", "请输入管理员账号");
       return;
@@ -1490,14 +1462,6 @@
       setFormError("auth-error", "两次输入的密码不一致");
       return;
     }
-    if (!site) {
-      setFormError("auth-error", "请填写站点名称");
-      return;
-    }
-    if (gateway && !/^https?:\/\/[^\s]+$/i.test(gateway)) {
-      setFormError("auth-error", "播放网关地址需以 http:// 或 https:// 开头");
-      return;
-    }
     const button = form.querySelector('button[type="submit"]');
     setButtonBusy(button, true, "正在建立影栈…");
     try {
@@ -1506,8 +1470,6 @@
         body: {
           username,
           password,
-          site_name: site,
-          gateway_public_url: gateway,
         },
         skipAuth: true,
       });
@@ -1671,32 +1633,6 @@
   }
 
   // ------------------------------------------------------------------ actions: settings
-
-  async function submitSiteSettings(form) {
-    setFormError("site-form-error", "");
-    const site_name = form.elements.site_name.value.trim();
-    const gateway_public_url = form.elements.gateway_public_url.value.trim();
-    if (!site_name) return setFormError("site-form-error", "请填写站点名称");
-    if (gateway_public_url && !/^https?:\/\/[^\s]+$/i.test(gateway_public_url)) {
-      return setFormError("site-form-error", "播放网关地址需以 http:// 或 https:// 开头");
-    }
-    const button = form.querySelector('button[type="submit"]');
-    setButtonBusy(button, true, "保存中…");
-    try {
-      const result = await api("/api/settings", {
-        method: "PUT",
-        body: { site_name, gateway_public_url },
-      });
-      setSettings(result.settings);
-      showToast("设置已保存", "success");
-      render();
-    } catch (error) {
-      if (error.status !== 401) {
-        setFormError("site-form-error", error.message);
-        setButtonBusy(button, false);
-      }
-    }
-  }
 
   async function submitPassword(form) {
     setFormError("password-form-error", "");
@@ -1891,7 +1827,6 @@
     if (form.id === "login-form") await submitLogin(form);
     else if (form.id === "setup-form") await submitSetup(form);
     else if (form.id === "library-form") await submitLibrary(form);
-    else if (form.id === "site-form") await submitSiteSettings(form);
     else if (form.id === "password-form") await submitPassword(form);
   });
 

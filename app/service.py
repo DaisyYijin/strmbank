@@ -366,6 +366,20 @@ class AppService:
             },
         }
 
+    def remember_gateway_url(self, gateway_url: str) -> None:
+        """Auto-detect the 6086 gateway origin from the admin request host."""
+        if self.config.gateway_public_url or not gateway_url:
+            return
+        try:
+            normalized = normalize_http_url(gateway_url, "播放网关地址")
+        except GenerationError:
+            return
+        with self.db() as conn:
+            current = _meta(conn).get("gateway_public_url", "")
+            if current != normalized:
+                _set_meta(conn, "gateway_public_url", normalized)
+                logger.info("播放网关地址自动识别为：%s", normalized)
+
     def update_settings(self, payload: dict) -> dict:
         with self.db() as conn:
             meta = _meta(conn)

@@ -31,7 +31,12 @@ def free_port() -> int:
 
 
 class ServerProcess:
-    def __init__(self, admin_password: str = TEST_PASSWORD, admin_username: str = "admin"):
+    def __init__(
+        self,
+        admin_password: str = TEST_PASSWORD,
+        admin_username: str = "admin",
+        gateway_public_url: str | None = None,
+    ):
         self.web_port = free_port()
         self.gateway_port = free_port()
         self.base_url = f"http://127.0.0.1:{self.web_port}"
@@ -44,6 +49,9 @@ class ServerProcess:
         self.log_path = self.root / "server.log"
         self._admin_password = admin_password
         self._admin_username = admin_username
+        self._gateway_public_url = (
+            self.gateway_url if gateway_public_url is None else gateway_public_url
+        )
         self.process: subprocess.Popen | None = None
 
     def env(self) -> dict:
@@ -58,7 +66,7 @@ class ServerProcess:
                 "STRMBANK_GATEWAY_PORT": str(self.gateway_port),
                 "STRMBANK_ADMIN_USERNAME": self._admin_username,
                 "STRMBANK_ADMIN_PASSWORD": self._admin_password,
-                "STRMBANK_GATEWAY_PUBLIC_URL": self.gateway_url,
+                "STRMBANK_GATEWAY_PUBLIC_URL": self._gateway_public_url,
                 "STRMBANK_LOG_LEVEL": "INFO",
                 "PYTHONUNBUFFERED": "1",
                 "PYTHONIOENCODING": "utf-8",
@@ -426,7 +434,7 @@ class IntegrationTests(unittest.TestCase):
             self.assertIn("已根据环境变量创建首次管理员", server_logs)
 
     def test_first_run_setup_wizard_and_duplicate_setup_rejection(self) -> None:
-        with running_server(admin_password="") as server:
+        with running_server(admin_password="", gateway_public_url="") as server:
             client = ApiClient(server.base_url)
             status, payload, _, _ = client.call("GET", "/api/bootstrap")
             self.assertEqual(status, 200)
@@ -438,7 +446,7 @@ class IntegrationTests(unittest.TestCase):
             status, payload, _, _ = client.call(
                 "POST",
                 "/api/setup",
-                {"username": "curator", "password": "short", "site_name": "影栈"},
+                {"username": "curator", "password": "short"},
                 csrf=False,
             )
             self.assertEqual(status, 400)
@@ -448,14 +456,12 @@ class IntegrationTests(unittest.TestCase):
                 {
                     "username": "curator",
                     "password": "Curator123!",
-                    "site_name": "我的私人影栈",
-                    "gateway_public_url": server.gateway_url,
                 },
                 csrf=False,
             )
             self.assertEqual(status, 201, payload)
             self.assertEqual(payload["user"]["username"], "curator")
-            self.assertEqual(payload["settings"]["site_name"], "我的私人影栈")
+            self.assertEqual(payload["settings"]["site_name"], "影栈")
             self.assertEqual(payload["settings"]["gateway_public_url"], server.gateway_url)
             self.assertIn("strmbank_session=", headers.get("Set-Cookie", ""))
             self.assertIn("HttpOnly", headers.get("Set-Cookie", ""))
@@ -466,13 +472,13 @@ class IntegrationTests(unittest.TestCase):
             status, payload, _, _ = client.call(
                 "POST",
                 "/api/setup",
-                {"username": "other", "password": "OtherPass123", "site_name": "x"},
+                {"username": "other", "password": "OtherPass123"},
                 csrf=False,
             )
             self.assertEqual(status, 409)
             status, payload, _, _ = client.call("GET", "/api/bootstrap")
             self.assertTrue(payload["initialized"])
-            self.assertEqual(payload["site_name"], "我的私人影栈")
+            self.assertEqual(payload["site_name"], "影栈")
             status, _ = client.login("curator", "Curator123!")
             self.assertEqual(status, 200)
 
