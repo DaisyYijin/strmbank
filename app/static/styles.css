@@ -3626,17 +3626,22 @@ html[data-theme="light"] .toast {
 }
 
 .p115-login-form {
+  display: block;
+}
+
+.p115-device-row {
   display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 14px;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
 }
 
-.p115-login-form .field {
-  flex: 1 1 260px;
+.p115-device-row select {
+  flex: 1;
+  min-width: 0;
 }
 
-.p115-login-form .btn {
+.p115-device-row .btn {
   flex: none;
   height: 42px;
 }
@@ -3990,7 +3995,11 @@ html[data-theme="light"] .toast {
     width: 100%;
   }
 
-  .p115-login-form .btn {
+  .p115-device-row {
+    flex-wrap: wrap;
+  }
+
+  .p115-device-row .btn {
     width: 100%;
   }
 

@@ -5,6 +5,8 @@ import io
 import logging
 from datetime import datetime
 
+from . import prepare_p115client
+
 logger = logging.getLogger("strmbank.p115")
 
 DEFAULT_APP = "android"
@@ -45,6 +47,7 @@ def _error_text(exc: Exception | str) -> str:
 def available_devices() -> list[dict]:
     devices: list[dict] = []
     try:
+        prepare_p115client()
         from p115client.const import AVAILABLE_APPS
     except Exception:  # noqa: BLE001 - fall back to the pinned device list
         AVAILABLE_APPS = None
@@ -76,9 +79,11 @@ def validate_app(value: object) -> str:
 
 def _load_client():
     try:
+        prepare_p115client()
         from p115client import P115Client
-    except ImportError as exc:
-        raise P115AuthError("当前镜像缺少 p115client 依赖，请重新构建镜像") from exc
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("加载 p115client 失败")
+        raise P115AuthError(f"115 客户端加载失败：{_error_text(exc)}") from exc
     return P115Client
 
 

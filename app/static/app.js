@@ -1359,12 +1359,14 @@
         </div>
       </div>
       <form id="p115-qr-form" class="p115-login-form" novalidate>
-        <div class="field">
+        <div class="field p115-device-field">
           <label for="p115-app">登录设备</label>
-          <select id="p115-app" name="app">${options}</select>
+          <div class="p115-device-row">
+            <select id="p115-app" name="app">${options}</select>
+            <button class="btn btn-primary" type="submit">${icon("qrCode", 17)}${qr ? "重新生成二维码" : "生成登录二维码"}</button>
+          </div>
           <span class="help">扫描确认后，登录会话会绑定到所选设备。默认推荐「115生活_安卓端」。</span>
         </div>
-        <button class="btn btn-primary" type="submit">${icon("qrCode", 17)}${qr ? "重新生成二维码" : "生成登录二维码"}</button>
       </form>
       ${qrBlock}
     </section>`;

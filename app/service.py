@@ -73,6 +73,11 @@ def _service_error(exc: Exception) -> ServiceError:
     return ServiceError("操作未完成，请稍后重试", 500, "internal_error")
 
 
+def _brief_error(exc: Exception) -> str:
+    message = " ".join(str(exc).split())
+    return message[:240] or exc.__class__.__name__
+
+
 class AppService:
     def __init__(self, config: Config):
         self.config = config
@@ -500,6 +505,13 @@ class AppService:
             login = p115_auth.create_qr_login(app)
         except p115_auth.P115AuthError as exc:
             raise ServiceError(str(exc), 502, "p115_login_failed") from exc
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("生成 115 登录二维码异常")
+            raise ServiceError(
+                f"生成 115 登录二维码失败：{_brief_error(exc)}",
+                502,
+                "p115_login_failed",
+            ) from exc
         session_id = uuid.uuid4().hex
         now = time.time()
         with self._p115_qr_lock:
@@ -543,6 +555,13 @@ class AppService:
             )
         except p115_auth.P115AuthError as exc:
             raise ServiceError(str(exc), 502, "p115_poll_failed") from exc
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("查询 115 扫码状态异常")
+            raise ServiceError(
+                f"查询 115 扫码状态失败：{_brief_error(exc)}",
+                502,
+                "p115_poll_failed",
+            ) from exc
         status = str(result.get("status") or "waiting")
         message = str(result.get("message") or "")
         if status in {"expired", "canceled"}:
@@ -561,6 +580,13 @@ class AppService:
             )
         except p115_auth.P115AuthError as exc:
             raise ServiceError(str(exc), 502, "p115_login_failed") from exc
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("完成 115 扫码登录异常")
+            raise ServiceError(
+                f"115 账号登录失败：{_brief_error(exc)}",
+                502,
+                "p115_login_failed",
+            ) from exc
         account = self._save_p115_account(
             login["cookies"], session["app"], profile
         )
@@ -583,8 +609,17 @@ class AppService:
                     "115 登录状态已失效，请重新扫码登录", 409, "p115_session_expired"
                 )
             profile = p115_auth.fetch_profile(row["cookies"], fallback=fallback)
+        except ServiceError:
+            raise
         except p115_auth.P115AuthError as exc:
             raise ServiceError(str(exc), 502, "p115_refresh_failed") from exc
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("刷新 115 账号信息异常")
+            raise ServiceError(
+                f"刷新 115 账号信息失败：{_brief_error(exc)}",
+                502,
+                "p115_refresh_failed",
+            ) from exc
         return self._save_p115_account(
             row["cookies"], row["app"] or p115_auth.DEFAULT_APP, profile
         )

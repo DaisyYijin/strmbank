@@ -8,14 +8,15 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     STRMBANK_GATEWAY_PORT=6086 \
     STRMBANK_CONFIG_DIR=/app/config \
     STRMBANK_MEDIA_ROOT=/app/media \
-    STRMBANK_LOGO_DIR=/app/logo
+    STRMBANK_LOGO_DIR=/app/logo \
+    HOME=/app/config/.p115-home
 
 WORKDIR /app
 
 RUN apk add --no-cache su-exec tzdata libstdc++ \
     && addgroup -S -g 1000 strmbank \
     && adduser -S -D -H -u 1000 -G strmbank strmbank \
-    && mkdir -p /app/config /app/media /app/logo \
+    && mkdir -p /app/config /app/media /app/logo /app/config/.p115-home \
     && chown -R strmbank:strmbank /app/config /app/media /app/logo
 
 COPY requirements.txt /app/requirements.txt
@@ -24,6 +25,9 @@ RUN pip install --no-cache-dir -r /app/requirements.txt
 COPY --chown=strmbank:strmbank app /app/app
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
+RUN mkdir -p /tmp/p115-smoke \
+    && HOME=/tmp/p115-smoke python -c "import app; from app.p115_auth import available_devices, _qr_data_url; from p115client import P115Client; assert len(available_devices()) > 0; assert _qr_data_url('https://115.com').startswith('data:image/svg+xml;base64,'); print('p115client import ok')" \
+    && rm -rf /tmp/p115-smoke
 
 EXPOSE 6060 6086
 VOLUME ["/app/config", "/app/media", "/app/logo"]

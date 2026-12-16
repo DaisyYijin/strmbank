@@ -8,7 +8,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 
-from . import __version__
+from . import __version__, prepare_p115client
 from .generator import GenerationError, normalize_http_url
 
 USER_AGENT = f"Strmbank/{__version__}"
@@ -393,10 +393,11 @@ def _p115_error(exc: Exception) -> str:
 
 def _load_p115client():
     try:
+        prepare_p115client()
         from p115client import P115Client
         from p115client.tool import get_id, iter_files
-    except ImportError as exc:
-        raise SourceError("当前镜像缺少 p115client 依赖，请重新构建镜像") from exc
+    except Exception as exc:  # noqa: BLE001
+        raise SourceError(f"115 客户端加载失败：{_p115_error(exc)}") from exc
     return P115Client, get_id, iter_files
 
 

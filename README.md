@@ -29,7 +29,11 @@
 
 115 账号登陆：
 
-![115 账号登陆](docs/screenshots/p115-account.png)
+![115 账号登陆](docs/screenshots/p115-login.png)
+
+登录后的账号信息：
+
+![登录后的 115 账号信息](docs/screenshots/p115-account.png)
 
 ## 工作方式
 
@@ -208,6 +212,7 @@ docker logs -f strmbank
 - 退出 115 账号会同时清空已保存的 115 凭据和媒体库中旧的 Cookies，重新扫码登录即可恢复扫描与播放。
 - 登录状态失效后，扫描任务会失败并给出原因，播放网关会返回 `502`；请到「账号登陆」重新扫码登录。
 - 二维码会话保存在内存中，有效期约 5 分钟；容器重启或二维码过期后需要重新生成。
+- 容器入口会把 `HOME` 指向 `/app/config/.p115-home`，确保 p115client 以非 root 用户运行时也能创建缓存目录；该目录不可写时会自动回退到临时目录。
 - 扫描使用 `p115client` 的 `iter_files(..., with_path=True)`，并发限制为 3、冷却 0.5 秒，降低 115 接口风控触发概率。大目录首次扫描需要一定时间，任务会在后台运行。
 - 115 网盘允许同目录存在重名文件；STRM 只能对应其中一个同名文件，影栈按扫描结果去重保留一个。
 - p115client 0.0.9.8.5.1 在 Python 3.12 下会引用 Python 3.13 新增的 `os.process_cpu_count`，项目已在 [app/__init__.py](app/__init__.py) 中提供兼容处理。

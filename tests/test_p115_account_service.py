@@ -158,6 +158,16 @@ class P115AccountServiceTests(unittest.TestCase):
         self.assertFalse(state["logged_in"])
         self.assertEqual(self.service.p115_cookies(), "")
 
+    def test_unexpected_qr_error_is_reported_with_context(self) -> None:
+        with patch(
+            "app.service.p115_auth.create_qr_login",
+            side_effect=PermissionError("cache home is not writable"),
+        ):
+            with self.assertRaises(ServiceError) as context:
+                self.service.start_p115_qr("android")
+        self.assertEqual(context.exception.status, 502)
+        self.assertIn("cache home is not writable", context.exception.message)
+
 
 if __name__ == "__main__":
     unittest.main()
