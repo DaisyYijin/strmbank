@@ -14,18 +14,22 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import p115_auth, p115_store
+from . import p115_auth, p115_store, p115_sync
 from .cloud import SourceError, list_source_entries, validate_source_settings
 from .config import Config
 from .db import connect, init_db, parse_utc, utc_in, utc_now
 from .generator import (
+    DEFAULT_DATA_EXTENSIONS,
     DEFAULT_EXTENSIONS,
+    DEFAULT_IMAGE_EXTENSIONS,
     GenerationError,
     generate_library,
     normalize_extensions,
     normalize_http_url,
+    normalize_optional_extensions,
     normalize_patterns,
     normalize_query,
+    parse_extensions,
     resolve_under,
     summarize_result,
 )
@@ -76,6 +80,36 @@ def _service_error(exc: Exception) -> ServiceError:
 def _brief_error(exc: Exception) -> str:
     message = " ".join(str(exc).split())
     return message[:240] or exc.__class__.__name__
+
+
+def _empty_sync_state() -> dict:
+    return {
+        "library_id": 0,
+        "last_event_id": 0,
+        "last_event_time": 0,
+        "full_last_at": None,
+        "full_last_status": "never",
+        "full_last_message": "",
+        "full_ok_at": None,
+        "incremental_last_at": None,
+        "incremental_last_status": "never",
+        "incremental_last_message": "",
+        "updated_at": None,
+    }
+
+
+def _summarize_sync_result(result: dict, full: bool) -> str:
+    if not result.get("events"):
+        return "未读取到 115 生活日志事件；请确认已在 115 中开启最近记录"
+    text = (
+        f"处理 {result.get('events', 0)} 条事件，"
+        f"新增 {result.get('created', 0)}，更新 {result.get('updated', 0)}，"
+        f"跳过 {result.get('skipped', 0)}，删除 {result.get('deleted', 0)}，"
+        f"失败 {result.get('failed', 0)}"
+    )
+    if result.get("conflicts"):
+        text += f"，重名跳过 {result['conflicts']}"
+    return text
 
 
 class AppService:
@@ -862,9 +896,25 @@ class AppService:
                 base_url = normalize_http_url(field("base_url"), "媒体源地址")
                 query_string = normalize_query(field("query_string", ""))
             extensions = normalize_extensions(field("extensions", DEFAULT_EXTENSIONS))
+            image_extensions = normalize_optional_extensions(
+                field("image_extensions", DEFAULT_IMAGE_EXTENSIONS), "媒体图片后缀"
+            )
+            data_extensions = normalize_optional_extensions(
+                field("data_extensions", DEFAULT_DATA_EXTENSIONS), "数据文件后缀"
+            )
             patterns = normalize_patterns(field("exclude_patterns", ""))
         except (GenerationError, SourceError) as exc:
             raise ServiceError(str(exc)) from exc
+
+        video_suffixes = parse_extensions(extensions)
+        image_suffixes = parse_extensions(image_extensions)
+        data_suffixes = parse_extensions(data_extensions)
+        if (
+            video_suffixes & image_suffixes
+            or video_suffixes & data_suffixes
+            or image_suffixes & data_suffixes
+        ):
+            raise ServiceError("请确保视频文件后缀、媒体图片后缀与数据文件后缀互不重复")
 
         source_username_raw = field("source_username", "")
         if source_username_raw is None:
@@ -964,6 +1014,8 @@ class AppService:
             "query_string": query_string,
             "url_mode": url_mode,
             "extensions": extensions,
+            "image_extensions": image_extensions,
+            "data_extensions": data_extensions,
             "exclude_patterns": "\n".join(patterns),
             "overwrite": flags["overwrite"],
             "delete_orphans": flags["delete_orphans"],
@@ -978,9 +1030,9 @@ class AppService:
             cursor = conn.execute(
                 "INSERT INTO libraries (name, source_type, source_url, source_path, source_username, "
                 "source_password, output_dir, base_url, query_string, url_mode, extensions, "
-                "exclude_patterns, overwrite, delete_orphans, enabled, interval_minutes, "
+                "image_extensions, data_extensions, exclude_patterns, overwrite, delete_orphans, enabled, interval_minutes, "
                 "last_status, last_message, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'never', '', ?, ?)",
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'never', '', ?, ?)",
                 (
                     data["name"],
                     data["source_type"],
@@ -993,6 +1045,8 @@ class AppService:
                     data["query_string"],
                     data["url_mode"],
                     data["extensions"],
+                    data["image_extensions"],
+                    data["data_extensions"],
                     data["exclude_patterns"],
                     int(data["overwrite"]),
                     int(data["delete_orphans"]),
@@ -1028,7 +1082,8 @@ class AppService:
             conn.execute(
                 "UPDATE libraries SET name = ?, source_type = ?, source_url = ?, source_path = ?, "
                 "source_username = ?, source_password = ?, output_dir = ?, base_url = ?, "
-                "query_string = ?, url_mode = ?, extensions = ?, exclude_patterns = ?, "
+                "query_string = ?, url_mode = ?, extensions = ?, image_extensions = ?, "
+                "data_extensions = ?, exclude_patterns = ?, "
                 "overwrite = ?, delete_orphans = ?, enabled = ?, interval_minutes = ?, "
                 "updated_at = ? WHERE id = ?",
                 (
@@ -1043,6 +1098,8 @@ class AppService:
                     data["query_string"],
                     data["url_mode"],
                     data["extensions"],
+                    data["image_extensions"],
+                    data["data_extensions"],
                     data["exclude_patterns"],
                     int(data["overwrite"]),
                     int(data["delete_orphans"]),
@@ -1054,6 +1111,8 @@ class AppService:
             )
             if data["output_dir"] != existing["output_dir"]:
                 conn.execute("DELETE FROM artifacts WHERE library_id = ?", (library_id,))
+                conn.execute("DELETE FROM sync_entries WHERE library_id = ?", (library_id,))
+                conn.execute("DELETE FROM sync_state WHERE library_id = ?", (library_id,))
         library = self.get_library(library_id)
         assert library is not None
         return library
@@ -1066,6 +1125,387 @@ class AppService:
             raise ServiceError("该媒体库正在生成，请等待当前任务完成", 409, "library_running")
         with self.db() as conn:
             conn.execute("DELETE FROM libraries WHERE id = ?", (library_id,))
+
+    # ------------------------------------------------------------------ media sync
+    @staticmethod
+    def _write_sync_state(conn: sqlite3.Connection, state: dict) -> None:
+        keys = (
+            "library_id",
+            "last_event_id",
+            "last_event_time",
+            "full_last_at",
+            "full_last_status",
+            "full_last_message",
+            "full_ok_at",
+            "incremental_last_at",
+            "incremental_last_status",
+            "incremental_last_message",
+            "updated_at",
+        )
+        conn.execute(
+            "INSERT INTO sync_state ("
+            + ", ".join(keys)
+            + ") VALUES ("
+            + ", ".join("?" for _ in keys)
+            + ") ON CONFLICT(library_id) DO UPDATE SET "
+            + ", ".join(f"{key} = excluded.{key}" for key in keys if key != "library_id"),
+            tuple(state.get(key) for key in keys),
+        )
+
+    def _store_sync_outcome(
+        self,
+        conn: sqlite3.Connection,
+        library_id: int,
+        mode: str,
+        status: str,
+        message: str,
+        *,
+        checkpoint_id: int | None = None,
+        checkpoint_time: int | None = None,
+    ) -> None:
+        row = conn.execute(
+            "SELECT * FROM sync_state WHERE library_id = ?", (library_id,)
+        ).fetchone()
+        state = _empty_sync_state()
+        if row:
+            state.update(dict(row))
+        now = utc_now()
+        state["library_id"] = library_id
+        state["updated_at"] = now
+        if mode == "full":
+            state["full_last_at"] = now
+            state["full_last_status"] = status
+            state["full_last_message"] = message[:500]
+            if status == "success":
+                state["full_ok_at"] = now
+        else:
+            state["incremental_last_at"] = now
+            state["incremental_last_status"] = status
+            state["incremental_last_message"] = message[:500]
+        if status == "success":
+            if checkpoint_id is not None:
+                state["last_event_id"] = int(checkpoint_id)
+            if checkpoint_time is not None:
+                state["last_event_time"] = int(checkpoint_time)
+        self._write_sync_state(conn, state)
+
+    def sync_overview(self) -> dict:
+        libraries = [
+            library
+            for library in self.list_libraries()
+            if library.get("source_type") == "p115"
+        ]
+        with self.db() as conn:
+            states = {
+                int(row["library_id"]): dict(row)
+                for row in conn.execute("SELECT * FROM sync_state")
+            }
+            counts: dict[int, dict[str, int]] = {}
+            for row in conn.execute(
+                "SELECT library_id, kind, COUNT(*) AS count FROM sync_entries GROUP BY library_id, kind"
+            ):
+                bucket = counts.setdefault(
+                    int(row["library_id"]), {"video": 0, "image": 0, "data": 0}
+                )
+                bucket[str(row["kind"])] = int(row["count"])
+        for library in libraries:
+            state = _empty_sync_state()
+            state.update(states.get(int(library["id"]), {}))
+            entry_counts = counts.get(int(library["id"]), {"video": 0, "image": 0, "data": 0})
+            state["entries"] = {
+                "video": entry_counts.get("video", 0),
+                "image": entry_counts.get("image", 0),
+                "data": entry_counts.get("data", 0),
+                "total": sum(entry_counts.values()),
+            }
+            library["sync"] = state
+        return {
+            "libraries": libraries,
+            "active_run_id": self.active_run_id,
+            "p115_logged_in": bool(self.p115_account_state().get("logged_in")),
+        }
+
+    def start_sync(self, library_id: int, mode: str) -> int:
+        if mode not in {"full", "incremental"}:
+            raise ServiceError("同步模式有误")
+        if not self.run_lock.acquire(blocking=False):
+            raise ServiceError("已有任务在运行，请等待当前任务完成", 409, "run_busy")
+        run_id: int | None = None
+        run_mode = "sync_full" if mode == "full" else "sync_incremental"
+        try:
+            with self.db() as conn:
+                row = conn.execute(
+                    "SELECT * FROM libraries WHERE id = ?", (library_id,)
+                ).fetchone()
+                if not row:
+                    raise ServiceError("媒体库不存在", 404, "not_found")
+                library = dict(row)
+                if library.get("source_type") != "p115":
+                    raise ServiceError("仅 115 媒体库支持生活日志同步", 400, "sync_not_supported")
+                state = conn.execute(
+                    "SELECT full_ok_at FROM sync_state WHERE library_id = ?", (library_id,)
+                ).fetchone()
+                if mode == "incremental" and not (state and state["full_ok_at"]):
+                    raise ServiceError(
+                        "请先完成一次全量同步，再执行增量同步", 409, "sync_full_required"
+                    )
+                cookies = self.p115_cookies() or str(library.get("source_password") or "").strip()
+                if not cookies:
+                    raise ServiceError(
+                        "请先在左侧「账号登陆」中登录 115 账号", 409, "p115_not_logged_in"
+                    )
+                gateway = _meta(conn).get("gateway_public_url", "")
+                if not gateway:
+                    raise ServiceError(
+                        "播放网关地址尚未设置，请先在设置中填写播放网关地址",
+                        409,
+                        "gateway_not_configured",
+                    )
+                now = utc_now()
+                cursor = conn.execute(
+                    "INSERT INTO runs (library_id, library_name, mode, status, \"trigger\", started_at) "
+                    "VALUES (?, ?, ?, 'running', 'manual', ?)",
+                    (library_id, library["name"], run_mode, now),
+                )
+                run_id = int(cursor.lastrowid)
+            with self._state_lock:
+                self.active_library_id = library_id
+                self.active_run_id = run_id
+            worker = threading.Thread(
+                target=self._sync_worker,
+                args=(run_id, library_id, mode),
+                name=f"strmbank-sync-{run_id}",
+                daemon=True,
+            )
+            worker.start()
+            return run_id
+        except Exception:
+            with self._state_lock:
+                self.active_library_id = None
+                self.active_run_id = None
+            if run_id is not None:
+                try:
+                    with self.db() as conn:
+                        message = "同步任务未能启动"
+                        conn.execute(
+                            "UPDATE runs SET status = 'failed', finished_at = ?, message = ? "
+                            "WHERE id = ?",
+                            (utc_now(), message, run_id),
+                        )
+                        self._store_sync_outcome(
+                            conn, library_id, mode, "failed", message
+                        )
+                except sqlite3.Error:
+                    logger.exception("同步任务 #%s 的启动失败状态未能写入", run_id)
+            self.run_lock.release()
+            raise
+
+    def _sync_worker(self, run_id: int, library_id: int, mode: str) -> None:
+        full = mode == "full"
+        try:
+            with self.db() as conn:
+                row = conn.execute(
+                    "SELECT * FROM libraries WHERE id = ?", (library_id,)
+                ).fetchone()
+                if not row:
+                    raise ServiceError("媒体库不存在", 404, "not_found")
+                library = dict(row)
+                if library.get("source_type") != "p115":
+                    raise ServiceError("仅 115 媒体库支持生活日志同步", 400, "sync_not_supported")
+                state_row = conn.execute(
+                    "SELECT * FROM sync_state WHERE library_id = ?", (library_id,)
+                ).fetchone()
+                state = _empty_sync_state()
+                if state_row:
+                    state.update(dict(state_row))
+                entries = [
+                    dict(entry)
+                    for entry in conn.execute(
+                        "SELECT * FROM sync_entries WHERE library_id = ?",
+                        (library_id,),
+                    ).fetchall()
+                ]
+                gateway_public_url = _meta(conn).get("gateway_public_url", "")
+            cookies = self.p115_cookies() or str(library.get("source_password") or "").strip()
+            if not cookies:
+                raise ServiceError(
+                    "请先在左侧「账号登陆」中登录 115 账号", 409, "p115_not_logged_in"
+                )
+            output_root = resolve_under(
+                self.config.media_root, library.get("output_dir"), "STRM 输出目录"
+            )
+            video_extensions = parse_extensions(library.get("extensions") or "")
+            image_extensions = parse_extensions(library.get("image_extensions") or "")
+            data_extensions = parse_extensions(library.get("data_extensions") or "")
+            source = p115_sync.open_source(cookies)
+            result = p115_sync.sync_library(
+                source,
+                library,
+                entries,
+                full=full,
+                checkpoint_time=int(state.get("last_event_time") or 0),
+                gateway_public_url=gateway_public_url,
+                output_root=output_root,
+                video_extensions=video_extensions,
+                image_extensions=image_extensions,
+                data_extensions=data_extensions,
+            )
+            status = "success"
+            if result.get("failed", 0) > 0:
+                touched = (
+                    result.get("created", 0)
+                    + result.get("updated", 0)
+                    + result.get("skipped", 0)
+                    + result.get("deleted", 0)
+                )
+                status = "partial" if touched > 0 else "failed"
+            message = _summarize_sync_result(result, full)
+            issues = result.get("issues", [])[:60]
+            now = utc_now()
+            checkpoint_id: int | None = None
+            checkpoint_time: int | None = None
+            if status == "success":
+                if full:
+                    checkpoint_id = int(result.get("checkpoint_id") or 0)
+                    checkpoint_time = int(
+                        max(
+                            int(state.get("last_event_time") or 0),
+                            int(result.get("checkpoint_time") or 0),
+                            int(time.time())
+                            if not result.get("checkpoint_time")
+                            else 0,
+                        )
+                    )
+                else:
+                    checkpoint_id = max(
+                        int(result.get("checkpoint_id") or 0),
+                        int(state.get("last_event_id") or 0),
+                    )
+                    checkpoint_time = max(
+                        int(result.get("checkpoint_time") or 0),
+                        int(state.get("last_event_time") or 0),
+                    )
+            with self.db() as conn:
+                for rel_path in result.get("removed_artifacts", []):
+                    conn.execute(
+                        "DELETE FROM artifacts WHERE library_id = ? AND output_dir = ? "
+                        "AND rel_path = ?",
+                        (library_id, library["output_dir"], rel_path),
+                    )
+                for artifact in result.get("artifacts", []):
+                    conn.execute(
+                        "INSERT INTO artifacts (library_id, output_dir, rel_path, source_rel, "
+                        "url, pickcode, generated_at) VALUES (?, ?, ?, ?, ?, ?, ?) "
+                        "ON CONFLICT(library_id, rel_path) DO UPDATE SET "
+                        "output_dir = excluded.output_dir, source_rel = excluded.source_rel, "
+                        "url = excluded.url, pickcode = excluded.pickcode, "
+                        "generated_at = excluded.generated_at",
+                        (
+                            library_id,
+                            library["output_dir"],
+                            artifact["rel_path"],
+                            artifact["source_rel"],
+                            artifact["url"],
+                            artifact.get("pickcode", ""),
+                            now,
+                        ),
+                    )
+                for file_id in result.get("entries_removed", []):
+                    conn.execute(
+                        "DELETE FROM sync_entries WHERE library_id = ? AND file_id = ?",
+                        (library_id, str(file_id)),
+                    )
+                for entry in result.get("entries_upserted", []):
+                    conn.execute(
+                        "INSERT INTO sync_entries (library_id, file_id, source_rel, output_rel, "
+                        "kind, pickcode, sha1, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+                        "ON CONFLICT(library_id, file_id) DO UPDATE SET "
+                        "source_rel = excluded.source_rel, output_rel = excluded.output_rel, "
+                        "kind = excluded.kind, pickcode = excluded.pickcode, "
+                        "sha1 = excluded.sha1, updated_at = excluded.updated_at",
+                        (
+                            library_id,
+                            str(entry["file_id"]),
+                            entry["source_rel"],
+                            entry["output_rel"],
+                            entry["kind"],
+                            entry.get("pickcode", ""),
+                            entry.get("sha1", ""),
+                            entry.get("updated_at") or now,
+                        ),
+                    )
+                self._store_sync_outcome(
+                    conn,
+                    library_id,
+                    mode,
+                    status,
+                    message,
+                    checkpoint_id=checkpoint_id,
+                    checkpoint_time=checkpoint_time,
+                )
+                conn.execute(
+                    "UPDATE runs SET status = ?, finished_at = ?, total = ?, created = ?, "
+                    "updated = ?, skipped = ?, conflicts = ?, deleted = ?, failed = ?, "
+                    "message = ?, errors_json = ? WHERE id = ?",
+                    (
+                        status,
+                        now,
+                        result.get("events", 0),
+                        result.get("created", 0),
+                        result.get("updated", 0),
+                        result.get("skipped", 0),
+                        result.get("conflicts", 0),
+                        result.get("deleted", 0),
+                        result.get("failed", 0),
+                        message,
+                        json.dumps(issues, ensure_ascii=False),
+                        run_id,
+                    ),
+                )
+                conn.execute(
+                    "DELETE FROM runs WHERE id NOT IN "
+                    "(SELECT id FROM runs ORDER BY id DESC LIMIT 500)"
+                )
+            logger.info(
+                "同步任务 #%s %s：%s（%s）",
+                run_id,
+                library["name"],
+                message,
+                "全量同步" if full else "增量同步",
+            )
+        except Exception as exc:  # noqa: BLE001 - a failed run must be recorded
+            if isinstance(exc, ServiceError):
+                detail = exc.message
+            else:
+                logger.exception("同步任务 #%s 执行异常", run_id)
+                detail = str(exc).strip() or exc.__class__.__name__
+            message = f"同步失败：{detail}"[:500]
+            try:
+                with self.db() as conn:
+                    conn.execute(
+                        "UPDATE runs SET status = 'failed', finished_at = ?, message = ?, "
+                        "errors_json = ? WHERE id = ?",
+                        (
+                            utc_now(),
+                            message,
+                            json.dumps([message], ensure_ascii=False),
+                            run_id,
+                        ),
+                    )
+                    exists = conn.execute(
+                        "SELECT 1 FROM libraries WHERE id = ?", (library_id,)
+                    ).fetchone()
+                    if exists:
+                        self._store_sync_outcome(
+                            conn, library_id, mode, "failed", message
+                        )
+            except sqlite3.Error:
+                logger.exception("同步任务 #%s 的失败状态未能写入", run_id)
+        finally:
+            with self._state_lock:
+                self.active_library_id = None
+                self.active_run_id = None
+            self.run_lock.release()
 
     # ------------------------------------------------------------------ runs
     def start_run(self, library_id: int, dry_run: bool, trigger: str = "manual") -> int:

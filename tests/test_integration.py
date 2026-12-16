@@ -511,6 +511,13 @@ class IntegrationTests(unittest.TestCase):
                 "POST", "/api/p115/devices/logout", {"ssoent": "F1"}
             )
             self.assertEqual(status, 409)
+            status, payload, _, _ = client.call("GET", "/api/sync")
+            self.assertEqual(status, 200)
+            self.assertEqual(payload["libraries"], [])
+            status, payload, _, _ = client.call(
+                "POST", "/api/libraries/1/sync", {"mode": "unknown"}
+            )
+            self.assertEqual(status, 400)
             status, payload, _, _ = client.call("GET", "/api/libraries")
             self.assertEqual(status, 200)
             self.assertFalse(payload["p115_logged_in"])

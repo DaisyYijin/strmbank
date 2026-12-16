@@ -1,0 +1,188 @@
+from __future__ import annotations
+
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from app import p115_store
+from app.config import load_config
+from app.service import AppService, ServiceError
+
+
+class FakeLifeSource:
+    def __init__(
+        self,
+        events: list[dict],
+        *,
+        paths: dict[str, str] | None = None,
+        parent_paths: dict[str, str] | None = None,
+        pickcodes: dict[str, str] | None = None,
+        downloads: dict[str, bytes] | None = None,
+    ) -> None:
+        self.events = events
+        self.paths = paths or {}
+        self.parent_paths = parent_paths or {}
+        self.pickcodes = pickcodes or {}
+        self.downloads = downloads or {}
+        self.full = None
+        self.checkpoint_time = None
+
+    def iter_events(self, *, full: bool, checkpoint_time: int):
+        self.full = full
+        self.checkpoint_time = checkpoint_time
+        return iter(self.events)
+
+    def parent_path(self, parent_id: object) -> str:
+        return self.parent_paths.get(str(parent_id), "")
+
+    def file_path(self, file_id: object) -> str:
+        return self.paths[str(file_id)]
+
+    def pickcode(self, file_id: object) -> str:
+        return self.pickcodes[str(file_id)]
+
+    def download_bytes(self, pickcode: str) -> bytes:
+        return self.downloads[pickcode]
+
+
+class P115ServiceSyncTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory(prefix="strmbank-sync-service-")
+        root = Path(self._tmp.name)
+        self.config = load_config(
+            {
+                "STRMBANK_CONFIG_DIR": str(root / "config"),
+                "STRMBANK_MEDIA_ROOT": str(root / "media"),
+                "STRMBANK_LOGO_DIR": str(root / "logo"),
+                "STRMBANK_GATEWAY_PORT": "6086",
+            }
+        )
+        self.service = AppService(self.config)
+        self.addCleanup(self.service.close)
+        self.addCleanup(self._tmp.cleanup)
+        self.service.remember_gateway_url("http://127.0.0.1:6086")
+        p115_store.save_account(
+            self.config.config_dir,
+            {
+                "version": 1,
+                "cookies": "UID=1_A1; CID=cid; SEID=seid; KID=kid",
+                "app": "android",
+                "profile": {"user_id": "1", "user_name": "测试用户"},
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-01T00:00:00Z",
+            },
+        )
+        self.library = self.service.create_library(
+            {
+                "name": "115 电影",
+                "source_type": "p115",
+                "source_path": "/电影",
+                "output_dir": str(self.config.media_root / "Movies"),
+                "extensions": ".mp4,.mkv",
+                "image_extensions": ".jpg",
+                "data_extensions": ".nfo",
+            }
+        )
+
+    def wait_run(self, run_id: int) -> dict:
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            run = self.service.get_run(run_id)
+            if run and run["status"] != "running":
+                return run
+            time.sleep(0.02)
+        self.fail(f"run {run_id} did not finish")
+
+    def test_full_then_incremental_sync_persists_state(self) -> None:
+        with self.assertRaises(ServiceError) as context:
+            self.service.start_sync(self.library["id"], "incremental")
+        self.assertEqual(context.exception.code, "sync_full_required")
+
+        full_source = FakeLifeSource(
+            [
+                {
+                    "id": 11,
+                    "type": 2,
+                    "file_id": "v1",
+                    "parent_id": "d1",
+                    "file_name": "movie.mp4",
+                    "sha1": "sv",
+                    "update_time": 1000,
+                },
+                {
+                    "id": 12,
+                    "type": 1,
+                    "file_id": "i1",
+                    "parent_id": "d1",
+                    "file_name": "poster.jpg",
+                    "sha1": "si",
+                    "update_time": 999,
+                },
+            ],
+            paths={
+                "v1": "/电影/movie.mp4",
+                "i1": "/电影/poster.jpg",
+            },
+            pickcodes={"v1": "pv", "i1": "pi"},
+            downloads={"pi": b"poster"},
+        )
+        with patch("app.p115_sync.open_source", return_value=full_source):
+            run_id = self.service.start_sync(self.library["id"], "full")
+            run = self.wait_run(run_id)
+        self.assertEqual(run["status"], "success", run["message"])
+        self.assertEqual(run["mode"], "sync_full")
+        self.assertEqual(run["total"], 2)
+        self.assertEqual(run["created"], 2)
+        output = self.config.media_root / "Movies"
+        self.assertTrue((output / "movie.strm").exists())
+        self.assertEqual((output / "poster.jpg").read_bytes(), b"poster")
+
+        overview = self.service.sync_overview()
+        library = next(item for item in overview["libraries"] if item["id"] == self.library["id"])
+        self.assertIsNotNone(library["sync"]["full_ok_at"])
+        self.assertEqual(library["sync"]["last_event_time"], 1000)
+        self.assertEqual(library["sync"]["entries"], {"video": 1, "image": 1, "data": 0, "total": 2})
+
+        incremental_source = FakeLifeSource(
+            [
+                {
+                    "id": 21,
+                    "type": 22,
+                    "file_id": "v1",
+                    "parent_id": "d1",
+                    "file_name": "movie.mp4",
+                    "update_time": 2000,
+                }
+            ]
+        )
+        with patch("app.p115_sync.open_source", return_value=incremental_source):
+            run_id = self.service.start_sync(self.library["id"], "incremental")
+            run = self.wait_run(run_id)
+        self.assertEqual(run["status"], "success", run["message"])
+        self.assertEqual(run["mode"], "sync_incremental")
+        self.assertEqual(incremental_source.checkpoint_time, 1000)
+        self.assertFalse((output / "movie.strm").exists())
+        self.assertTrue((output / "poster.jpg").exists())
+        overview = self.service.sync_overview()
+        library = next(item for item in overview["libraries"] if item["id"] == self.library["id"])
+        self.assertEqual(library["sync"]["last_event_time"], 2000)
+        self.assertEqual(library["sync"]["entries"]["video"], 0)
+        self.assertEqual(library["sync"]["entries"]["total"], 1)
+
+    def test_library_suffix_groups_are_exposed_and_must_not_overlap(self) -> None:
+        library = self.service.get_library(self.library["id"])
+        assert library is not None
+        self.assertEqual(library["image_extensions"], ".jpg")
+        self.assertEqual(library["data_extensions"], ".nfo")
+        with self.assertRaises(ServiceError):
+            self.service.update_library(self.library["id"], {"image_extensions": ".mp4"})
+        with self.assertRaises(ServiceError):
+            self.service.update_library(
+                self.library["id"], {"data_extensions": ".srt,.jpg"}
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

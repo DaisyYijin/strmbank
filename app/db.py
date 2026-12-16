@@ -39,6 +39,8 @@ CREATE TABLE IF NOT EXISTS libraries (
     query_string TEXT NOT NULL DEFAULT '',
     url_mode TEXT NOT NULL DEFAULT 'direct' CHECK (url_mode IN ('direct', 'gateway')),
     extensions TEXT NOT NULL,
+    image_extensions TEXT NOT NULL DEFAULT '',
+    data_extensions TEXT NOT NULL DEFAULT '',
     exclude_patterns TEXT NOT NULL DEFAULT '',
     overwrite INTEGER NOT NULL DEFAULT 1,
     delete_orphans INTEGER NOT NULL DEFAULT 0,
@@ -84,6 +86,36 @@ CREATE TABLE IF NOT EXISTS artifacts (
 
 CREATE INDEX IF NOT EXISTS idx_runs_started ON runs (started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_artifacts_library ON artifacts (library_id);
+
+CREATE TABLE IF NOT EXISTS sync_state (
+    library_id INTEGER PRIMARY KEY REFERENCES libraries(id) ON DELETE CASCADE,
+    last_event_id INTEGER NOT NULL DEFAULT 0,
+    last_event_time INTEGER NOT NULL DEFAULT 0,
+    full_last_at TEXT,
+    full_last_status TEXT NOT NULL DEFAULT 'never',
+    full_last_message TEXT NOT NULL DEFAULT '',
+    full_ok_at TEXT,
+    incremental_last_at TEXT,
+    incremental_last_status TEXT NOT NULL DEFAULT 'never',
+    incremental_last_message TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sync_entries (
+    library_id INTEGER NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+    file_id TEXT NOT NULL,
+    source_rel TEXT NOT NULL,
+    output_rel TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('video', 'image', 'data')),
+    pickcode TEXT NOT NULL DEFAULT '',
+    sha1 TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (library_id, file_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_sync_entries_library ON sync_entries (library_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_sync_entries_output
+    ON sync_entries (library_id, output_rel);
 """
 
 
@@ -123,7 +155,16 @@ def init_db(db_path: str | Path) -> None:
         conn.execute("PRAGMA journal_mode = WAL")
         conn.execute("PRAGMA synchronous = NORMAL")
         conn.executescript(SCHEMA)
-        conn.execute("PRAGMA user_version = 5")
+        columns = {
+            row["name"] for row in conn.execute("PRAGMA table_info(libraries)")
+        }
+        for name, declaration in (
+            ("image_extensions", "TEXT NOT NULL DEFAULT ''"),
+            ("data_extensions", "TEXT NOT NULL DEFAULT ''"),
+        ):
+            if name not in columns:
+                conn.execute(f"ALTER TABLE libraries ADD COLUMN {name} {declaration}")
+        conn.execute("PRAGMA user_version = 6")
         conn.commit()
     finally:
         conn.close()

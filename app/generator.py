@@ -14,18 +14,22 @@ DEFAULT_EXTENSIONS = (
     ".mp4,.mkv,.avi,.mov,.m4v,.ts,.m2ts,.wmv,.flv,.webm,"
     ".rmvb,.rm,.mpg,.mpeg,.3gp,.vob,.iso"
 )
+DEFAULT_IMAGE_EXTENSIONS = ".jpg,.jpeg,.png,.webp,.gif"
+DEFAULT_DATA_EXTENSIONS = ".nfo,.srt,.ass,.ssa,.sub,.idx,.vtt"
 
 
 class GenerationError(Exception):
     """Raised when a run stops before it can inspect any media files."""
 
 
-def normalize_extensions(raw: object) -> str:
+def _normalize_extension_tokens(raw: object, label: str, allow_empty: bool) -> str:
     if not isinstance(raw, str):
-        raise GenerationError("扩展名列表格式有误")
+        raise GenerationError(f"{label}格式有误")
     tokens = [token for token in re.split(r"[\s,;，；]+", raw.strip()) if token]
     if not tokens:
-        raise GenerationError("请至少填写一个视频扩展名")
+        if allow_empty:
+            return ""
+        raise GenerationError(f"请至少填写一个{label}")
     result: list[str] = []
     seen: set[str] = set()
     for token in tokens:
@@ -33,13 +37,23 @@ def normalize_extensions(raw: object) -> str:
         if not value.startswith("."):
             value = "." + value
         if not re.fullmatch(r"\.[a-z0-9]{1,12}", value):
-            raise GenerationError(f"扩展名格式有误：{token}")
+            raise GenerationError(f"{label}格式有误：{token}")
         if value not in seen:
             seen.add(value)
             result.append(value)
     if len(result) > 60:
-        raise GenerationError("扩展名数量请控制在 60 个以内")
+        raise GenerationError(f"{label}数量请控制在 60 个以内")
     return ",".join(result)
+
+
+def normalize_extensions(raw: object) -> str:
+    return _normalize_extension_tokens(raw, "视频文件后缀", allow_empty=False)
+
+
+def normalize_optional_extensions(raw: object, label: str) -> str:
+    if raw is None:
+        return ""
+    return _normalize_extension_tokens(raw, label, allow_empty=True)
 
 
 def parse_extensions(normalized: str) -> set[str]:

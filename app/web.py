@@ -416,6 +416,10 @@ class WebHandler(BaseHTTPRequestHandler):
             )
         if re.fullmatch(r"/api/libraries/\d+/run", path):
             return allow({"POST": WebHandler._api_library_run})
+        if re.fullmatch(r"/api/libraries/\d+/sync", path):
+            return allow({"POST": WebHandler._api_library_sync})
+        if path == "/api/sync":
+            return allow({"GET": WebHandler._api_sync})
         if path == "/api/runs":
             return allow({"GET": WebHandler._api_runs})
         if re.fullmatch(r"/api/runs/\d+", path):
@@ -517,6 +521,18 @@ class WebHandler(BaseHTTPRequestHandler):
             raise ServiceError("dry_run 需为布尔值")
         run_id = service.start_run(library_id, dry_run, trigger="manual")
         self._send_json(202, {"run_id": run_id, "status": "running"})
+
+    def _api_library_sync(self, service, session, token, method, path, query) -> None:
+        library_id = self._path_int(path, r"/api/libraries/(\d+)/sync")
+        payload = self._read_json()
+        mode = payload.get("mode")
+        if mode not in {"full", "incremental"}:
+            raise ServiceError("同步模式有误")
+        run_id = service.start_sync(library_id, mode)
+        self._send_json(202, {"run_id": run_id, "status": "running"})
+
+    def _api_sync(self, service, session, token, method, path, query) -> None:
+        self._send_json(200, service.sync_overview())
 
     def _api_runs(self, service, session, token, method, path, query) -> None:
         params = urllib.parse.parse_qs(query)
