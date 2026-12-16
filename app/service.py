@@ -62,7 +62,8 @@ from .security import (
 logger = logging.getLogger("strmbank")
 
 MAX_LOGO_BYTES = 2 * 1024 * 1024
-DEFAULT_TMDB_API_BASE = "https://api.themoviedb.org/3"
+DEFAULT_TMDB_API_BASE = "https://api.themoviedb.org"
+DEFAULT_TMDB_IMAGE_BASE = "https://image.tmdb.org"
 DEFAULT_TMDB_LANGUAGE = "zh-CN"
 DEFAULT_STRM_FORMAT = "pick_code_name"
 DEFAULT_STRM_KEEP_EXT = "true"
@@ -484,7 +485,27 @@ class AppService:
         if not raw:
             return DEFAULT_TMDB_API_BASE
         try:
-            return normalize_http_url(raw, "TMDB API 地址")
+            normalized = normalize_http_url(raw, "TMDB API 域名")
+        except GenerationError as exc:
+            raise ServiceError(str(exc)) from exc
+        if normalized.endswith("/3"):
+            normalized = normalized[:-2].rstrip("/")
+        return normalized
+
+    @staticmethod
+    def _safe_tmdb_api_base(value: object) -> str:
+        try:
+            return AppService._clean_tmdb_api_base(value)
+        except ServiceError:
+            return DEFAULT_TMDB_API_BASE
+
+    @staticmethod
+    def _clean_tmdb_image_url(value: object) -> str:
+        raw = str(value or "").strip()
+        if not raw:
+            return DEFAULT_TMDB_IMAGE_BASE
+        try:
+            return normalize_http_url(raw, "TMDB 图片域名")
         except GenerationError as exc:
             raise ServiceError(str(exc)) from exc
 
@@ -556,7 +577,10 @@ class AppService:
             "site_name": meta.get("site_name") or "影栈",
             "gateway_public_url": meta.get("gateway_public_url", ""),
             "tmdb_api_key": meta.get("tmdb_api_key", ""),
-            "tmdb_base_url": meta.get("tmdb_base_url") or DEFAULT_TMDB_API_BASE,
+            "tmdb_base_url": self._safe_tmdb_api_base(
+                meta.get("tmdb_base_url") or DEFAULT_TMDB_API_BASE
+            ),
+            "tmdb_image_url": meta.get("tmdb_image_url") or DEFAULT_TMDB_IMAGE_BASE,
             "tmdb_language": meta.get("tmdb_language") or DEFAULT_TMDB_LANGUAGE,
             "project_proxy": meta.get("project_proxy", ""),
             "strm_format": meta.get("strm_format") or DEFAULT_STRM_FORMAT,
@@ -975,6 +999,9 @@ class AppService:
             tmdb_base_url = self._clean_tmdb_api_base(
                 provided("tmdb_base_url", DEFAULT_TMDB_API_BASE)
             )
+            tmdb_image_url = self._clean_tmdb_image_url(
+                provided("tmdb_image_url", DEFAULT_TMDB_IMAGE_BASE)
+            )
             tmdb_language = self._clean_tmdb_language(
                 provided("tmdb_language", DEFAULT_TMDB_LANGUAGE)
             )
@@ -996,6 +1023,7 @@ class AppService:
             _set_meta(conn, "gateway_public_url", gateway)
             _set_meta(conn, "tmdb_api_key", tmdb_api_key)
             _set_meta(conn, "tmdb_base_url", tmdb_base_url)
+            _set_meta(conn, "tmdb_image_url", tmdb_image_url)
             _set_meta(conn, "tmdb_language", tmdb_language)
             _set_meta(conn, "project_proxy", project_proxy)
             _set_meta(conn, "strm_format", strm_format)
@@ -1018,6 +1046,8 @@ class AppService:
         base_url = self._clean_tmdb_api_base(
             payload.get("tmdb_base_url", meta.get("tmdb_base_url", DEFAULT_TMDB_API_BASE))
         ).rstrip("/")
+        if not base_url.endswith("/3"):
+            base_url = f"{base_url}/3"
         language = self._clean_tmdb_language(
             payload.get("tmdb_language", meta.get("tmdb_language", DEFAULT_TMDB_LANGUAGE))
         )
@@ -1086,6 +1116,8 @@ class AppService:
         base_url = self._clean_tmdb_api_base(
             meta.get("tmdb_base_url", DEFAULT_TMDB_API_BASE)
         ).rstrip("/")
+        if not base_url.endswith("/3"):
+            base_url = f"{base_url}/3"
         opener = urllib.request.build_opener(
             urllib.request.ProxyHandler({"http": proxy, "https": proxy})
         )

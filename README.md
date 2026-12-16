@@ -19,7 +19,7 @@
 - **Cron 下次运行预览**：增量同步页填写 Cron 后实时显示未来 5 次运行时间，并提供每天指定时间、每 N 分钟、每小时整点、每周一、每月 1 日等可视化快捷方式。
 - **安全清理**：只清理本媒体库记录在案的失效 STRM；扫描结果为零时保留全部现有文件。
 - **定时生成**：每个媒体库可设置独立的生成周期（分钟），后台调度器自动执行。
-- **中文管理后台**：概览、媒体库卡片、任务记录与详情；设置页按 TMDB、项目代理、STRM、Emby、管理员分成五个页签，支持 TMDB 地址/API/语言、代理测试、STRM 直链格式与示例、Emby 连接测试以及管理员账号密码修改。
+- **中文管理后台**：概览、媒体库卡片、任务记录与详情；设置页按 TMDB、项目代理、STRM、Emby、管理员分成五个页签，支持 TMDB API/图片域名、API Key、语言、代理测试、STRM 直链格式与示例、Emby 连接测试以及管理员账号密码修改。
 - **亮色 / 暗色主题**：默认使用亮色主题，右上角一键切换；选择保存在浏览器本地，刷新后保持。
 - **为 Docker 设计**：`6060` 管理后台、`6086` 播放网关，SQLite 持久化，支持 `PUID/PGID`，GitHub Actions 构建 `linux/amd64` 与 `linux/arm64` 镜像并推送 GHCR。
 
@@ -118,7 +118,7 @@ STRMBANK_ADMIN_PASSWORD=ChangeMe-Str0ng
 
 设置页使用五个页签：
 
-- **TMDB**：填写 TMDB API 地址、API Key（v3 API Key 或 v4 Read Access Token）和语言，支持测试连接。
+- **TMDB**：填写 TMDB API 域名（默认 `https://api.themoviedb.org`）、图片域名（默认 `https://image.tmdb.org`）、API Key（v3 API Key 或 v4 Read Access Token）和语言，支持测试连接；请求时自动追加 `/3` 接口前缀。
 - **项目代理**：填写 HTTP/HTTPS 代理地址，支持测试连接。
 - **STRM**：填写 STRM 直连域名、STRM 直连格式、是否保留文件后缀、本地已存在时的处理方式，并实时显示 STRM 直链示例。
   - `pick_code_name`：`/d/{提取码}[.后缀]?/{原文件名}`

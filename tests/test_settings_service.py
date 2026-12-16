@@ -57,6 +57,7 @@ class SettingsServiceTests(unittest.TestCase):
             {
                 "tmdb_api_key": "tmdb-test-key",
                 "tmdb_base_url": "https://tmdb.example.com/3",
+                "tmdb_image_url": "https://images.example.com",
                 "tmdb_language": "ja-JP",
                 "project_proxy": "http://127.0.0.1:7890",
                 "gateway_public_url": "https://strm.example.com",
@@ -68,7 +69,8 @@ class SettingsServiceTests(unittest.TestCase):
             }
         )
         self.assertEqual(result["tmdb_api_key"], "tmdb-test-key")
-        self.assertEqual(result["tmdb_base_url"], "https://tmdb.example.com/3")
+        self.assertEqual(result["tmdb_base_url"], "https://tmdb.example.com")
+        self.assertEqual(result["tmdb_image_url"], "https://images.example.com")
         self.assertEqual(result["tmdb_language"], "ja-JP")
         self.assertEqual(result["project_proxy"], "http://127.0.0.1:7890")
         self.assertEqual(result["gateway_public_url"], "https://strm.example.com")
@@ -95,6 +97,8 @@ class SettingsServiceTests(unittest.TestCase):
         with self.assertRaises(ServiceError):
             self.service.update_settings({"tmdb_base_url": "not-a-url"})
         with self.assertRaises(ServiceError):
+            self.service.update_settings({"tmdb_image_url": "not-a-url"})
+        with self.assertRaises(ServiceError):
             self.service.update_settings({"tmdb_language": "bad language!"})
         with self.assertRaises(ServiceError):
             self.service.update_settings({"strm_format": "legacy"})
@@ -106,6 +110,9 @@ class SettingsServiceTests(unittest.TestCase):
             self.service.update_settings({"emby_url": "not-a-url"})
 
     def test_default_media_directory_is_media_root(self) -> None:
+        settings = self.service.get_settings()
+        self.assertEqual(settings["tmdb_base_url"], "https://api.themoviedb.org")
+        self.assertEqual(settings["tmdb_image_url"], "https://image.tmdb.org")
         self.assertEqual(
             self.service.get_sync_config()["output_dir"],
             str(self.config.media_root.resolve()),

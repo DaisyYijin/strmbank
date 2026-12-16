@@ -2161,29 +2161,36 @@
         <div class="card-title-row">
           <div class="card-title">
             <span class="card-title-icon">${icon("sparkles", 19)}</span>
-            <div><h2>TMDB 设置</h2><p>填写 TMDB API 地址、API Key 与首选语言，并测试连接。</p></div>
+            <div><h2>TMDB 设置</h2><p>填写 TMDB API 域名、图片域名、API Key 与首选语言，并测试连接。</p></div>
           </div>
         </div>
         <form id="tmdb-form" class="form-stack" novalidate>
           <div class="form-grid two">
             <div class="field">
-              <label for="tmdb-base-url">TMDB API 地址</label>
-              <input id="tmdb-base-url" name="tmdb_base_url" type="url" value="${esc(settings.tmdb_base_url || "https://api.themoviedb.org/3")}" placeholder="https://api.themoviedb.org/3" spellcheck="false" autocomplete="off">
-              <span class="help">TMDB API 的基地址，默认 <code>https://api.themoviedb.org/3</code>。</span>
+              <label for="tmdb-base-url">TMDB API 域名</label>
+              <input id="tmdb-base-url" name="tmdb_base_url" type="url" value="${esc(settings.tmdb_base_url || "https://api.themoviedb.org")}" placeholder="https://api.themoviedb.org" spellcheck="false" autocomplete="off">
+              <span class="help">默认 <code>https://api.themoviedb.org</code>，请求时自动追加 <code>/3</code> 接口前缀。</span>
+            </div>
+            <div class="field">
+              <label for="tmdb-image-url">TMDB 图片域名</label>
+              <input id="tmdb-image-url" name="tmdb_image_url" type="url" value="${esc(settings.tmdb_image_url || "https://image.tmdb.org")}" placeholder="https://image.tmdb.org" spellcheck="false" autocomplete="off">
+              <span class="help">默认 <code>https://image.tmdb.org</code>，可填写反代加速地址。</span>
+            </div>
+          </div>
+          <div class="form-grid two">
+            <div class="field">
+              <label for="tmdb-api-key">TMDB API Key</label>
+              <div class="input-wrap">
+                <input id="tmdb-api-key" name="tmdb_api_key" type="password" maxlength="512" value="${esc(settings.tmdb_api_key || "")}" autocomplete="off" placeholder="TMDB v3 API Key 或 v4 Read Access Token">
+                <button class="input-affix" type="button" data-action="toggle-password" data-target="tmdb-api-key" aria-label="显示 TMDB API Key">${icon("eye", 17)}</button>
+              </div>
+              <span class="help">支持 TMDB v3 API Key 或 v4 Read Access Token；留空表示清除。</span>
             </div>
             <div class="field">
               <label for="tmdb-language">TMDB 语言</label>
               <select id="tmdb-language" name="tmdb_language">${languageOptions}</select>
               <span class="help">用于 TMDB 请求的语言偏好。</span>
             </div>
-          </div>
-          <div class="field">
-            <label for="tmdb-api-key">TMDB API Key</label>
-            <div class="input-wrap">
-              <input id="tmdb-api-key" name="tmdb_api_key" type="password" maxlength="512" value="${esc(settings.tmdb_api_key || "")}" autocomplete="off" placeholder="TMDB v3 API Key 或 v4 Read Access Token">
-              <button class="input-affix" type="button" data-action="toggle-password" data-target="tmdb-api-key" aria-label="显示 TMDB API Key">${icon("eye", 17)}</button>
-            </div>
-            <span class="help">支持 TMDB v3 API Key 或 v4 Read Access Token；留空表示清除。</span>
           </div>
           <div class="form-error" id="tmdb-form-error" role="alert" hidden></div>
           <div class="form-actions">
@@ -3164,7 +3171,7 @@
   async function submitTmdb(form) {
     await saveSettingsSection(
       form,
-      ["tmdb_base_url", "tmdb_language", "tmdb_api_key"],
+      ["tmdb_base_url", "tmdb_image_url", "tmdb_language", "tmdb_api_key"],
       "tmdb-form-error",
       "TMDB 设置已保存"
     );
