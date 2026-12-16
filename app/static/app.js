@@ -1517,6 +1517,7 @@
     const params = new URLSearchParams();
     params.set("path", targetPath);
     if (modal.kind === "p115" && targetCid) params.set("cid", targetCid);
+    if (modal.kind === "p115") params.set("refresh", "1");
     try {
       const data = await api(`/api/browse/${modal.kind}?${params.toString()}`);
       if (

@@ -693,7 +693,15 @@ class WebHandler(BaseHTTPRequestHandler):
         params = urllib.parse.parse_qs(query)
         path_value = (params.get("path") or [""])[0]
         cid_value = (params.get("cid") or [None])[0]
-        self._send_json(200, service.browse_p115_directories(path_value, cid_value))
+        refresh_value = (params.get("refresh") or [""])[0].lower()
+        self._send_json(
+            200,
+            service.browse_p115_directories(
+                path_value,
+                cid_value,
+                refresh=refresh_value in {"1", "true", "yes"},
+            ),
+        )
 
     def _api_runs(self, service, session, token, method, path, query) -> None:
         params = urllib.parse.parse_qs(query)

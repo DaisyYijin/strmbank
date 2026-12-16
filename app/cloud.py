@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import posixpath
+import threading
+import time
 import xml.etree.ElementTree as ET
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
@@ -409,30 +412,75 @@ def _new_p115_client(cookies: str):
         raise SourceError(f"115 客户端初始化失败：{_p115_error(exc)}") from exc
 
 
-def _load_p115_browse_tools():
-    try:
-        prepare_p115client()
-        from p115client.tool import iterdir, iterdir_skim
-    except Exception as exc:  # noqa: BLE001
-        raise SourceError(f"115 目录浏览组件加载失败：{_p115_error(exc)}") from exc
-    return iterdir_skim, iterdir
+_P115_DIR_CACHE: dict[str, tuple[float, list[dict]]] = {}
+_P115_DIR_CACHE_LOCK = threading.Lock()
+_P115_DIR_CACHE_TTL = 120.0
+_P115_DIR_CACHE_MAX = 400
+_P115_FILE_ORIGINS = (
+    "https://webapi.115.com",
+    "http://web.api.115.com",
+    "https://115cdn.com/webapi",
+    "https://115vod.com/webapi",
+)
 
 
-def _p115_dirs_from_iterator(iterator, base_path: str) -> list[dict]:
+def _p115_dir_cache_key(cookies: str, cid: int | str) -> str:
+    digest = hashlib.sha256(cookies.encode("utf-8")).hexdigest()[:20]
+    return f"{digest}:{cid}"
+
+
+def _p115_dir_cache_get(cookies: str, cid: int | str) -> list[dict] | None:
+    key = _p115_dir_cache_key(cookies, cid)
+    now = time.monotonic()
+    with _P115_DIR_CACHE_LOCK:
+        entry = _P115_DIR_CACHE.get(key)
+        if not entry:
+            return None
+        expires_at, directories = entry
+        if expires_at <= now:
+            _P115_DIR_CACHE.pop(key, None)
+            return None
+        return [dict(item) for item in directories]
+
+
+def _p115_dir_cache_put(cookies: str, cid: int | str, directories: list[dict]) -> None:
+    key = _p115_dir_cache_key(cookies, cid)
+    with _P115_DIR_CACHE_LOCK:
+        if len(_P115_DIR_CACHE) >= _P115_DIR_CACHE_MAX:
+            _P115_DIR_CACHE.clear()
+        _P115_DIR_CACHE[key] = (
+            time.monotonic() + _P115_DIR_CACHE_TTL,
+            [dict(item) for item in directories],
+        )
+
+
+def _p115_dirs_from_entries(entries: object, base_path: str) -> list[dict]:
     directories: list[dict] = []
     seen: set[str] = set()
-    for attr in iterator:
-        if not isinstance(attr, dict) or not attr.get("is_dir"):
+    if not isinstance(entries, list):
+        return directories
+    for attr in entries:
+        if not isinstance(attr, dict):
             continue
-        name = str(attr.get("name") or "").strip()
+        is_dir = attr.get("is_dir")
+        if is_dir is None:
+            if "f" in attr:
+                is_dir = str(attr.get("f")) == "0"
+            else:
+                is_dir = bool(attr.get("cid") and not attr.get("fid"))
+        if not is_dir:
+            continue
+        name = str(attr.get("n") or attr.get("name") or attr.get("file_name") or "").strip()
         if not name:
             continue
         child = posixpath.join(base_path, name)
         if child in seen:
             continue
         seen.add(child)
-        raw_id = attr.get("id")
-        if raw_id is None:
+        raw_id = attr.get("cid")
+        if raw_id in (None, ""):
+            raw_id = attr.get("id")
+        if raw_id in (None, ""):
             raw_id = attr.get("file_id")
         try:
             child_cid = str(int(raw_id)) if raw_id not in (None, "") else None
@@ -446,51 +494,93 @@ def _p115_dirs_from_iterator(iterator, base_path: str) -> list[dict]:
     return directories
 
 
-def _list_p115_child_dirs(
-    client, iterdir_skim, iterdir, cid, base_path: str
-) -> list[dict]:
+def _p115_fetch_dir_page(client, payload: dict) -> dict:
     errors: list[str] = []
-    factories = (
-        lambda: iterdir_skim(
-            client,
-            cid,
-            page_size=1000,
-            max_depth=1,
-            cooldown=0.2,
-        ),
-        lambda: iterdir(
-            client,
-            cid,
-            show_dir=1,
-            page_size=1000,
-            cooldown=0.2,
-            escape=None,
-        ),
-    )
-    for factory in factories:
-        iterator = None
+    for origin in _P115_FILE_ORIGINS:
         try:
-            iterator = factory()
-            return _p115_dirs_from_iterator(iterator, base_path)
+            response = client.fs_files(payload, base_url=origin)
         except Exception as exc:  # noqa: BLE001
             errors.append(_p115_error(exc))
-        finally:
-            if iterator is not None:
-                try:
-                    iterator.close()
-                except Exception:  # noqa: BLE001
-                    pass
-    raise SourceError(f"115 目录读取失败：{'；'.join(errors)}")
+            continue
+        if isinstance(response, dict) and isinstance(response.get("data"), list):
+            if response.get("state") is False:
+                errors.append(_p115_error(Exception(str(response.get("error") or "状态为空"))))
+                continue
+            return response
+        errors.append("返回格式有误")
+    try:
+        response = client.fs_files_app(payload)
+        if isinstance(response, dict) and isinstance(response.get("data"), list):
+            return response
+    except Exception as exc:  # noqa: BLE001
+        errors.append(_p115_error(exc))
+    raise SourceError("115 目录读取失败：" + "；".join(dict.fromkeys(errors[-3:])))
+
+
+def _list_p115_child_dirs(client, cid: int | str, base_path: str) -> list[dict]:
+    """List only the current directory, using the lightweight paginated webapi."""
+    directories: list[dict] = []
+    seen: set[str] = set()
+    offset = 0
+    for _page in range(50):
+        payload = {
+            "cid": str(cid if cid not in (None, "") else "0"),
+            "cur": 1,
+            "show_dir": 1,
+            "limit": 1150,
+            "offset": offset,
+            "asc": 1,
+            "fc_mix": 1,
+            "o": "user_ptime",
+        }
+        response = _p115_fetch_dir_page(client, payload)
+        data = response.get("data") or []
+        for item in _p115_dirs_from_entries(data, base_path):
+            if item["path"] not in seen:
+                seen.add(item["path"])
+                directories.append(item)
+        try:
+            count = int(response.get("count") or 0)
+        except (TypeError, ValueError):
+            count = 0
+        offset += len(data)
+        if not data or (count > 0 and offset >= count):
+            break
+    directories.sort(key=lambda item: item["name"].lower())
+    return directories
+
+
+def _browse_p115_children(
+    client, cookies: str, cid_value: int, base_path: str, *, refresh: bool = False
+) -> list[dict]:
+    if not refresh:
+        cached = _p115_dir_cache_get(cookies, cid_value)
+        if cached is not None:
+            for item in cached:
+                item["path"] = posixpath.join(base_path, item["name"])
+            return cached
+    directories = _list_p115_child_dirs(client, cid_value, base_path)
+    _p115_dir_cache_put(
+        cookies,
+        cid_value,
+        [
+            {key: value for key, value in item.items() if key in {"name", "cid"}}
+            for item in directories
+        ],
+    )
+    return directories
 
 
 def browse_p115_directories(
-    cookies: str, path: str = "/", cid: int | str | None = None
+    cookies: str,
+    path: str = "/",
+    cid: int | str | None = None,
+    refresh: bool = False,
 ) -> dict:
     cookies = str(cookies or "").strip()
     if not cookies:
         raise SourceError("请先在左侧「账号登陆」中登录 115 账号")
     current = normalize_source_path(path)
-    iterdir_skim, iterdir = _load_p115_browse_tools()
     client = _new_p115_client(cookies)
     if cid is not None and str(cid).strip() != "":
         try:
@@ -502,8 +592,8 @@ def browse_p115_directories(
         prefix_parts: list[str] = []
         for part in [item for item in current.split("/") if item]:
             base_path = "/" + "/".join(prefix_parts) if prefix_parts else "/"
-            children = _list_p115_child_dirs(
-                client, iterdir_skim, iterdir, cid_value, base_path
+            children = _browse_p115_children(
+                client, cookies, cid_value, base_path, refresh=refresh
             )
             match = next(
                 (item for item in children if item["name"] == part), None
@@ -515,8 +605,8 @@ def browse_p115_directories(
             cid_value = int(match["cid"])
             prefix_parts.append(part)
 
-    directories = _list_p115_child_dirs(
-        client, iterdir_skim, iterdir, cid_value, current
+    directories = _browse_p115_children(
+        client, cookies, cid_value, current, refresh=refresh
     )
     parent = None if current == "/" else (posixpath.dirname(current) or "/")
     return {
