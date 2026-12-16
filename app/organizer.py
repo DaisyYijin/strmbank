@@ -317,14 +317,35 @@ def merge_organizer_config(current: dict | None, payload: object) -> dict:
 
 
 def _render_template(template: str, values: dict[str, Any]) -> str:
-    pattern = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_]*)(?::0(\d)d)?\}")
+    pattern = re.compile(r"\{([^{}]+)\}")
+    call_pattern = re.compile(
+        r"\.(upper|lower)\(\)|\.replace\(\s*(['\"])(.*?)\2\s*,\s*(['\"])(.*?)\4\s*\)"
+    )
 
     def replace(match: re.Match) -> str:
-        name = match.group(1)
-        width = match.group(2)
+        expression = match.group(1).strip()
+        name_match = re.match(r"^([a-zA-Z_][a-zA-Z0-9_]*)(?::0(\d)d)?(.*)$", expression)
+        if not name_match:
+            return match.group(0)
+        name = name_match.group(1)
+        width = name_match.group(2)
+        calls = name_match.group(3) or ""
         value = values.get(name, "")
         if value is None:
             value = ""
+        consumed = 0
+        for call in call_pattern.finditer(calls):
+            if call.start() != consumed:
+                break
+            consumed = call.end()
+            if call.group(1) == "upper":
+                value = str(value).upper()
+            elif call.group(1) == "lower":
+                value = str(value).lower()
+            else:
+                value = str(value).replace(call.group(3), call.group(5))
+        if calls and consumed != len(calls):
+            return match.group(0)
         if width and str(value).isdigit():
             return f"{int(value):0{int(width)}d}"
         return str(value)

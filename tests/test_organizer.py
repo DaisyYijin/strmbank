@@ -59,6 +59,20 @@ class OrganizerModuleTests(unittest.TestCase):
             ),
             "测试剧/Season 01",
         )
+        self.assertEqual(
+            organizer._render_template(
+                "{title.upper()} - S{season:02d}",
+                {"title": "Breaking Bad", "season": 1},
+            ),
+            "BREAKING BAD - S01",
+        )
+        self.assertEqual(
+            organizer._render_template(
+                "{title.lower().replace(' ', '.')}",
+                {"title": "Iron Man"},
+            ),
+            "iron.man",
+        )
 
     def test_config_validation(self) -> None:
         config = organizer.merge_organizer_config(
