@@ -116,6 +116,8 @@ STRMBANK_ADMIN_PASSWORD=ChangeMe-Str0ng
 >
 > 站点名称固定为「影栈」。STRM 直连域名默认根据后台访问地址自动识别；也可以在后台「设置 → STRM」中填写覆盖。反向代理或特殊网络环境仍可通过 `STRMBANK_GATEWAY_PUBLIC_URL` 指定。
 
+> 当后台和网关使用相同偏移的端口映射时（例如宿主机 `16060→容器 6060`、`16086→容器 6086`），系统会根据当前访问端口自动推算外网网关地址。映射偏移不一致或通过反向代理访问时，请直接在「设置 → STRM」填写 STRM 直连域名。
+
 设置页使用五个页签：
 
 - **TMDB**：填写 TMDB API 域名（默认 `https://api.themoviedb.org`）、图片域名（默认 `https://image.tmdb.org`）、API Key（v3 API Key 或 v4 Read Access Token）和语言，支持测试连接；请求时自动追加 `/3` 接口前缀。

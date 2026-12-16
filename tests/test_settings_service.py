@@ -6,7 +6,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from app.config import load_config
-from app.service import AppService, ServiceError
+from app.service import AppService, ServiceError, _set_meta
+from app.web import auto_gateway_url
 
 
 class FakeOpener:
@@ -116,6 +117,50 @@ class SettingsServiceTests(unittest.TestCase):
         self.assertEqual(
             self.service.get_sync_config()["output_dir"],
             str(self.config.media_root.resolve()),
+        )
+
+    def test_auto_gateway_infers_mapped_host_port(self) -> None:
+        self.assertEqual(
+            auto_gateway_url(
+                "103.115.42.98:16060", 6060, 6086, "http"
+            ),
+            "http://103.115.42.98:16086",
+        )
+        self.assertEqual(
+            auto_gateway_url(
+                "103.115.42.98:16060",
+                6060,
+                6086,
+                "http",
+                infer_mapped_port=False,
+            ),
+            "http://103.115.42.98:6086",
+        )
+
+    def test_remember_gateway_updates_legacy_auto_value_only(self) -> None:
+        with self.service.db() as conn:
+            _set_meta(conn, "gateway_public_url", "http://103.115.42.98:6086")
+            conn.execute(
+                "DELETE FROM meta WHERE key = 'gateway_public_url_source'"
+            )
+        self.service.remember_gateway_url(
+            "http://103.115.42.98:16086",
+            "http://103.115.42.98:6086",
+        )
+        self.assertEqual(
+            self.service.get_settings()["gateway_public_url"],
+            "http://103.115.42.98:16086",
+        )
+        self.service.update_settings(
+            {"gateway_public_url": "https://strm.example.com"}
+        )
+        self.service.remember_gateway_url(
+            "http://103.115.42.98:16086",
+            "http://103.115.42.98:6086",
+        )
+        self.assertEqual(
+            self.service.get_settings()["gateway_public_url"],
+            "https://strm.example.com",
         )
 
     def test_unused_default_sync_output_migrates_to_media_root(self) -> None:

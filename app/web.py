@@ -48,6 +48,39 @@ SECURITY_HEADERS = {
 }
 
 
+def auto_gateway_url(
+    host_header: str,
+    web_port: int,
+    gateway_port: int,
+    scheme: str,
+    *,
+    infer_mapped_port: bool = True,
+) -> str:
+    host_header = (host_header or "").strip()
+    if not host_header:
+        return ""
+    try:
+        parsed = urllib.parse.urlsplit("//" + host_header)
+        hostname = parsed.hostname
+        external_port = parsed.port
+    except ValueError:
+        return ""
+    if not hostname:
+        return ""
+    host = f"[{hostname}]" if ":" in hostname else hostname
+    port = gateway_port
+    if (
+        infer_mapped_port
+        and external_port
+        and external_port not in {80, 443}
+    ):
+        offset = external_port - web_port
+        candidate = gateway_port + offset
+        if 1 <= candidate <= 65535:
+            port = candidate
+    return f"{scheme}://{host}:{port}"
+
+
 class WebServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
@@ -157,21 +190,16 @@ class WebHandler(BaseHTTPRequestHandler):
         peer = self.client_address[0] if self.client_address else "unknown"
         return peer or "unknown"
 
-    def _auto_gateway_url(self) -> str:
+    def _auto_gateway_url(self, *, infer_mapped_port: bool = True) -> str:
         host_header = (self.headers.get("Host") or "").strip()
-        if not host_header:
-            return ""
-        try:
-            parsed = urllib.parse.urlsplit("//" + host_header)
-            hostname = parsed.hostname
-            parsed.port
-        except ValueError:
-            return ""
-        if not hostname:
-            return ""
-        host = f"[{hostname}]" if ":" in hostname else hostname
         scheme = "https" if self.server.config.cookie_secure else "http"
-        return f"{scheme}://{host}:{self.server.config.gateway_port}"
+        return auto_gateway_url(
+            host_header,
+            self.server.config.web_port,
+            self.server.config.gateway_port,
+            scheme,
+            infer_mapped_port=infer_mapped_port,
+        )
 
     def _authenticate(self, require_csrf: bool) -> tuple[dict, str]:
         token = self._session_token()
@@ -182,7 +210,10 @@ class WebHandler(BaseHTTPRequestHandler):
             supplied = self.headers.get("X-CSRF-Token") or ""
             if not hmac.compare_digest(supplied, session["csrf"]):
                 raise ServiceError("页面会话已过期，请刷新后重试", 403, "csrf_failed")
-        self.server.service.remember_gateway_url(self._auto_gateway_url())
+        self.server.service.remember_gateway_url(
+            self._auto_gateway_url(),
+            self._auto_gateway_url(infer_mapped_port=False),
+        )
         return session, token
 
     # ------------------------------------------------------------------ methods
@@ -331,7 +362,10 @@ class WebHandler(BaseHTTPRequestHandler):
                 return
             payload = self._read_json()
             service.setup(payload)
-            service.remember_gateway_url(self._auto_gateway_url())
+            service.remember_gateway_url(
+                self._auto_gateway_url(),
+                self._auto_gateway_url(infer_mapped_port=False),
+            )
             session = service.create_session()
             settings = service.get_settings(str(payload.get("username", "")).strip())
             self._send_json(
@@ -351,7 +385,10 @@ class WebHandler(BaseHTTPRequestHandler):
                 return
             payload = self._read_json()
             user = service.login(payload.get("username"), payload.get("password"), self._client_ip())
-            service.remember_gateway_url(self._auto_gateway_url())
+            service.remember_gateway_url(
+                self._auto_gateway_url(),
+                self._auto_gateway_url(infer_mapped_port=False),
+            )
             session = service.create_session()
             settings = service.get_settings(user["username"])
             self._send_json(

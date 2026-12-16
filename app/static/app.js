@@ -2232,7 +2232,7 @@
           <div class="field">
             <label for="strm-direct-domain">STRM 直连域名</label>
             <input id="strm-direct-domain" name="gateway_public_url" type="url" value="${esc(settings.gateway_public_url || "")}" placeholder="http://192.168.1.10:6086" spellcheck="false" autocomplete="off">
-            <span class="help">用于播放网关模式与 115 媒体同步生成的 STRM；直链模式仍使用媒体库的媒体源地址。留空时自动识别当前播放网关地址。</span>
+            <span class="help">用于播放网关模式与 115 媒体同步生成的 STRM；直链模式仍使用媒体库的媒体源地址。留空时根据当前后台访问地址和端口映射自动识别。</span>
           </div>
           <div class="form-grid two">
             <div class="field">

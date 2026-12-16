@@ -601,20 +601,39 @@ class AppService:
             },
         }
 
-    def remember_gateway_url(self, gateway_url: str) -> None:
-        """Auto-detect the 6086 gateway origin from the admin request host."""
+    def remember_gateway_url(
+        self, gateway_url: str, legacy_gateway_url: str | None = None
+    ) -> None:
+        """Auto-detect the gateway origin from the admin request host."""
         if self.config.gateway_public_url or not gateway_url:
             return
         try:
             normalized = normalize_http_url(gateway_url, "播放网关地址")
         except GenerationError:
             return
+        legacy = ""
+        if legacy_gateway_url:
+            try:
+                legacy = normalize_http_url(
+                    legacy_gateway_url, "播放网关地址"
+                )
+            except GenerationError:
+                legacy = ""
         with self.db() as conn:
-            current = _meta(conn).get("gateway_public_url", "")
-            if current:
+            meta = _meta(conn)
+            current = meta.get("gateway_public_url", "")
+            source = meta.get("gateway_public_url_source", "")
+            if source == "manual":
                 return
-            if current != normalized:
+            if current and source != "auto":
+                if legacy and current == legacy:
+                    pass
+                else:
+                    _set_meta(conn, "gateway_public_url_source", "manual")
+                    return
+            if current != normalized or source != "auto":
                 _set_meta(conn, "gateway_public_url", normalized)
+                _set_meta(conn, "gateway_public_url_source", "auto")
                 logger.info("播放网关地址自动识别为：%s", normalized)
 
     # ------------------------------------------------------------------ 115 account
@@ -991,6 +1010,8 @@ class AppService:
             def provided(name: str, default: str) -> object:
                 return payload[name] if name in payload else meta.get(name, default)
 
+            gateway_provided = "gateway_public_url" in payload
+            current_gateway = meta.get("gateway_public_url", "")
             site_name = self._validate_site_name(provided("site_name", "影栈"))
             gateway = self._clean_gateway(
                 provided("gateway_public_url", "")
@@ -1021,6 +1042,12 @@ class AppService:
             emby_api_key = self._clean_emby_key(provided("emby_api_key", ""))
             _set_meta(conn, "site_name", site_name)
             _set_meta(conn, "gateway_public_url", gateway)
+            if gateway_provided and gateway != current_gateway:
+                _set_meta(
+                    conn,
+                    "gateway_public_url_source",
+                    "manual" if gateway else "auto",
+                )
             _set_meta(conn, "tmdb_api_key", tmdb_api_key)
             _set_meta(conn, "tmdb_base_url", tmdb_base_url)
             _set_meta(conn, "tmdb_image_url", tmdb_image_url)
