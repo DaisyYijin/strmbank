@@ -504,8 +504,8 @@
             </div>
             <div class="field">
               <label for="lib-base">媒体源地址</label>
-              <input id="lib-base" name="base_url" type="text" value="${esc(lib.base_url)}" placeholder="http://openlist:5244/d/aliyun/Movies" spellcheck="false" autocomplete="off">
-              <span class="help">直链模式下写入 STRM；网关模式下作为 6086 跳转的目标地址。请填写到目录一级，并保留 http:// 或 https://。</span>
+              <input id="lib-base" name="base_url" type="text" value="${esc(lib.base_url)}" placeholder="http://192.168.1.10:5244/d/aliyun/Movies" spellcheck="false" autocomplete="off">
+              <span class="help">直链模式下写入 STRM；网关模式下作为 6086 跳转的目标地址。请填写到目录一级，并使用播放器可访问的地址（局域网 IP 或域名）。</span>
             </div>
             <div class="form-grid two">
               <div class="field">

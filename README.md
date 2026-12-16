@@ -181,7 +181,7 @@ volumes:
 | 链接模式 | 直链模式 / 播放网关 | 按需选择，可随时修改后重新生成。 |
 | 源目录 | `/app/source/Movies` | 需位于 `STRMBANK_SOURCE_ROOT`（默认 `/app/source`）内。 |
 | STRM 输出目录 | `/app/media/Movies` | 需位于 `STRMBANK_MEDIA_ROOT`（默认 `/app/media`）内，且不同媒体库使用不同目录。 |
-| 媒体源地址 | `http://openlist:5244/d/aliyun/Movies` | 直链模式写入 STRM；网关模式作为跳转目标。需以 `http://` 或 `https://` 开头，查询参数单独填写。 |
+| 媒体源地址 | `http://192.168.1.10:5244/d/aliyun/Movies` | 直链模式写入 STRM；网关模式作为跳转目标。需以 `http://` 或 `https://` 开头，且为播放器可访问的地址，查询参数单独填写。 |
 | 附加查询参数 | `?sign=abc` | 可选，拼接到媒体链接末尾。 |
 | 自动生成周期 | `360` | 单位分钟，`0` 表示只手动生成。首次保存后调度器会在后台自动执行一次。 |
 | 视频扩展名 | `.mp4,.mkv,.avi` | 逗号或空格分隔，开头的点可省略。 |
@@ -194,7 +194,7 @@ volumes:
 媒体库：
 
 - 源目录：`/app/source/Movies`
-- 媒体源地址：`http://openlist:5244/d/aliyun/Movies`
+- 媒体源地址：`http://192.168.1.10:5244/d/aliyun/Movies`
 - 查询参数：`?sign=movies`
 
 文件 `/app/source/Movies/星际穿越 (2014)/星际穿越.2014.2160p.mkv` 会生成：
@@ -206,10 +206,10 @@ volumes:
 内容为一行编码后的 URL：
 
 ```text
-http://openlist:5244/d/aliyun/Movies/%E6%98%9F%E9%99%85%E7%A9%BF%E8%B6%8A%20%282014%29/%E6%98%9F%E9%99%85%E7%A9%BF%E8%B6%8A.2014.2160p.mkv?sign=movies
+http://192.168.1.10:5244/d/aliyun/Movies/%E6%98%9F%E9%99%85%E7%A9%BF%E8%B6%8A%20%282014%29/%E6%98%9F%E9%99%85%E7%A9%BF%E8%B6%8A.2014.2160p.mkv?sign=movies
 ```
 
-这个地址需要能被播放器直接打开。请把「媒体源地址」填到与源目录对应的目录一级。
+这个地址由播放器打开，请把「媒体源地址」填到与源目录对应的目录一级，并使用播放器能访问的局域网 IP 或域名。`openlist` 这类容器服务名通常只在 Docker 内部网络可用，播放器直接访问时会解析失败。
 
 ### 播放网关模式示例
 
@@ -225,25 +225,62 @@ http://192.168.1.10:6086/p/3/%E6%98%9F%E9%99%85%E7%A9%BF%E8%B6%8A%20%282014%29/%
 
 ```http
 HTTP/1.1 302 Found
-Location: http://openlist:5244/d/aliyun/Movies/...?sign=movies
+Location: http://192.168.1.10:5244/d/aliyun/Movies/...?sign=movies
 ```
 
 网关模式让 `.strm` 中只出现统一的网关入口，媒体源地址与查询参数保存在影栈配置里。修改「媒体源地址」或「播放网关公网地址」后，请重新生成网关模式的媒体库。
 
 播放网关本身不增加额外的访问控制；能否播放仍由媒体源（例如 OpenList）的鉴权决定。需要私有访问时，请让媒体源地址携带有效的签名或 Token。
 
-### 云盘怎么接入
+### 云盘怎么扫描和播放
 
-影栈不直接调用各家网盘的 API，而是扫描挂载目录。以 rclone 为例：
+影栈当前是「挂载目录扫描」模式，不直接登录各家网盘账号。使用云盘时准备两件事：
+
+1. **给影栈一个可扫描的文件树**：用 rclone、CloudDrive2 等工具把网盘挂载成宿主机的普通目录；也可以把 OpenList 的 WebDAV 用 rclone 或 davfs2 在本地挂载，再映射到容器的 `/app/source:ro`。
+2. **给播放器一个可访问的 HTTP 地址**：例如 OpenList 的 `/d/...` 地址、CloudDrive2 的 HTTP/WebDAV 地址，或 `rclone serve` 提供的地址。这个地址对应同一个云盘目录，写入媒体库的「媒体源地址」。
+
+两边的目录层级需要一致：源目录里有 `科幻/电影.mkv`，媒体源地址后拼上 `/科幻/电影.mkv` 就能打开同一个文件。
+
+以 Linux/NAS 上用 rclone 挂载网盘为例：
 
 ```bash
 rclone mount aliyun:/ /mnt/cloud \
-  --vfs-cache-mode full \
-  --dir-cache-time 10m \
+  --read-only \
+  --allow-other \
+  --dir-cache-time 30m \
   --daemon
+
+ls /mnt/cloud/Movies
 ```
 
-然后在 `docker-compose.yml` 中把 `/mnt/cloud` 映射到 `/app/source`（只读）。媒体库源目录填写 `/app/source/对应目录`，媒体源地址填写该目录对应的可播放 HTTP 地址。
+以非 root 用户挂载时，还需要在 `/etc/fuse.conf` 开启 `user_allow_other`，或者让容器 `PUID` 与挂载用户一致。然后在 `docker-compose.yml` 中替换 `/app/source` 的映射：
+
+```yaml
+volumes:
+  - ./config:/app/config
+  - ./media:/app/media
+  - ./logo:/app/logo
+  - /mnt/cloud:/app/source:ro
+```
+
+假设宿主机 `/mnt/cloud/Movies` 是电影目录，OpenList 中对应地址为 `http://192.168.1.10:5244/d/aliyun/Movies`，媒体库这样填写：
+
+| 字段 | 填写内容 |
+| --- | --- |
+| 源目录 | `/app/source/Movies` |
+| STRM 输出目录 | `/app/media/Movies` |
+| 媒体源地址 | `http://192.168.1.10:5244/d/aliyun/Movies` |
+| 查询参数 | 按 OpenList 实际直链需要填写，例如 `?sign=...` |
+
+保存后先点「试运行」，确认扫描数量和生成的 URL 无误，再点「立即生成」。`.strm` 会出现在 `./media/Movies`，把它挂载给 Emby、Jellyfin 或 Infuse 等媒体服务器即可。
+
+说明：
+
+- 扫描阶段只读取文件树和文件名，不读取视频内容；rclone 挂载保持在线即可，无需把整个网盘下载到本地。
+- 播放阶段由播放器直接请求「媒体源地址」；如果该地址由 OpenList 或 CloudDrive2 提供，播放请求只在服务端读取对应云盘文件，不经过 rclone 挂载。
+- 网盘挂载掉线时，`/app/source` 可能暂时为空。影栈的空扫描保护会保留现有 `.strm`，挂载恢复后重新生成即可。
+- Docker 跑在 Windows 上时，先把网盘挂载成 Docker Desktop 已共享的盘符，再映射到 `/app/source:ro`；长期运行更适合放在 NAS 或 Linux 上。
+- 如果你希望后台直接填写网盘或 OpenList 地址、由程序调用 API 枚举文件，这需要额外的 WebDAV/OpenList 数据源适配，当前版本是挂载扫描方案。
 
 ## 生成规则与注意事项
 
