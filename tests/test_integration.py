@@ -513,9 +513,11 @@ class IntegrationTests(unittest.TestCase):
             self.assertEqual(status, 409)
             status, payload, _, _ = client.call("GET", "/api/sync")
             self.assertEqual(status, 200)
-            self.assertEqual(payload["libraries"], [])
+            self.assertIn("config", payload)
+            self.assertIn("state", payload)
+            self.assertFalse(payload["config"]["saved"])
             status, payload, _, _ = client.call(
-                "POST", "/api/libraries/1/sync", {"mode": "unknown"}
+                "POST", "/api/sync/run", {"mode": "unknown"}
             )
             self.assertEqual(status, 400)
             status, payload, _, _ = client.call("GET", "/api/libraries")

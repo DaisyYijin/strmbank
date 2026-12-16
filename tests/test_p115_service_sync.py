@@ -74,12 +74,10 @@ class P115ServiceSyncTests(unittest.TestCase):
                 "updated_at": "2026-01-01T00:00:00Z",
             },
         )
-        self.library = self.service.create_library(
+        self.service.update_sync_config(
             {
-                "name": "115 电影",
-                "source_type": "p115",
                 "source_path": "/电影",
-                "output_dir": str(self.config.media_root / "Movies"),
+                "output_dir": str(self.config.media_root / "Sync"),
                 "extensions": ".mp4,.mkv",
                 "image_extensions": ".jpg",
                 "data_extensions": ".nfo",
@@ -97,7 +95,7 @@ class P115ServiceSyncTests(unittest.TestCase):
 
     def test_full_then_incremental_sync_persists_state(self) -> None:
         with self.assertRaises(ServiceError) as context:
-            self.service.start_sync(self.library["id"], "incremental")
+            self.service.start_sync("incremental")
         self.assertEqual(context.exception.code, "sync_full_required")
 
         full_source = FakeLifeSource(
@@ -129,21 +127,22 @@ class P115ServiceSyncTests(unittest.TestCase):
             downloads={"pi": b"poster"},
         )
         with patch("app.p115_sync.open_source", return_value=full_source):
-            run_id = self.service.start_sync(self.library["id"], "full")
+            run_id = self.service.start_sync("full")
             run = self.wait_run(run_id)
         self.assertEqual(run["status"], "success", run["message"])
         self.assertEqual(run["mode"], "sync_full")
+        self.assertEqual(run["library_name"], "115 媒体同步")
         self.assertEqual(run["total"], 2)
         self.assertEqual(run["created"], 2)
-        output = self.config.media_root / "Movies"
+        output = self.config.media_root / "Sync"
         self.assertTrue((output / "movie.strm").exists())
         self.assertEqual((output / "poster.jpg").read_bytes(), b"poster")
 
         overview = self.service.sync_overview()
-        library = next(item for item in overview["libraries"] if item["id"] == self.library["id"])
-        self.assertIsNotNone(library["sync"]["full_ok_at"])
-        self.assertEqual(library["sync"]["last_event_time"], 1000)
-        self.assertEqual(library["sync"]["entries"], {"video": 1, "image": 1, "data": 0, "total": 2})
+        self.assertTrue(overview["config"]["saved"])
+        self.assertIsNotNone(overview["state"]["full_ok_at"])
+        self.assertEqual(overview["state"]["last_event_time"], 1000)
+        self.assertEqual(overview["state"]["entries"], {"video": 1, "image": 1, "data": 0, "total": 2})
 
         incremental_source = FakeLifeSource(
             [
@@ -158,7 +157,7 @@ class P115ServiceSyncTests(unittest.TestCase):
             ]
         )
         with patch("app.p115_sync.open_source", return_value=incremental_source):
-            run_id = self.service.start_sync(self.library["id"], "incremental")
+            run_id = self.service.start_sync("incremental")
             run = self.wait_run(run_id)
         self.assertEqual(run["status"], "success", run["message"])
         self.assertEqual(run["mode"], "sync_incremental")
@@ -166,21 +165,34 @@ class P115ServiceSyncTests(unittest.TestCase):
         self.assertFalse((output / "movie.strm").exists())
         self.assertTrue((output / "poster.jpg").exists())
         overview = self.service.sync_overview()
-        library = next(item for item in overview["libraries"] if item["id"] == self.library["id"])
-        self.assertEqual(library["sync"]["last_event_time"], 2000)
-        self.assertEqual(library["sync"]["entries"]["video"], 0)
-        self.assertEqual(library["sync"]["entries"]["total"], 1)
+        self.assertEqual(overview["state"]["last_event_time"], 2000)
+        self.assertEqual(overview["state"]["entries"]["video"], 0)
+        self.assertEqual(overview["state"]["entries"]["total"], 1)
 
-    def test_library_suffix_groups_are_exposed_and_must_not_overlap(self) -> None:
-        library = self.service.get_library(self.library["id"])
-        assert library is not None
-        self.assertEqual(library["image_extensions"], ".jpg")
-        self.assertEqual(library["data_extensions"], ".nfo")
+    def test_sync_suffix_groups_are_exposed_and_must_not_overlap(self) -> None:
+        config = self.service.get_sync_config()
+        self.assertTrue(config["saved"])
+        self.assertEqual(config["image_extensions"], ".jpg")
+        self.assertEqual(config["data_extensions"], ".nfo")
         with self.assertRaises(ServiceError):
-            self.service.update_library(self.library["id"], {"image_extensions": ".mp4"})
+            self.service.update_sync_config(
+                {
+                    "source_path": "/电影",
+                    "output_dir": str(self.config.media_root / "Sync"),
+                    "extensions": ".mp4,.mkv",
+                    "image_extensions": ".mp4",
+                    "data_extensions": ".nfo",
+                }
+            )
         with self.assertRaises(ServiceError):
-            self.service.update_library(
-                self.library["id"], {"data_extensions": ".srt,.jpg"}
+            self.service.update_sync_config(
+                {
+                    "source_path": "/电影",
+                    "output_dir": str(self.config.media_root / "Sync"),
+                    "extensions": ".mp4,.mkv",
+                    "image_extensions": ".jpg",
+                    "data_extensions": ".srt,.jpg",
+                }
             )
 
 

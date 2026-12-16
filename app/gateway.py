@@ -78,6 +78,14 @@ class GatewayHandler(BaseHTTPRequestHandler):
             except (BrokenPipeError, ConnectionResetError):
                 pass
 
+    def _redirect(self, location: str) -> None:
+        self.send_response(302)
+        self.send_header("Location", location)
+        self.send_header("Content-Length", "0")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+
     def _dispatch(self) -> None:
         parsed = urllib.parse.urlsplit(self.path)
         if parsed.path == "/healthz":
@@ -91,14 +99,18 @@ class GatewayHandler(BaseHTTPRequestHandler):
         if parsed.path == "/":
             self._text(200, "Strmbank 播放网关 · 在线")
             return
-        match = re.fullmatch(r"/p/(\d+)/(.+)", parsed.path)
-        if not match:
+        library_match = re.fullmatch(r"/p/(\d+)/(.+)", parsed.path)
+        sync_match = re.fullmatch(r"/s/(.+)", parsed.path)
+        if not library_match and not sync_match:
             self._text(404, "STRM 链接不存在")
             return
 
         try:
-            library_id = int(match.group(1))
-            rel_path = urllib.parse.unquote(match.group(2))
+            if sync_match:
+                rel_path = urllib.parse.unquote(sync_match.group(1))
+            else:
+                library_id = int(library_match.group(1))
+                rel_path = urllib.parse.unquote(library_match.group(2))
         except (ValueError, UnicodeDecodeError):
             self._text(400, "STRM 链接格式有误")
             return
@@ -114,6 +126,47 @@ class GatewayHandler(BaseHTTPRequestHandler):
         parts = rel_path.split("/")
         if any(part in {"", ".", ".."} for part in parts):
             self._text(400, "媒体路径有误")
+            return
+
+        if sync_match:
+            try:
+                with self.server.service.db() as conn:
+                    sync_config = conn.execute(
+                        "SELECT extensions FROM media_sync_config WHERE id = 1"
+                    ).fetchone()
+                    if not sync_config:
+                        self._text(404, "媒体同步尚未配置")
+                        return
+                    extension = posixpath.splitext(rel_path)[1].lower()
+                    if extension not in parse_extensions(sync_config["extensions"]):
+                        self._text(403, "该文件类型未加入媒体同步")
+                        return
+                    entry = conn.execute(
+                        "SELECT pickcode FROM media_sync_entries "
+                        "WHERE source_rel = ? AND kind = 'video' "
+                        "ORDER BY updated_at DESC LIMIT 1",
+                        (rel_path,),
+                    ).fetchone()
+                    pickcode = entry["pickcode"] if entry else ""
+                    p115_cookies = self.server.service.p115_cookies()
+            except Exception:  # noqa: BLE001
+                logger.exception("媒体同步网关跳转处理异常")
+                self._text(500, "网关暂时不可用")
+                return
+            if not pickcode:
+                self._text(404, "该 STRM 尚未关联 115 文件，请重新执行全量同步")
+                return
+            try:
+                location = resolve_p115_download_url(
+                    {"source_password": p115_cookies},
+                    pickcode,
+                    self.headers.get("User-Agent") or "",
+                )
+            except SourceError as exc:
+                logger.warning("115 换链失败（媒体同步）：%s", exc)
+                self._text(502, "115 下载链接获取失败，请先在「账号登陆」确认登录或稍后重试")
+                return
+            self._redirect(location)
             return
 
         try:
@@ -167,12 +220,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
                 self._text(502, "115 下载链接获取失败，请先在「账号登陆」确认登录或稍后重试")
                 return
 
-        self.send_response(302)
-        self.send_header("Location", location)
-        self.send_header("Content-Length", "0")
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.end_headers()
+        self._redirect(location)
 
 
 def create_gateway_server(config: Config, service: AppService) -> GatewayServer:

@@ -35,9 +35,10 @@ class DatabaseMigrationTests(unittest.TestCase):
             connection.close()
             self.assertIn("image_extensions", columns)
             self.assertIn("data_extensions", columns)
-            self.assertIn("sync_state", tables)
-            self.assertIn("sync_entries", tables)
-            self.assertEqual(version, 6)
+            self.assertIn("media_sync_config", tables)
+            self.assertIn("media_sync_state", tables)
+            self.assertIn("media_sync_entries", tables)
+            self.assertEqual(version, 7)
 
 
 if __name__ == "__main__":

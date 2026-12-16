@@ -260,9 +260,9 @@ def _issue(issues: list[str], text: str) -> None:
         issues.append(text[:240])
 
 
-def sync_library(
+def sync_media(
     source,
-    library: dict,
+    config: dict,
     entries: list[dict],
     *,
     full: bool,
@@ -281,11 +281,10 @@ def sync_library(
     returns database changes for the service worker to commit.
     """
 
-    library_id = int(library["id"])
-    source_root = normalize_source_path(library.get("source_path") or "/")
-    patterns = normalize_patterns(library.get("exclude_patterns") or "")
+    source_root = normalize_source_path(config.get("source_path") or "/")
+    patterns = normalize_patterns(config.get("exclude_patterns") or "")
     gateway = normalize_http_url(gateway_public_url, "播放网关地址")
-    overwrite = bool(library.get("overwrite", True))
+    overwrite = bool(config.get("overwrite", True))
     try:
         output_root = Path(output_root).resolve()
         output_root.mkdir(parents=True, exist_ok=True)
@@ -315,8 +314,6 @@ def sync_library(
         "deleted": 0,
         "failed": 0,
         "issues": [],
-        "artifacts": [],
-        "removed_artifacts": [],
         "entries_upserted": [],
         "entries_removed": [],
         "checkpoint_id": 0,
@@ -324,7 +321,6 @@ def sync_library(
     }
     issues = result["issues"]
     handled_file_ids: set[str] = set()
-    removed_outputs: set[str] = set()
     new_entries: dict[str, dict] = {}
 
     def record_issue(text: str) -> None:
@@ -352,8 +348,6 @@ def sync_library(
             result["failed"] += 1
             record_issue(f"清理 {entry.get('output_rel') or file_id}：{_short_error(exc)}")
             return False
-        if entry.get("kind") == "video" and entry.get("output_rel"):
-            removed_outputs.add(str(entry["output_rel"]))
         if count_deleted and existed:
             result["deleted"] += 1
         current.pop(file_id, None)
@@ -498,8 +492,6 @@ def sync_library(
 
             old_entry = existing
             old_output_rel = str(old_entry.get("output_rel") or "") if old_entry else ""
-            old_artifact = bool(old_entry and old_entry.get("kind") == "video" and old_output_rel)
-
             try:
                 pickcode = source.pickcode(file_id)
                 if not pickcode:
@@ -512,7 +504,7 @@ def sync_library(
 
                 action = ""
                 if kind == "video":
-                    url = f"{gateway}/p/{library_id}/{quote(rel_path, safe='/')}"
+                    url = f"{gateway}/s/{quote(rel_path, safe='/')}"
                     expected = (url + "\n").encode("utf-8")
                     if target.exists():
                         existing_bytes = target.read_bytes()
@@ -526,16 +518,6 @@ def sync_library(
                     else:
                         _atomic_write(target, expected)
                         action = "created"
-                    if old_artifact and old_output_rel and old_output_rel != output_rel:
-                        removed_outputs.add(old_output_rel)
-                    result["artifacts"].append(
-                        {
-                            "rel_path": output_rel,
-                            "source_rel": rel_path,
-                            "url": url,
-                            "pickcode": pickcode,
-                        }
-                    )
                 else:
                     unchanged = bool(
                         old_entry
@@ -561,8 +543,6 @@ def sync_library(
                         record_issue(
                             f"清理旧文件 {old_output_rel}：{_short_error(exc)}"
                         )
-                    if old_artifact:
-                        removed_outputs.add(old_output_rel)
                     if by_output.get(old_output_rel) == file_id:
                         by_output.pop(old_output_rel, None)
 
@@ -598,10 +578,6 @@ def sync_library(
         for file_id in result["entries_removed"]
         if file_id not in new_entries
     ]
-    result["removed_artifacts"] = sorted(
-        output for output in removed_outputs
-        if output not in {item["rel_path"] for item in result["artifacts"]}
-    )
     return result
 
 

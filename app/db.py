@@ -87,8 +87,18 @@ CREATE TABLE IF NOT EXISTS artifacts (
 CREATE INDEX IF NOT EXISTS idx_runs_started ON runs (started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_artifacts_library ON artifacts (library_id);
 
-CREATE TABLE IF NOT EXISTS sync_state (
-    library_id INTEGER PRIMARY KEY REFERENCES libraries(id) ON DELETE CASCADE,
+CREATE TABLE IF NOT EXISTS media_sync_config (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    source_path TEXT NOT NULL,
+    output_dir TEXT NOT NULL,
+    extensions TEXT NOT NULL,
+    image_extensions TEXT NOT NULL DEFAULT '',
+    data_extensions TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS media_sync_state (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
     last_event_id INTEGER NOT NULL DEFAULT 0,
     last_event_time INTEGER NOT NULL DEFAULT 0,
     full_last_at TEXT,
@@ -101,21 +111,18 @@ CREATE TABLE IF NOT EXISTS sync_state (
     updated_at TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS sync_entries (
-    library_id INTEGER NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
-    file_id TEXT NOT NULL,
+CREATE TABLE IF NOT EXISTS media_sync_entries (
+    file_id TEXT NOT NULL PRIMARY KEY,
     source_rel TEXT NOT NULL,
     output_rel TEXT NOT NULL,
     kind TEXT NOT NULL CHECK (kind IN ('video', 'image', 'data')),
     pickcode TEXT NOT NULL DEFAULT '',
     sha1 TEXT NOT NULL DEFAULT '',
-    updated_at TEXT NOT NULL,
-    PRIMARY KEY (library_id, file_id)
+    updated_at TEXT NOT NULL
 );
 
-CREATE INDEX IF NOT EXISTS idx_sync_entries_library ON sync_entries (library_id);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_sync_entries_output
-    ON sync_entries (library_id, output_rel);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_media_sync_entries_output
+    ON media_sync_entries (output_rel);
 """
 
 
@@ -164,7 +171,7 @@ def init_db(db_path: str | Path) -> None:
         ):
             if name not in columns:
                 conn.execute(f"ALTER TABLE libraries ADD COLUMN {name} {declaration}")
-        conn.execute("PRAGMA user_version = 6")
+        conn.execute("PRAGMA user_version = 7")
         conn.commit()
     finally:
         conn.close()

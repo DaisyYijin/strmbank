@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from app.p115_sync import P115LifeSource, sync_library
+from app.p115_sync import P115LifeSource, sync_media
 
 
 class FakeSource:
@@ -52,15 +52,8 @@ class P115LifeSyncTests(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name)
         self.output = self.root / "out"
-        self.library = {
-            "id": 7,
-            "name": "115 电影",
-            "source_type": "p115",
+        self.sync_config = {
             "source_path": "/电影",
-            "output_dir": str(self.output),
-            "extensions": ".mp4,.mkv",
-            "image_extensions": ".jpg,.png",
-            "data_extensions": ".nfo,.srt",
             "exclude_patterns": "",
             "overwrite": 1,
         }
@@ -110,9 +103,9 @@ class P115LifeSyncTests(unittest.TestCase):
 
     def run_full(self) -> tuple[dict, FakeSource]:
         source = self.full_source()
-        result = sync_library(
+        result = sync_media(
             source,
-            self.library,
+            self.sync_config,
             [],
             full=True,
             checkpoint_time=0,
@@ -136,21 +129,18 @@ class P115LifeSyncTests(unittest.TestCase):
         strm = self.output / "科幻" / "a.strm"
         self.assertEqual(
             strm.read_text(encoding="utf-8"),
-            "http://127.0.0.1:6086/p/7/%E7%A7%91%E5%B9%BB/a.mp4\n",
+            "http://127.0.0.1:6086/s/%E7%A7%91%E5%B9%BB/a.mp4\n",
         )
         self.assertEqual((self.output / "科幻" / "a.jpg").read_bytes(), b"poster-bytes")
         self.assertEqual((self.output / "科幻" / "a.nfo").read_bytes(), b"nfo-bytes")
-        self.assertEqual(len(result["artifacts"]), 1)
-        self.assertEqual(result["artifacts"][0]["rel_path"], "科幻/a.strm")
-        self.assertEqual(result["artifacts"][0]["source_rel"], "科幻/a.mp4")
         self.assertEqual({entry["kind"] for entry in result["entries_upserted"]}, {"video", "image", "data"})
 
     def test_full_sync_is_idempotent(self) -> None:
         first, _ = self.run_full()
         source = self.full_source()
-        second = sync_library(
+        second = sync_media(
             source,
-            self.library,
+            self.sync_config,
             first["entries_upserted"],
             full=True,
             checkpoint_time=0,
@@ -185,9 +175,9 @@ class P115LifeSyncTests(unittest.TestCase):
             paths={"v1": "/电影/科幻/b.mp4"},
             pickcodes={"v1": "pv"},
         )
-        moved = sync_library(
+        moved = sync_media(
             move_source,
-            self.library,
+            self.sync_config,
             entries,
             full=False,
             checkpoint_time=1000,
@@ -200,8 +190,6 @@ class P115LifeSyncTests(unittest.TestCase):
         self.assertEqual(move_source.checkpoint_time, 1000)
         self.assertTrue((self.output / "科幻" / "b.strm").exists())
         self.assertFalse((self.output / "科幻" / "a.strm").exists())
-        self.assertIn("科幻/a.strm", moved["removed_artifacts"])
-        self.assertEqual(moved["artifacts"][0]["source_rel"], "科幻/b.mp4")
         self.assertEqual(moved["entries_upserted"][0]["file_id"], "v1")
 
         delete_source = FakeSource(
@@ -216,9 +204,9 @@ class P115LifeSyncTests(unittest.TestCase):
                 }
             ]
         )
-        deleted = sync_library(
+        deleted = sync_media(
             delete_source,
-            self.library,
+            self.sync_config,
             moved["entries_upserted"],
             full=False,
             checkpoint_time=2000,
@@ -230,7 +218,6 @@ class P115LifeSyncTests(unittest.TestCase):
         )
         self.assertIn("v1", deleted["entries_removed"])
         self.assertFalse((self.output / "科幻" / "b.strm").exists())
-        self.assertIn("科幻/b.strm", deleted["removed_artifacts"])
         self.assertGreaterEqual(deleted["deleted"], 1)
 
     def test_incremental_downloads_changed_image(self) -> None:
@@ -252,9 +239,9 @@ class P115LifeSyncTests(unittest.TestCase):
             pickcodes={"i1": "pi"},
             downloads={"pi": b"new-poster"},
         )
-        result = sync_library(
+        result = sync_media(
             source,
-            self.library,
+            self.sync_config,
             first["entries_upserted"],
             full=False,
             checkpoint_time=1000,
@@ -285,9 +272,9 @@ class P115LifeSyncTests(unittest.TestCase):
             ],
             parent_paths={"d2": "/音乐"},
         )
-        result = sync_library(
+        result = sync_media(
             source,
-            self.library,
+            self.sync_config,
             first["entries_upserted"],
             full=False,
             checkpoint_time=1000,
@@ -316,9 +303,9 @@ class P115LifeSyncTests(unittest.TestCase):
             ],
             parent_paths={"d0": "/电影"},
         )
-        result = sync_library(
+        result = sync_media(
             source,
-            self.library,
+            self.sync_config,
             first["entries_upserted"],
             full=False,
             checkpoint_time=1000,
@@ -360,9 +347,9 @@ class P115LifeSyncTests(unittest.TestCase):
             },
             pickcodes={"v1": "p1", "v2": "p2"},
         )
-        result = sync_library(
+        result = sync_media(
             source,
-            self.library,
+            self.sync_config,
             [],
             full=True,
             checkpoint_time=0,
@@ -384,9 +371,9 @@ class P115LifeSyncTests(unittest.TestCase):
             raise FileNotFoundError(str(file_id))
 
         source.file_path = missing_path  # type: ignore[method-assign]
-        result = sync_library(
+        result = sync_media(
             source,
-            self.library,
+            self.sync_config,
             first["entries_upserted"],
             full=True,
             checkpoint_time=0,

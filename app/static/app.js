@@ -3,8 +3,6 @@
 
   const DEFAULT_EXTENSIONS =
     ".mp4,.mkv,.avi,.mov,.m4v,.ts,.m2ts,.wmv,.flv,.webm,.rmvb,.rm,.mpg,.mpeg,.3gp,.vob,.iso";
-  const DEFAULT_IMAGE_EXTENSIONS = ".jpg,.jpeg,.png,.webp,.gif";
-  const DEFAULT_DATA_EXTENSIONS = ".nfo,.srt,.ass,.ssa,.sub,.idx,.vtt";
   const P115_PROFILE_VERSION = 2;
 
   const VIEW_META = {
@@ -507,8 +505,6 @@
       query_string: "",
       url_mode: "direct",
       extensions: DEFAULT_EXTENSIONS,
-      image_extensions: DEFAULT_IMAGE_EXTENSIONS,
-      data_extensions: DEFAULT_DATA_EXTENSIONS,
       exclude_patterns: "",
       overwrite: true,
       delete_orphans: false,
@@ -636,22 +632,10 @@
                 <span class="help">填 0 表示仅手动生成；例如 360 表示每 6 小时自动检查一次。</span>
               </div>
             </div>
-            <div class="form-grid two">
-              <div class="field">
-                <label for="lib-ext">视频文件后缀</label>
-                <input id="lib-ext" name="extensions" type="text" value="${esc(lib.extensions)}" spellcheck="false" autocomplete="off">
-                <span class="help">生成 STRM 和媒体同步都会使用此列表。用逗号或空格分隔，开头的点可省略。</span>
-              </div>
-              <div class="field">
-                <label for="lib-image-ext">媒体图片后缀</label>
-                <input id="lib-image-ext" name="image_extensions" type="text" value="${esc(lib.image_extensions || "")}" spellcheck="false" autocomplete="off" placeholder=".jpg,.png,.webp">
-                <span class="help">媒体同步时下载到本地输出目录；留空表示不同步图片。</span>
-              </div>
-            </div>
             <div class="field">
-              <label for="lib-data-ext">数据文件后缀</label>
-              <input id="lib-data-ext" name="data_extensions" type="text" value="${esc(lib.data_extensions || "")}" spellcheck="false" autocomplete="off" placeholder=".nfo,.srt,.ass">
-              <span class="help">字幕、NFO 等数据文件在媒体同步时下载到本地；留空表示不同步数据文件。三类后缀请保持互不重复。</span>
+              <label for="lib-ext">视频文件后缀</label>
+              <input id="lib-ext" name="extensions" type="text" value="${esc(lib.extensions)}" spellcheck="false" autocomplete="off">
+              <span class="help">用于直接扫描网盘生成 STRM；用逗号或空格分隔，开头的点可省略。媒体同步的后缀在「媒体同步」页面单独配置。</span>
             </div>
             <div class="field">
               <label for="lib-exclude">排除规则 <span class="optional">可选</span></label>
@@ -894,7 +878,7 @@
   function topbarActionsHtml() {
     const refresh = `<button class="btn btn-icon btn-secondary" type="button" data-action="refresh-view" title="刷新当前页面" aria-label="刷新当前页面">${icon("refresh", 17)}</button>`;
     const add =
-      state.view === "dashboard" || state.view === "libraries" || state.view === "sync"
+      state.view === "dashboard" || state.view === "libraries"
         ? `<button class="btn btn-primary" type="button" data-action="new-library">${icon("plus", 17)}新建媒体库</button>`
         : "";
     return `${refresh}${add}${themeToggleHtml()}`;
@@ -1226,113 +1210,224 @@
     return `日志游标 ${formatDateTime(date.toISOString())}`;
   }
 
-  function syncCardHtml(library, tab, activeRunId) {
-    const sync = library.sync || {};
-    const incremental = tab === "incremental";
-    const entries = sync.entries || {};
-    const canIncremental = Boolean(sync.full_ok_at);
-    const running = Boolean(activeRunId) || Boolean(library.is_running);
-    const disabled = running || (incremental && !canIncremental);
-    const lastMessage = incremental
-      ? sync.incremental_last_message
-      : sync.full_last_message;
-    const hint =
-      incremental && !canIncremental
-        ? `<div class="inline-note spaced">${icon("info", 15)}<span>增量同步前需要先完成一次全量同步。</span></div>`
-        : "";
-    return `<article class="sync-card panel">
-      <div class="sync-card-head">
-        <div class="sync-card-title">
-          <span class="sync-card-icon">${icon("film", 18)}</span>
-          <div>
-            <h3>${esc(library.name)}</h3>
-            <p><span>${esc(library.source_path || "/")}</span><span class="sync-arrow">→</span><span>${esc(library.output_dir)}</span></p>
-          </div>
-        </div>
-        <button class="btn btn-ghost btn-sm" type="button" data-action="edit-library" data-id="${library.id}" ${library.is_running ? "disabled" : ""}>${icon("pencil", 14)}编辑</button>
-      </div>
+  function syncSummaryHtml(data, mode) {
+    const stateData = data.state || {};
+    const entries = stateData.entries || {};
+    const message =
+      mode === "incremental"
+        ? stateData.incremental_last_message
+        : stateData.full_last_message;
+    return `<div class="sync-status-body">
       <div class="sync-stat-row">
         <span><strong>${entries.video || 0}</strong><small>视频 STRM</small></span>
         <span><strong>${entries.image || 0}</strong><small>媒体图片</small></span>
         <span><strong>${entries.data || 0}</strong><small>数据文件</small></span>
       </div>
-      <div class="sync-suffixes">
-        <div><span>视频文件后缀</span><code title="${esc(library.extensions || "")}">${esc(library.extensions || "—")}</code></div>
-        <div><span>媒体图片后缀</span><code title="${esc(library.image_extensions || "")}">${esc(library.image_extensions || "未设置")}</code></div>
-        <div><span>数据文件后缀</span><code title="${esc(library.data_extensions || "")}">${esc(library.data_extensions || "未设置")}</code></div>
-      </div>
       <div class="sync-history">
-        <div><span>上次全量</span><strong>${esc(sync.full_last_at ? formatDateTime(sync.full_last_at) : "尚未运行")}</strong>${syncStatusBadge(sync.full_last_status)}</div>
-        <div><span>上次增量</span><strong>${esc(sync.incremental_last_at ? formatDateTime(sync.incremental_last_at) : "尚未运行")}</strong>${syncStatusBadge(sync.incremental_last_status)}</div>
+        <div><span>上次全量</span><strong>${esc(stateData.full_last_at ? formatDateTime(stateData.full_last_at) : "尚未运行")}</strong>${syncStatusBadge(stateData.full_last_status)}</div>
+        <div><span>上次增量</span><strong>${esc(stateData.incremental_last_at ? formatDateTime(stateData.incremental_last_at) : "尚未运行")}</strong>${syncStatusBadge(stateData.incremental_last_status)}</div>
       </div>
-      ${lastMessage ? `<div class="sync-message">${esc(lastMessage)}</div>` : ""}
-      ${hint}
+      ${message ? `<div class="sync-message">${esc(message)}</div>` : ""}
       <div class="sync-card-foot">
-        <span class="sync-cursor">${icon("clock", 14)}${esc(formatSyncCursor(sync.last_event_time))}</span>
-        <button class="btn btn-primary btn-sm" type="button" data-action="start-library-sync" data-id="${library.id}" data-mode="${tab}" ${disabled ? "disabled" : ""}>${icon(incremental ? "refresh" : "play", 15)}${incremental ? "开始增量同步" : "开始全量同步"}</button>
+        <span class="sync-cursor">${icon("clock", 14)}${esc(formatSyncCursor(stateData.last_event_time))}</span>
       </div>
-    </article>`;
+    </div>`;
+  }
+
+  function syncConfigFormHtml(config, { running, p115Ready }) {
+    const saveDisabled = running;
+    const startDisabled = running || !p115Ready;
+    return `<form id="sync-config-form" novalidate onsubmit="return false">
+      <div class="form-error" id="sync-form-error" role="alert" hidden></div>
+      <div class="form-stack">
+        <div class="form-grid two">
+          <div class="field">
+            <label for="sync-source-path">115 来源路径</label>
+            <input id="sync-source-path" name="source_path" type="text" value="${esc(config.source_path || "/")}" placeholder="/电影" spellcheck="false" autocomplete="off">
+            <span class="help">填写 115 网盘内要同步的目录，从根目录开始的完整路径；根目录填 <code>/</code>。</span>
+          </div>
+          <div class="field">
+            <label for="sync-output-dir">本地媒体目录</label>
+            <input id="sync-output-dir" name="output_dir" type="text" value="${esc(config.output_dir || "")}" placeholder="/app/media/Sync" spellcheck="false" autocomplete="off">
+            <span class="help">需位于媒体根目录内，例如 <code>/app/media/Sync</code>；同步的 STRM 与媒体文件会写到这里。</span>
+          </div>
+        </div>
+        <div class="form-grid two">
+          <div class="field">
+            <label for="sync-video-ext">视频文件后缀</label>
+            <input id="sync-video-ext" name="extensions" type="text" value="${esc(config.extensions || "")}" spellcheck="false" autocomplete="off">
+            <span class="help">匹配的视频生成 <code>.strm</code>；用逗号或空格分隔，开头的点可省略。</span>
+          </div>
+          <div class="field">
+            <label for="sync-image-ext">媒体图片后缀</label>
+            <input id="sync-image-ext" name="image_extensions" type="text" value="${esc(config.image_extensions || "")}" placeholder=".jpg,.jpeg,.png,.webp,.gif" spellcheck="false" autocomplete="off">
+            <span class="help">媒体同步时下载到本地媒体目录；留空表示不同步图片。</span>
+          </div>
+        </div>
+        <div class="field">
+          <label for="sync-data-ext">数据文件后缀</label>
+          <input id="sync-data-ext" name="data_extensions" type="text" value="${esc(config.data_extensions || "")}" placeholder=".nfo,.srt,.ass" spellcheck="false" autocomplete="off">
+          <span class="help">字幕、NFO 等数据文件在媒体同步时下载到本地；留空表示不同步数据文件。三类后缀请保持互不重复。</span>
+        </div>
+        <div class="sync-form-actions">
+          <button class="btn btn-secondary" type="button" data-action="save-sync-config" ${saveDisabled ? "disabled" : ""}>${icon("save", 16)}保存设置</button>
+          <button class="btn btn-primary" type="button" data-action="start-sync-run" data-mode="full" ${startDisabled ? "disabled" : ""}>${icon("play", 16)}开始全量同步</button>
+        </div>
+        <span class="help">修改来源路径、本地媒体目录或后缀并保存后，需要重新执行一次全量同步；增量同步会在全量同步成功后可用。</span>
+      </div>
+    </form>`;
+  }
+
+  function syncConfigSummaryHtml(config) {
+    return `<div class="sync-suffixes sync-config-summary">
+      <div><span>115 来源路径</span><code title="${esc(config.source_path || "")}">${esc(config.source_path || "未设置")}</code></div>
+      <div><span>本地媒体目录</span><code title="${esc(config.output_dir || "")}">${esc(config.output_dir || "未设置")}</code></div>
+      <div><span>视频文件后缀</span><code title="${esc(config.extensions || "")}">${esc(config.extensions || "未设置")}</code></div>
+      <div><span>媒体图片后缀</span><code title="${esc(config.image_extensions || "")}">${esc(config.image_extensions || "未设置")}</code></div>
+      <div><span>数据文件后缀</span><code title="${esc(config.data_extensions || "")}">${esc(config.data_extensions || "未设置")}</code></div>
+    </div>`;
   }
 
   function syncViewHtml() {
-    const data = state.sync || { libraries: [] };
-    const libraries = data.libraries || [];
+    const data = state.sync || {};
+    const config = data.config || {};
+    const stateData = data.state || {};
     const tab = state.syncTab === "incremental" ? "incremental" : "full";
     const incremental = tab === "incremental";
     const running = Boolean(data.active_run_id);
+    const p115Ready = Boolean(data.p115_logged_in);
     const intro = incremental
       ? "从上次成功同步的位置继续读取 115 生活日志，只处理新增、移动、重命名与删除。首次使用前需要先完成一次全量同步。"
-      : "读取 115 全部可用生活日志，按来源路径重建媒体库记录。可用于首次同步，也可以在批量整理或目录移动后修复 STRM 与媒体文件。";
-    const content = libraries.length
-      ? `<div class="sync-grid">${libraries
-          .map((library) => syncCardHtml(library, tab, data.active_run_id))
-          .join("")}</div>`
-      : `<section class="panel">${emptyStateHtml({
-          iconName: "refresh",
-          title: "还没有 115 媒体库",
-          text: "媒体同步会使用 115 媒体库中保存的来源路径、输出目录和三类文件后缀。请先新建一个 115 媒体库。",
-          actions: `<button class="btn btn-primary btn-sm" type="button" data-action="new-library">${icon("plus", 15)}新建 115 媒体库</button>`,
-        })}</section>`;
+      : "直接读取 115 网盘的生活操作日志，按设置的来源路径生成 STRM 与媒体文件；不需要选择媒体库，也不依赖 WebDAV 或 OpenList。";
+    const disabled = running || !p115Ready;
+    const fullReady = Boolean(config.saved) && Boolean(stateData.full_ok_at);
+    const content = incremental
+      ? `<div class="sync-workspace">
+          <section class="panel sync-config-panel">
+            <div class="sync-panel-heading">
+              <div><span class="eyebrow">INCREMENTAL SYNC</span><h3>已保存的同步设置</h3><p>增量同步从上次成功同步的日志游标继续读取，不会重新读取全部历史事件。需要修改设置时请切换到「全量同步」。</p></div>
+            </div>
+            ${syncConfigSummaryHtml(config)}
+            ${
+              fullReady
+                ? ""
+                : `<div class="inline-note spaced">${icon("info", 15)}<span>请先在「全量同步」页签保存设置并完成一次全量同步。</span></div>`
+            }
+            ${
+              p115Ready
+                ? ""
+                : `<div class="inline-note spaced">${icon("info", 15)}<span>当前尚未登录 115 账号，请先到「账号登陆」完成扫码登录。</span></div>`
+            }
+            <div class="sync-form-actions">
+              <button class="btn btn-secondary" type="button" data-action="switch-sync-tab" data-tab="full">${icon("pencil", 15)}修改设置</button>
+              <button class="btn btn-primary" type="button" data-action="start-sync-run" data-mode="incremental" ${disabled || !fullReady ? "disabled" : ""}>${icon("refresh", 16)}开始增量同步</button>
+            </div>
+          </section>
+          <section class="panel sync-overview-panel">
+            <div class="sync-panel-heading"><div><span class="eyebrow">STATUS</span><h3>同步状态</h3></div></div>
+            ${syncSummaryHtml(data, "incremental")}
+          </section>
+        </div>`
+      : `<div class="sync-workspace">
+          <section class="panel sync-config-panel">
+            <div class="sync-panel-heading">
+              <div><span class="eyebrow">FULL SYNC</span><h3>115 网盘同步设置</h3><p>保存后直接读取 115 网盘生活日志并生成媒体文件，不需要先创建或选择媒体库。</p></div>
+            </div>
+            ${syncConfigFormHtml(config, { running, p115Ready })}
+          </section>
+          <section class="panel sync-overview-panel">
+            <div class="sync-panel-heading"><div><span class="eyebrow">STATUS</span><h3>同步状态</h3></div></div>
+            ${syncSummaryHtml(data, "full")}
+          </section>
+        </div>`;
     return `<section class="sync-hero panel">
         <div class="sync-hero-copy">
-          <span class="eyebrow">115 LIFE SYNC</span>
-          <h2>跟着 115 生活日志，整理媒体库</h2>
+          <span class="eyebrow">115 MEDIA SYNC</span>
+          <h2>直接用 115 生活日志，整理媒体库</h2>
           <p>${esc(intro)}</p>
         </div>
         ${running ? `<div class="sync-running-pill"><span class="spinner"></span>同步任务运行中</div>` : ""}
       </section>
       <div class="sync-tabbar" role="tablist" aria-label="媒体同步模式">
-        <button class="sync-tab ${!incremental ? "active" : ""}" type="button" role="tab" aria-selected="${!incremental}" data-action="switch-sync-tab" data-tab="full">${icon("play", 15)}<span><strong>全量同步</strong><small>读取全部可用生活日志</small></span></button>
+        <button class="sync-tab ${!incremental ? "active" : ""}" type="button" role="tab" aria-selected="${!incremental}" data-action="switch-sync-tab" data-tab="full">${icon("play", 15)}<span><strong>全量同步</strong><small>配置 115 来源并读取全部生活日志</small></span></button>
         <button class="sync-tab ${incremental ? "active" : ""}" type="button" role="tab" aria-selected="${incremental}" data-action="switch-sync-tab" data-tab="incremental">${icon("refresh", 15)}<span><strong>增量同步</strong><small>从上次游标继续读取</small></span></button>
       </div>
       ${
-        data.p115_logged_in
+        p115Ready
           ? ""
           : `<div class="inline-note spaced">${icon("info", 15)}<span>当前尚未登录 115 账号，请先到「账号登陆」完成扫码登录。</span></div>`
       }
-      <div class="inline-note spaced">${icon("info", 15)}<span>同步使用「媒体库」中保存的来源路径、输出目录和视频/媒体图片/数据文件后缀；请先在 115 App 的「最近操作」中开启最近记录。视频会生成 STRM，媒体图片与数据文件会下载到本地媒体目录。</span></div>
+      <div class="inline-note spaced">${icon("info", 15)}<span>请先在 115 App 的「最近操作」中开启最近记录。视频会生成指向 6086 网关的 STRM，媒体图片与数据文件会下载到本地媒体目录。</span></div>
       ${content}`;
   }
 
-  async function startLibrarySync(button) {
-    const libraryId = Number(button.dataset.id);
+  async function saveSyncConfig({ showSuccess = true, rerender = true } = {}) {
+    const form = document.getElementById("sync-config-form");
+    if (!form) return null;
+    const errorEl = document.getElementById("sync-form-error");
+    const setError = (message) => {
+      if (!errorEl) {
+        showToast(message, "error");
+        return;
+      }
+      errorEl.textContent = message;
+      errorEl.hidden = false;
+    };
+    if (errorEl) {
+      errorEl.textContent = "";
+      errorEl.hidden = true;
+    }
+    const payload = {
+      source_path: form.elements.source_path.value.trim(),
+      output_dir: form.elements.output_dir.value.trim(),
+      extensions: form.elements.extensions.value.trim(),
+      image_extensions: form.elements.image_extensions.value.trim(),
+      data_extensions: form.elements.data_extensions.value.trim(),
+    };
+    if (!payload.source_path) {
+      setError("请填写 115 来源路径");
+      return null;
+    }
+    if (!payload.output_dir) {
+      setError("请填写本地媒体目录");
+      return null;
+    }
+    const saveButton = form.querySelector('[data-action="save-sync-config"]');
+    const startButton = form.querySelector('[data-action="start-sync-run"]');
+    const startWasDisabled = startButton ? startButton.disabled : true;
+    if (saveButton) setButtonBusy(saveButton, true, "保存中…");
+    if (startButton) startButton.disabled = true;
+    try {
+      const data = await api("/api/sync/config", { method: "PUT", body: payload });
+      state.sync = data;
+      if (showSuccess) showToast("媒体同步设置已保存", "success");
+      if (rerender) render();
+      return data;
+    } catch (error) {
+      setError(error.message || "媒体同步设置保存失败");
+      return null;
+    } finally {
+      if (saveButton) setButtonBusy(saveButton, false);
+      if (startButton && document.body.contains(startButton)) startButton.disabled = startWasDisabled;
+    }
+  }
+
+  async function startSyncRun(button) {
     const mode = button.dataset.mode === "incremental" ? "incremental" : "full";
-    const library = (state.sync?.libraries || []).find((item) => item.id === libraryId);
-    if (!library) {
-      showToast("媒体库数据已刷新，请重试", "warning");
-      return;
+    if (mode === "full") {
+      const saved = await saveSyncConfig({ showSuccess: false, rerender: false });
+      if (!saved) return;
     }
     setButtonBusy(button, true, "启动中…");
     try {
-      const result = await api(`/api/libraries/${libraryId}/sync`, {
+      const result = await api("/api/sync/run", {
         method: "POST",
         body: { mode },
       });
       if (state.sync) state.sync.active_run_id = result.run_id;
-      library.is_running = true;
       watchRun(result.run_id);
       showToast(
-        `「${library.name}」${mode === "full" ? "全量同步" : "增量同步"}已开始`,
+        `115 媒体同步${mode === "full" ? "全量同步" : "增量同步"}已开始`,
         "info"
       );
       render();
@@ -1832,7 +1927,6 @@
     } else if (view === "sync") {
       const data = await api("/api/sync");
       state.sync = data;
-      state.libraries = data.libraries || [];
       state.p115LoggedIn = Boolean(data.p115_logged_in);
       if (data.active_run_id) watchRun(data.active_run_id);
     } else if (view === "p115") {
@@ -2158,8 +2252,6 @@
       query_string: is115 ? "" : elements.query_string.value.trim(),
       url_mode: is115 ? "gateway" : (form.querySelector('input[name="url_mode"]:checked')?.value || "direct"),
       extensions: elements.extensions.value.trim(),
-      image_extensions: elements.image_extensions.value.trim(),
-      data_extensions: elements.data_extensions.value.trim(),
       exclude_patterns: elements.exclude_patterns.value,
       overwrite: elements.overwrite.checked,
       delete_orphans: elements.delete_orphans.checked,
@@ -2377,8 +2469,11 @@
         state.syncTab = actionEl.dataset.tab === "incremental" ? "incremental" : "full";
         render();
         break;
-      case "start-library-sync":
-        await startLibrarySync(actionEl);
+      case "save-sync-config":
+        await saveSyncConfig();
+        break;
+      case "start-sync-run":
+        await startSyncRun(actionEl);
         break;
       case "edit-library":
         openLibraryEdit(Number(actionEl.dataset.id));

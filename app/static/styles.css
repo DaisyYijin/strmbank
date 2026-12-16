@@ -3915,8 +3915,76 @@ html[data-theme="light"] .toast {
   margin-top: 0;
 }
 
+.sync-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(300px, 0.75fr);
+  gap: 16px;
+  align-items: start;
+  margin-top: 16px;
+}
+
+.sync-config-panel,
+.sync-overview-panel {
+  min-width: 0;
+  padding: 22px 24px;
+}
+
+.sync-panel-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.sync-panel-heading h3 {
+  margin: 4px 0 0;
+  font-size: 16px;
+  font-weight: 660;
+  line-height: 1.4;
+}
+
+.sync-panel-heading p {
+  margin: 5px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.sync-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.sync-config-summary {
+  margin-bottom: 0;
+}
+
+.sync-config-summary > div {
+  grid-template-columns: 100px minmax(0, 1fr);
+}
+
+.sync-status-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.sync-overview-panel .sync-card-foot {
+  margin-top: 0;
+  padding-top: 0;
+}
+
 @media (max-width: 1120px) {
   .sync-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .sync-workspace {
     grid-template-columns: 1fr;
   }
 }

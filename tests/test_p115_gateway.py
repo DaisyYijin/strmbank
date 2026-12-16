@@ -172,6 +172,56 @@ class P115GatewayTests(unittest.TestCase):
         self.assertEqual(status, 404)
         resolver.assert_not_called()
 
+    def test_standalone_media_sync_gateway_redirects(self) -> None:
+        self.service.update_sync_config(
+            {
+                "source_path": "/电影",
+                "output_dir": str(self.config.media_root / "Sync"),
+                "extensions": ".mp4,.mkv",
+                "image_extensions": ".jpg",
+                "data_extensions": ".nfo",
+            }
+        )
+        with self.service.db() as conn:
+            conn.execute(
+                "INSERT INTO media_sync_entries (file_id, source_rel, output_rel, "
+                "kind, pickcode, sha1, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    "v-sync",
+                    "电影/同步.mp4",
+                    "电影/同步.strm",
+                    "video",
+                    "pc-sync",
+                    "sha",
+                    "2026-01-01T00:00:00Z",
+                ),
+            )
+        p115_store.save_account(
+            self.config.config_dir,
+            {
+                "version": 1,
+                "cookies": "UID=99; CID=account; SEID=account; KID=account",
+                "app": "android",
+                "profile": {"user_id": "99", "user_name": "账号"},
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-01T00:00:00Z",
+            },
+        )
+        calls = []
+
+        def fake_resolve(credentials, pickcode, user_agent):
+            calls.append((credentials, pickcode, user_agent))
+            return "https://cdn.115.test/sync?fresh=1"
+
+        with patch("app.gateway.resolve_p115_download_url", side_effect=fake_resolve):
+            status, headers, _ = self._request(
+                "/s/%E7%94%B5%E5%BD%B1/%E5%90%8C%E6%AD%A5.mp4"
+            )
+        self.assertEqual(status, 302)
+        self.assertEqual(headers["location"], "https://cdn.115.test/sync?fresh=1")
+        self.assertEqual(calls[0][0], {"source_password": "UID=99; CID=account; SEID=account; KID=account"})
+        self.assertEqual(calls[0][1], "pc-sync")
+
 
 if __name__ == "__main__":
     unittest.main()

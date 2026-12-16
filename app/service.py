@@ -15,7 +15,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import p115_auth, p115_store, p115_sync
-from .cloud import SourceError, list_source_entries, validate_source_settings
+from .cloud import (
+    SourceError,
+    list_source_entries,
+    normalize_source_path,
+    validate_source_settings,
+)
 from .config import Config
 from .db import connect, init_db, parse_utc, utc_in, utc_now
 from .generator import (
@@ -84,7 +89,7 @@ def _brief_error(exc: Exception) -> str:
 
 def _empty_sync_state() -> dict:
     return {
-        "library_id": 0,
+        "id": 1,
         "last_event_id": 0,
         "last_event_time": 0,
         "full_last_at": None,
@@ -1111,8 +1116,6 @@ class AppService:
             )
             if data["output_dir"] != existing["output_dir"]:
                 conn.execute("DELETE FROM artifacts WHERE library_id = ?", (library_id,))
-                conn.execute("DELETE FROM sync_entries WHERE library_id = ?", (library_id,))
-                conn.execute("DELETE FROM sync_state WHERE library_id = ?", (library_id,))
         library = self.get_library(library_id)
         assert library is not None
         return library
@@ -1130,7 +1133,7 @@ class AppService:
     @staticmethod
     def _write_sync_state(conn: sqlite3.Connection, state: dict) -> None:
         keys = (
-            "library_id",
+            "id",
             "last_event_id",
             "last_event_time",
             "full_last_at",
@@ -1143,19 +1146,18 @@ class AppService:
             "updated_at",
         )
         conn.execute(
-            "INSERT INTO sync_state ("
+            "INSERT INTO media_sync_state ("
             + ", ".join(keys)
             + ") VALUES ("
             + ", ".join("?" for _ in keys)
-            + ") ON CONFLICT(library_id) DO UPDATE SET "
-            + ", ".join(f"{key} = excluded.{key}" for key in keys if key != "library_id"),
+            + ") ON CONFLICT(id) DO UPDATE SET "
+            + ", ".join(f"{key} = excluded.{key}" for key in keys if key != "id"),
             tuple(state.get(key) for key in keys),
         )
 
     def _store_sync_outcome(
         self,
         conn: sqlite3.Connection,
-        library_id: int,
         mode: str,
         status: str,
         message: str,
@@ -1164,13 +1166,13 @@ class AppService:
         checkpoint_time: int | None = None,
     ) -> None:
         row = conn.execute(
-            "SELECT * FROM sync_state WHERE library_id = ?", (library_id,)
+            "SELECT * FROM media_sync_state WHERE id = 1"
         ).fetchone()
         state = _empty_sync_state()
         if row:
             state.update(dict(row))
         now = utc_now()
-        state["library_id"] = library_id
+        state["id"] = 1
         state["updated_at"] = now
         if mode == "full":
             state["full_last_at"] = now
@@ -1189,43 +1191,158 @@ class AppService:
                 state["last_event_time"] = int(checkpoint_time)
         self._write_sync_state(conn, state)
 
-    def sync_overview(self) -> dict:
-        libraries = [
-            library
-            for library in self.list_libraries()
-            if library.get("source_type") == "p115"
-        ]
-        with self.db() as conn:
-            states = {
-                int(row["library_id"]): dict(row)
-                for row in conn.execute("SELECT * FROM sync_state")
-            }
-            counts: dict[int, dict[str, int]] = {}
-            for row in conn.execute(
-                "SELECT library_id, kind, COUNT(*) AS count FROM sync_entries GROUP BY library_id, kind"
-            ):
-                bucket = counts.setdefault(
-                    int(row["library_id"]), {"video": 0, "image": 0, "data": 0}
-                )
-                bucket[str(row["kind"])] = int(row["count"])
-        for library in libraries:
-            state = _empty_sync_state()
-            state.update(states.get(int(library["id"]), {}))
-            entry_counts = counts.get(int(library["id"]), {"video": 0, "image": 0, "data": 0})
-            state["entries"] = {
-                "video": entry_counts.get("video", 0),
-                "image": entry_counts.get("image", 0),
-                "data": entry_counts.get("data", 0),
-                "total": sum(entry_counts.values()),
-            }
-            library["sync"] = state
+    def _default_sync_config(self) -> dict:
         return {
-            "libraries": libraries,
+            "source_path": "/",
+            "output_dir": str(self.config.media_root / "Sync"),
+            "extensions": DEFAULT_EXTENSIONS,
+            "image_extensions": DEFAULT_IMAGE_EXTENSIONS,
+            "data_extensions": DEFAULT_DATA_EXTENSIONS,
+            "saved": False,
+            "updated_at": None,
+        }
+
+    def get_sync_config(self) -> dict:
+        with self.db() as conn:
+            row = conn.execute(
+                "SELECT * FROM media_sync_config WHERE id = 1"
+            ).fetchone()
+        if not row:
+            return self._default_sync_config()
+        config = {
+            key: row[key]
+            for key in (
+                "source_path",
+                "output_dir",
+                "extensions",
+                "image_extensions",
+                "data_extensions",
+            )
+        }
+        config["saved"] = True
+        config["updated_at"] = row["updated_at"]
+        return config
+
+    def _normalize_sync_config(self, payload: dict) -> dict:
+        if not isinstance(payload, dict):
+            raise ServiceError("提交的数据格式有误")
+        source_raw = payload.get("source_path")
+        if not isinstance(source_raw, str) or not source_raw.strip():
+            raise ServiceError("请填写 115 来源路径")
+        output_raw = payload.get("output_dir")
+        if not isinstance(output_raw, str) or not output_raw.strip():
+            raise ServiceError("请填写本地媒体目录")
+        try:
+            source_path = normalize_source_path(source_raw)
+            output_dir = resolve_under(
+                self.config.media_root, output_raw, "本地媒体目录"
+            )
+            extensions = normalize_extensions(
+                payload.get("extensions", DEFAULT_EXTENSIONS)
+            )
+            image_extensions = normalize_optional_extensions(
+                payload.get("image_extensions", DEFAULT_IMAGE_EXTENSIONS),
+                "媒体图片后缀",
+            )
+            data_extensions = normalize_optional_extensions(
+                payload.get("data_extensions", DEFAULT_DATA_EXTENSIONS),
+                "数据文件后缀",
+            )
+        except (GenerationError, SourceError) as exc:
+            raise ServiceError(str(exc)) from exc
+
+        video_suffixes = parse_extensions(extensions)
+        image_suffixes = parse_extensions(image_extensions)
+        data_suffixes = parse_extensions(data_extensions)
+        if (
+            video_suffixes & image_suffixes
+            or video_suffixes & data_suffixes
+            or image_suffixes & data_suffixes
+        ):
+            raise ServiceError("请确保视频文件后缀、媒体图片后缀与数据文件后缀互不重复")
+        return {
+            "source_path": source_path,
+            "output_dir": str(output_dir),
+            "extensions": extensions,
+            "image_extensions": image_extensions,
+            "data_extensions": data_extensions,
+        }
+
+    def update_sync_config(self, payload: dict) -> dict:
+        if not self.run_lock.acquire(blocking=False):
+            raise ServiceError("已有任务在运行，请等待当前任务完成", 409, "run_busy")
+        try:
+            data = self._normalize_sync_config(payload)
+            now = utc_now()
+            with self.db() as conn:
+                existing = conn.execute(
+                    "SELECT source_path, output_dir, extensions, image_extensions, "
+                    "data_extensions FROM media_sync_config WHERE id = 1"
+                ).fetchone()
+                changed = existing is None or any(
+                    str(existing[key]) != str(data[key])
+                    for key in (
+                        "source_path",
+                        "output_dir",
+                        "extensions",
+                        "image_extensions",
+                        "data_extensions",
+                    )
+                )
+                conn.execute(
+                    "INSERT INTO media_sync_config (id, source_path, output_dir, "
+                    "extensions, image_extensions, data_extensions, updated_at) "
+                    "VALUES (1, ?, ?, ?, ?, ?, ?) "
+                    "ON CONFLICT(id) DO UPDATE SET "
+                    "source_path = excluded.source_path, output_dir = excluded.output_dir, "
+                    "extensions = excluded.extensions, "
+                    "image_extensions = excluded.image_extensions, "
+                    "data_extensions = excluded.data_extensions, "
+                    "updated_at = excluded.updated_at",
+                    (
+                        data["source_path"],
+                        data["output_dir"],
+                        data["extensions"],
+                        data["image_extensions"],
+                        data["data_extensions"],
+                        now,
+                    ),
+                )
+                if changed:
+                    conn.execute("DELETE FROM media_sync_state WHERE id = 1")
+                    conn.execute("DELETE FROM media_sync_entries")
+            return self.sync_overview()
+        finally:
+            self.run_lock.release()
+
+    def sync_overview(self) -> dict:
+        config = self.get_sync_config()
+        with self.db() as conn:
+            state_row = conn.execute(
+                "SELECT * FROM media_sync_state WHERE id = 1"
+            ).fetchone()
+            counts = {"video": 0, "image": 0, "data": 0}
+            for row in conn.execute(
+                "SELECT kind, COUNT(*) AS count FROM media_sync_entries GROUP BY kind"
+            ):
+                counts[str(row["kind"])] = int(row["count"])
+        state = _empty_sync_state()
+        if state_row:
+            state.update(dict(state_row))
+        state["entries"] = {
+            "video": counts.get("video", 0),
+            "image": counts.get("image", 0),
+            "data": counts.get("data", 0),
+            "total": sum(counts.values()),
+        }
+        return {
+            "config": config,
+            "state": state,
             "active_run_id": self.active_run_id,
             "p115_logged_in": bool(self.p115_account_state().get("logged_in")),
         }
 
-    def start_sync(self, library_id: int, mode: str) -> int:
+    def start_sync(self, mode: str) -> int:
         if mode not in {"full", "incremental"}:
             raise ServiceError("同步模式有误")
         if not self.run_lock.acquire(blocking=False):
@@ -1234,23 +1351,21 @@ class AppService:
         run_mode = "sync_full" if mode == "full" else "sync_incremental"
         try:
             with self.db() as conn:
-                row = conn.execute(
-                    "SELECT * FROM libraries WHERE id = ?", (library_id,)
+                config = conn.execute(
+                    "SELECT * FROM media_sync_config WHERE id = 1"
                 ).fetchone()
-                if not row:
-                    raise ServiceError("媒体库不存在", 404, "not_found")
-                library = dict(row)
-                if library.get("source_type") != "p115":
-                    raise ServiceError("仅 115 媒体库支持生活日志同步", 400, "sync_not_supported")
+                if not config:
+                    raise ServiceError(
+                        "请先保存媒体同步设置", 409, "sync_config_required"
+                    )
                 state = conn.execute(
-                    "SELECT full_ok_at FROM sync_state WHERE library_id = ?", (library_id,)
+                    "SELECT full_ok_at FROM media_sync_state WHERE id = 1"
                 ).fetchone()
                 if mode == "incremental" and not (state and state["full_ok_at"]):
                     raise ServiceError(
                         "请先完成一次全量同步，再执行增量同步", 409, "sync_full_required"
                     )
-                cookies = self.p115_cookies() or str(library.get("source_password") or "").strip()
-                if not cookies:
+                if not self.p115_cookies():
                     raise ServiceError(
                         "请先在左侧「账号登陆」中登录 115 账号", 409, "p115_not_logged_in"
                     )
@@ -1264,16 +1379,16 @@ class AppService:
                 now = utc_now()
                 cursor = conn.execute(
                     "INSERT INTO runs (library_id, library_name, mode, status, \"trigger\", started_at) "
-                    "VALUES (?, ?, ?, 'running', 'manual', ?)",
-                    (library_id, library["name"], run_mode, now),
+                    "VALUES (NULL, ?, ?, 'running', 'manual', ?)",
+                    ("115 媒体同步", run_mode, now),
                 )
                 run_id = int(cursor.lastrowid)
             with self._state_lock:
-                self.active_library_id = library_id
+                self.active_library_id = None
                 self.active_run_id = run_id
             worker = threading.Thread(
                 target=self._sync_worker,
-                args=(run_id, library_id, mode),
+                args=(run_id, mode),
                 name=f"strmbank-sync-{run_id}",
                 daemon=True,
             )
@@ -1292,28 +1407,26 @@ class AppService:
                             "WHERE id = ?",
                             (utc_now(), message, run_id),
                         )
-                        self._store_sync_outcome(
-                            conn, library_id, mode, "failed", message
-                        )
+                        self._store_sync_outcome(conn, mode, "failed", message)
                 except sqlite3.Error:
                     logger.exception("同步任务 #%s 的启动失败状态未能写入", run_id)
             self.run_lock.release()
             raise
 
-    def _sync_worker(self, run_id: int, library_id: int, mode: str) -> None:
+    def _sync_worker(self, run_id: int, mode: str) -> None:
         full = mode == "full"
         try:
             with self.db() as conn:
-                row = conn.execute(
-                    "SELECT * FROM libraries WHERE id = ?", (library_id,)
+                config_row = conn.execute(
+                    "SELECT * FROM media_sync_config WHERE id = 1"
                 ).fetchone()
-                if not row:
-                    raise ServiceError("媒体库不存在", 404, "not_found")
-                library = dict(row)
-                if library.get("source_type") != "p115":
-                    raise ServiceError("仅 115 媒体库支持生活日志同步", 400, "sync_not_supported")
+                if not config_row:
+                    raise ServiceError(
+                        "请先保存媒体同步设置", 409, "sync_config_required"
+                    )
+                config = dict(config_row)
                 state_row = conn.execute(
-                    "SELECT * FROM sync_state WHERE library_id = ?", (library_id,)
+                    "SELECT * FROM media_sync_state WHERE id = 1"
                 ).fetchone()
                 state = _empty_sync_state()
                 if state_row:
@@ -1321,26 +1434,30 @@ class AppService:
                 entries = [
                     dict(entry)
                     for entry in conn.execute(
-                        "SELECT * FROM sync_entries WHERE library_id = ?",
-                        (library_id,),
+                        "SELECT * FROM media_sync_entries"
                     ).fetchall()
                 ]
                 gateway_public_url = _meta(conn).get("gateway_public_url", "")
-            cookies = self.p115_cookies() or str(library.get("source_password") or "").strip()
+            cookies = self.p115_cookies()
             if not cookies:
                 raise ServiceError(
                     "请先在左侧「账号登陆」中登录 115 账号", 409, "p115_not_logged_in"
                 )
             output_root = resolve_under(
-                self.config.media_root, library.get("output_dir"), "STRM 输出目录"
+                self.config.media_root, config["output_dir"], "本地媒体目录"
             )
-            video_extensions = parse_extensions(library.get("extensions") or "")
-            image_extensions = parse_extensions(library.get("image_extensions") or "")
-            data_extensions = parse_extensions(library.get("data_extensions") or "")
+            video_extensions = parse_extensions(config["extensions"])
+            image_extensions = parse_extensions(config["image_extensions"])
+            data_extensions = parse_extensions(config["data_extensions"])
+            sync_settings = {
+                "source_path": config["source_path"],
+                "exclude_patterns": "",
+                "overwrite": True,
+            }
             source = p115_sync.open_source(cookies)
-            result = p115_sync.sync_library(
+            result = p115_sync.sync_media(
                 source,
-                library,
+                sync_settings,
                 entries,
                 full=full,
                 checkpoint_time=int(state.get("last_event_time") or 0),
@@ -1386,45 +1503,20 @@ class AppService:
                         int(state.get("last_event_time") or 0),
                     )
             with self.db() as conn:
-                for rel_path in result.get("removed_artifacts", []):
-                    conn.execute(
-                        "DELETE FROM artifacts WHERE library_id = ? AND output_dir = ? "
-                        "AND rel_path = ?",
-                        (library_id, library["output_dir"], rel_path),
-                    )
-                for artifact in result.get("artifacts", []):
-                    conn.execute(
-                        "INSERT INTO artifacts (library_id, output_dir, rel_path, source_rel, "
-                        "url, pickcode, generated_at) VALUES (?, ?, ?, ?, ?, ?, ?) "
-                        "ON CONFLICT(library_id, rel_path) DO UPDATE SET "
-                        "output_dir = excluded.output_dir, source_rel = excluded.source_rel, "
-                        "url = excluded.url, pickcode = excluded.pickcode, "
-                        "generated_at = excluded.generated_at",
-                        (
-                            library_id,
-                            library["output_dir"],
-                            artifact["rel_path"],
-                            artifact["source_rel"],
-                            artifact["url"],
-                            artifact.get("pickcode", ""),
-                            now,
-                        ),
-                    )
                 for file_id in result.get("entries_removed", []):
                     conn.execute(
-                        "DELETE FROM sync_entries WHERE library_id = ? AND file_id = ?",
-                        (library_id, str(file_id)),
+                        "DELETE FROM media_sync_entries WHERE file_id = ?",
+                        (str(file_id),),
                     )
                 for entry in result.get("entries_upserted", []):
                     conn.execute(
-                        "INSERT INTO sync_entries (library_id, file_id, source_rel, output_rel, "
-                        "kind, pickcode, sha1, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
-                        "ON CONFLICT(library_id, file_id) DO UPDATE SET "
+                        "INSERT INTO media_sync_entries (file_id, source_rel, output_rel, "
+                        "kind, pickcode, sha1, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) "
+                        "ON CONFLICT(file_id) DO UPDATE SET "
                         "source_rel = excluded.source_rel, output_rel = excluded.output_rel, "
                         "kind = excluded.kind, pickcode = excluded.pickcode, "
                         "sha1 = excluded.sha1, updated_at = excluded.updated_at",
                         (
-                            library_id,
                             str(entry["file_id"]),
                             entry["source_rel"],
                             entry["output_rel"],
@@ -1436,7 +1528,6 @@ class AppService:
                     )
                 self._store_sync_outcome(
                     conn,
-                    library_id,
                     mode,
                     status,
                     message,
@@ -1467,9 +1558,8 @@ class AppService:
                     "(SELECT id FROM runs ORDER BY id DESC LIMIT 500)"
                 )
             logger.info(
-                "同步任务 #%s %s：%s（%s）",
+                "同步任务 #%s：%s（%s）",
                 run_id,
-                library["name"],
                 message,
                 "全量同步" if full else "增量同步",
             )
@@ -1492,13 +1582,7 @@ class AppService:
                             run_id,
                         ),
                     )
-                    exists = conn.execute(
-                        "SELECT 1 FROM libraries WHERE id = ?", (library_id,)
-                    ).fetchone()
-                    if exists:
-                        self._store_sync_outcome(
-                            conn, library_id, mode, "failed", message
-                        )
+                    self._store_sync_outcome(conn, mode, "failed", message)
             except sqlite3.Error:
                 logger.exception("同步任务 #%s 的失败状态未能写入", run_id)
         finally:
