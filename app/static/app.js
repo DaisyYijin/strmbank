@@ -6,7 +6,7 @@
 
   const VIEW_META = {
     dashboard: { title: "概览", subtitle: "媒体库状态、生成任务与影栈运行情况" },
-    libraries: { title: "媒体库", subtitle: "管理源目录、STRM 输出位置与链接模式" },
+    libraries: { title: "媒体库", subtitle: "管理网盘来源、STRM 输出位置与链接模式" },
     runs: { title: "任务记录", subtitle: "每一次正式生成与试运行都有迹可循" },
     settings: { title: "设置", subtitle: "站点品牌、播放网关与管理员安全" },
   };
@@ -435,7 +435,12 @@
     return {
       id: null,
       name: "",
-      source_dir: joinPath(paths.source || "/app/source", "Movies"),
+      source_type: "openlist",
+      source_url: "",
+      source_path: "",
+      source_username: "",
+      source_password: "",
+      source_password_set: false,
       output_dir: joinPath(paths.media || "/app/media", "Movies"),
       base_url: "",
       query_string: "",
@@ -467,6 +472,25 @@
               <input id="lib-name" name="name" type="text" maxlength="80" value="${esc(lib.name)}" placeholder="例如：电影 / 剧集 / 动漫" autocomplete="off">
             </div>
             <div class="field">
+              <label>网盘来源</label>
+              <div class="mode-options">
+                <label class="mode-option">
+                  <input type="radio" name="source_type" value="openlist" ${lib.source_type !== "webdav" ? "checked" : ""}>
+                  <span class="mode-card">
+                    <span class="mode-icon">${icon("server", 16)}</span>
+                    <span><strong>OpenList / AList</strong><small>通过列目录 API 扫描网盘，密码栏可填账号密码或 Token</small></span>
+                  </span>
+                </label>
+                <label class="mode-option">
+                  <input type="radio" name="source_type" value="webdav" ${lib.source_type === "webdav" ? "checked" : ""}>
+                  <span class="mode-card">
+                    <span class="mode-icon">${icon("folder", 16)}</span>
+                    <span><strong>WebDAV</strong><small>扫描 OpenList WebDAV、CloudDrive2 等 WebDAV 服务</small></span>
+                  </span>
+                </label>
+              </div>
+            </div>
+            <div class="field">
               <label>链接模式</label>
               <div class="mode-options">
                 <label class="mode-option">
@@ -492,15 +516,33 @@
             </div>
             <div class="form-grid two">
               <div class="field">
-                <label for="lib-source">源目录（容器内）</label>
-                <input id="lib-source" name="source_dir" type="text" value="${esc(lib.source_dir)}" placeholder="/app/source/Movies" spellcheck="false" autocomplete="off">
-                <span class="help">只读挂载的媒体目录，例如 <code>/app/source/Movies</code></span>
+                <label for="lib-source-url">来源服务地址</label>
+                <input id="lib-source-url" name="source_url" type="text" value="${esc(lib.source_url)}" placeholder="http://192.168.1.10:5244" spellcheck="false" autocomplete="off">
               </div>
               <div class="field">
-                <label for="lib-output">STRM 输出目录（容器内）</label>
-                <input id="lib-output" name="output_dir" type="text" value="${esc(lib.output_dir)}" placeholder="/app/media/Movies" spellcheck="false" autocomplete="off">
-                <span class="help">每个媒体库使用独立目录，例如 <code>/app/media/Movies</code></span>
+                <label for="lib-source-path">来源路径</label>
+                <input id="lib-source-path" name="source_path" type="text" value="${esc(lib.source_path)}" placeholder="/aliyun/Movies" spellcheck="false" autocomplete="off">
               </div>
+            </div>
+            <span class="help">OpenList 填服务根地址（如 <code>http://IP:5244</code>）与存储路径（如 <code>/aliyun/Movies</code>）；WebDAV 填 WebDAV 根地址（如 <code>http://IP:5244/dav</code>）与目录路径（如 <code>/Movies</code>）。</span>
+            <div class="form-grid two">
+              <div class="field">
+                <label for="lib-source-user">来源用户名 <span class="optional">可选</span></label>
+                <input id="lib-source-user" name="source_username" type="text" value="${esc(lib.source_username)}" maxlength="128" placeholder="OpenList 或 WebDAV 用户名" spellcheck="false" autocomplete="off">
+              </div>
+              <div class="field">
+                <label for="lib-source-pass">密码 / Token <span class="optional">可选</span></label>
+                <div class="input-wrap">
+                  <input id="lib-source-pass" name="source_password" type="password" value="" maxlength="512" autocomplete="new-password" placeholder="${lib.source_password_set ? "已保存，留空保持不变" : "密码或 API Token"}">
+                  <button class="input-affix" type="button" data-action="toggle-password" data-target="lib-source-pass" aria-label="显示密码">${icon("eye", 17)}</button>
+                </div>
+              </div>
+            </div>
+            <span class="help">OpenList 可填写用户名和密码，或让用户名留空、在密码栏填写 API Token。WebDAV 填写 Basic Auth 用户名和密码。无需认证时都留空。</span>
+            <div class="field">
+              <label for="lib-output">STRM 输出目录（容器内）</label>
+              <input id="lib-output" name="output_dir" type="text" value="${esc(lib.output_dir)}" placeholder="/app/media/Movies" spellcheck="false" autocomplete="off">
+              <span class="help">每个媒体库使用独立目录，例如 <code>/app/media/Movies</code>。生成的 STRM 会保存到这里。</span>
             </div>
             <div class="field">
               <label for="lib-base">媒体源地址</label>
@@ -530,6 +572,15 @@
               <span class="help">支持通配符，匹配相对路径或文件名；隐藏文件与隐藏目录会自动跳过。</span>
             </div>
             <div class="toggle-group">
+              ${
+                lib.source_password_set
+                  ? `<label class="toggle-row">
+                <span class="toggle-copy"><strong>清除已保存的来源凭据</strong><small>开启后，本次保存会清空已保存的密码或 Token。</small></span>
+                <input type="checkbox" name="clear_source_password">
+                <span class="switch" aria-hidden="true"></span>
+              </label>`
+                  : ""
+              }
               <label class="toggle-row">
                 <span class="toggle-copy"><strong>覆盖已有 STRM</strong><small>内容变化时自动更新；关闭后已有文件保持不变。</small></span>
                 <input type="checkbox" name="overwrite" ${lib.overwrite ? "checked" : ""}>
@@ -608,9 +659,9 @@
       <div class="auth-copy">
         <span class="eyebrow">YOUR MEDIA, YOUR STACK</span>
         <h1>把云端媒体，<span>整理成一座可播放的影栈。</span></h1>
-        <p>扫描媒体目录，批量生成 .strm 文件。直链或播放网关，由你自由选择。</p>
+        <p>连接 OpenList 或 WebDAV，直接扫描网盘并批量生成 .strm 文件。直链或播放网关，由你自由选择。</p>
         <ul class="feature-list">
-          <li><span class="feature-icon">${icon("layers", 17)}</span><span>一次配置，批量生成与更新 STRM 文件</span></li>
+          <li><span class="feature-icon">${icon("layers", 17)}</span><span>连接 OpenList / WebDAV，直接枚举网盘文件</span></li>
           <li><span class="feature-icon">${icon("globe", 17)}</span><span>直链与 6086 播放网关，按媒体库自由切换</span></li>
           <li><span class="feature-icon">${icon("shield", 17)}</span><span>自托管数据，容器重建后配置依旧保留</span></li>
         </ul>
@@ -851,7 +902,7 @@
       : emptyStateHtml({
           iconName: "film",
           title: "还没有媒体库",
-          text: "添加一个源目录和媒体源地址，就能开始生成 STRM。",
+          text: "添加一个网盘来源和播放地址，就能开始生成 STRM。",
           compact: true,
           actions: `<button class="btn btn-primary btn-sm" type="button" data-action="new-library">${icon("plus", 15)}新建媒体库</button>`,
         });
@@ -867,7 +918,7 @@
         <div class="hero-copy">
           <span class="eyebrow">${esc(greetingLabel())}，${esc(state.user?.username || "管理员")}</span>
           <h2>把云端媒体，变成<span>可播放的 STRM 影栈。</span></h2>
-          <p>挂载目录、配置媒体源，剩下的交给影栈。每一次生成都会留下记录，每一条链接都可控。</p>
+          <p>连接 OpenList 或 WebDAV，配置播放地址，剩下的交给影栈。每一次生成都会留下记录，每一条链接都可控。</p>
           <div class="hero-actions">
             <button class="btn btn-primary" type="button" data-action="new-library">${icon("plus", 17)}新建媒体库</button>
             <a class="btn btn-secondary" href="#/runs">查看任务记录 ${icon("arrowRight", 16)}</a>
@@ -910,7 +961,7 @@
     const keyword = state.librarySearch.trim().toLowerCase();
     if (!keyword) return state.libraries;
     return state.libraries.filter((lib) => {
-      return [lib.name, lib.source_dir, lib.output_dir, lib.base_url]
+      return [lib.name, lib.source_url, lib.source_path, lib.output_dir, lib.base_url]
         .filter(Boolean)
         .some((value) => String(value).toLowerCase().includes(keyword));
     });
@@ -926,6 +977,9 @@
     const running = Boolean(lib.is_running);
     const tone = lib.last_status === "failed" ? "is-danger" : lib.last_status === "partial" ? "is-warning" : "";
     const gateway = state.settings?.gateway_public_url || "";
+    const sourceName = lib.source_type === "webdav" ? "WebDAV" : "OpenList";
+    const sourcePath = lib.source_path && lib.source_path !== "/" ? lib.source_path : "";
+    const sourceLabel = `${sourceName} · ${lib.source_url}${sourcePath}`;
     const targetText =
       lib.url_mode === "gateway" ? `网关 ${gateway || "地址未设置"}` : lib.base_url;
     const targetTitle = lib.url_mode === "gateway" ? `${gateway || "网关地址未设置"} → ${lib.base_url}` : lib.base_url;
@@ -952,7 +1006,7 @@
         </div>
       </div>
       <div class="path-block">
-        <div class="path-row"><span class="path-label">${icon("folder", 13)}源目录</span><code title="${esc(lib.source_dir)}">${esc(lib.source_dir)}</code></div>
+        <div class="path-row"><span class="path-label">${icon("server", 13)}网盘</span><code title="${esc(sourceLabel)}">${esc(sourceLabel)}</code></div>
         <div class="path-row"><span class="path-label">${icon("arrowRight", 13)}输出</span><code title="${esc(lib.output_dir)}">${esc(lib.output_dir)}</code></div>
       </div>
       <div class="lib-target" title="${esc(targetTitle)}">
@@ -979,7 +1033,7 @@
       return `<section class="panel empty-state">
         <span class="empty-icon">${icon("film", 26)}</span>
         <h3>从第一个媒体库开始</h3>
-        <p>在容器中挂载只读源目录，然后告诉影栈媒体源地址与 STRM 输出位置。</p>
+        <p>填写 OpenList / WebDAV 来源和播放地址，影栈会直接扫描网盘并生成 STRM。</p>
         <div class="empty-actions"><button class="btn btn-primary" type="button" data-action="new-library">${icon("plus", 16)}新建媒体库</button></div>
       </section>`;
     }
@@ -999,7 +1053,7 @@
     return `<div class="section-toolbar">
         <div class="search-box">
           ${icon("search", 17)}
-          <input id="library-search" type="search" value="${esc(state.librarySearch)}" placeholder="搜索名称、目录或地址" aria-label="搜索媒体库" autocomplete="off">
+          <input id="library-search" type="search" value="${esc(state.librarySearch)}" placeholder="搜索名称、来源或地址" aria-label="搜索媒体库" autocomplete="off">
         </div>
         <span class="section-count" id="library-count">${esc(libraryCountLabel())}</span>
       </div>
@@ -1147,7 +1201,6 @@
         <div class="path-list">
           ${pathItemHtml("database", "配置与数据库", paths.config || "/app/config", "必须")}
           ${pathItemHtml("layers", "STRM 输出", paths.media || "/app/media", "必须")}
-          ${pathItemHtml("folder", "媒体源", paths.source || "/app/source", "只读")}
           ${pathItemHtml("image", "自定义 Logo", paths.logo || "/app/logo", "可选")}
         </div>
         <p class="help">运行日志直接输出到 Docker 日志，使用 <code>docker logs strmbank</code> 查看，无需额外映射目录。</p>
@@ -1457,7 +1510,12 @@
     const elements = form.elements;
     const payload = {
       name: elements.name.value.trim(),
-      source_dir: elements.source_dir.value.trim(),
+      source_type: form.querySelector('input[name="source_type"]:checked')?.value || "openlist",
+      source_url: elements.source_url.value.trim(),
+      source_path: elements.source_path.value.trim(),
+      source_username: elements.source_username.value.trim(),
+      source_password: elements.source_password.value,
+      clear_source_password: Boolean(elements.clear_source_password?.checked),
       output_dir: elements.output_dir.value.trim(),
       base_url: elements.base_url.value.trim(),
       query_string: elements.query_string.value.trim(),
@@ -1470,7 +1528,7 @@
       interval_minutes: Number(elements.interval_minutes.value || 0),
     };
     if (!payload.name) return setFormError("library-form-error", "请填写媒体库名称");
-    if (!payload.source_dir) return setFormError("library-form-error", "请填写源目录");
+    if (!payload.source_url) return setFormError("library-form-error", "请填写来源服务地址");
     if (!payload.output_dir) return setFormError("library-form-error", "请填写 STRM 输出目录");
     if (!payload.base_url) return setFormError("library-form-error", "请填写媒体源地址");
     if (!Number.isInteger(payload.interval_minutes) || payload.interval_minutes < 0 || payload.interval_minutes > 10080) {

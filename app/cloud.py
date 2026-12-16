@@ -1,0 +1,395 @@
+from __future__ import annotations
+
+import base64
+import json
+import posixpath
+import xml.etree.ElementTree as ET
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
+from urllib.request import Request, urlopen
+
+from . import __version__
+from .generator import GenerationError, normalize_http_url
+
+USER_AGENT = f"Strmbank/{__version__}"
+OPENLIST_PAGE_SIZE = 200
+HTTP_TIMEOUT = 30
+MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+MAX_DIRECTORIES = 50_000
+MAX_FILES = 300_000
+
+DAV_BODY = (
+    b'<?xml version="1.0" encoding="utf-8"?>'
+    b'<d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>'
+)
+
+
+class SourceError(Exception):
+    """Raised when a cloud source can be reached but cannot be enumerated."""
+
+
+class _HTTPStatusError(SourceError):
+    def __init__(self, status: int):
+        self.status = status
+        super().__init__(f"HTTP {status}")
+
+
+def normalize_source_type(value: object) -> str:
+    text = str(value or "").strip().lower()
+    if text in {"openlist", "alist"}:
+        return "openlist"
+    if text == "webdav":
+        return "webdav"
+    raise SourceError("来源类型仅支持 OpenList 或 WebDAV")
+
+
+def normalize_source_url(value: object) -> str:
+    try:
+        return normalize_http_url(value, "来源服务地址")
+    except GenerationError as exc:
+        raise SourceError(str(exc)) from exc
+
+
+def normalize_source_path(value: object) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return "/"
+    if len(text) > 1024:
+        raise SourceError("来源路径请控制在 1024 个字符以内")
+    if "\x00" in text or "\\" in text:
+        raise SourceError("来源路径格式有误")
+    if not text.startswith("/"):
+        text = "/" + text
+    parts = [part for part in text.split("/") if part not in {"", "."}]
+    if any(part == ".." for part in parts):
+        raise SourceError("来源路径中请勿包含 ..")
+    return "/" + "/".join(parts) if parts else "/"
+
+
+def validate_source_settings(
+    source_type: object, source_url: object, source_path: object
+) -> tuple[str, str, str]:
+    return (
+        normalize_source_type(source_type),
+        normalize_source_url(source_url),
+        normalize_source_path(source_path),
+    )
+
+
+def _host_label(url: str) -> str:
+    return urlsplit(url).netloc or url
+
+
+def _http_request(
+    url: str,
+    *,
+    method: str = "GET",
+    headers: dict[str, str] | None = None,
+    body: bytes | None = None,
+    context: str,
+    limit: int = MAX_RESPONSE_BYTES,
+) -> tuple[int, bytes]:
+    request_headers = {"User-Agent": USER_AGENT, **(headers or {})}
+    request = Request(url, data=body, headers=request_headers, method=method)
+    try:
+        with urlopen(request, timeout=HTTP_TIMEOUT) as response:
+            raw = response.read(limit + 1)
+            status = int(getattr(response, "status", 200))
+    except HTTPError as exc:
+        raise _HTTPStatusError(int(exc.code)) from exc
+    except (URLError, TimeoutError, OSError) as exc:
+        reason = getattr(exc, "reason", exc)
+        raise SourceError(f"{context}失败：连接 {_host_label(url)} 异常（{reason}）") from exc
+    if len(raw) > limit:
+        raise SourceError(f"{context}失败：响应内容过大")
+    return status, raw
+
+
+def _decode_json(raw: bytes, context: str) -> dict:
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise SourceError(f"{context}失败：返回内容不是有效的 JSON") from exc
+    if not isinstance(data, dict):
+        raise SourceError(f"{context}失败：返回内容格式有误")
+    return data
+
+
+def _openlist_post(
+    base_url: str,
+    endpoint: str,
+    payload: dict,
+    token: str | None,
+    context: str,
+) -> dict:
+    headers = {"Content-Type": "application/json", "Accept": "application/json"}
+    if token:
+        headers["Authorization"] = token
+    try:
+        _, raw = _http_request(
+            base_url.rstrip("/") + endpoint,
+            method="POST",
+            headers=headers,
+            body=json.dumps(payload).encode("utf-8"),
+            context=context,
+        )
+    except _HTTPStatusError as exc:
+        if exc.status in {401, 403}:
+            raise SourceError(f"{context}失败：OpenList 认证失败或没有访问权限") from exc
+        if exc.status == 404:
+            raise SourceError(f"{context}失败：接口不存在，请检查服务地址") from exc
+        raise SourceError(f"{context}失败：HTTP {exc.status}") from exc
+    data = _decode_json(raw, context)
+    if str(data.get("code", "")) != "200":
+        message = str(data.get("message") or data.get("msg") or "未知错误")[:300]
+        raise SourceError(f"{context}失败：{message}")
+    return data
+
+
+def _openlist_list_dir(
+    base_url: str, path: str, token: str | None
+) -> list[dict]:
+    items: list[dict] = []
+    page = 1
+    while True:
+        response = _openlist_post(
+            base_url,
+            "/api/fs/list",
+            {
+                "path": path,
+                "password": "",
+                "page": page,
+                "per_page": OPENLIST_PAGE_SIZE,
+                "refresh": False,
+            },
+            token,
+            f"OpenList 读取目录 {path}",
+        )
+        data = response.get("data") if isinstance(response.get("data"), dict) else {}
+        content = data.get("content") if isinstance(data.get("content"), list) else []
+        items.extend(item for item in content if isinstance(item, dict))
+        if not content or page >= 10_000:
+            break
+
+        has_more = data.get("has_more")
+        pages_total = data.get("pages_total")
+        total = data.get("total")
+        if has_more is False:
+            break
+        if isinstance(pages_total, int) and pages_total > 0 and page >= pages_total:
+            break
+        if has_more is None:
+            if isinstance(total, int) and len(items) >= total:
+                break
+            if len(content) < OPENLIST_PAGE_SIZE:
+                break
+        page += 1
+    return items
+
+
+def _valid_entry_name(name: object) -> bool:
+    if not isinstance(name, str):
+        return False
+    if not name or name.startswith(".") or name in {".", ".."}:
+        return False
+    if len(name) > 512 or "\x00" in name or "/" in name or "\\" in name:
+        return False
+    return True
+
+
+def list_openlist_files(
+    source_url: str,
+    source_path: str,
+    username: str,
+    password: str,
+) -> list[str]:
+    base_url = normalize_source_url(source_url)
+    root_path = normalize_source_path(source_path)
+    if username:
+        response = _openlist_post(
+            base_url,
+            "/api/auth/login",
+            {"username": username, "password": password},
+            None,
+            "OpenList 登录",
+        )
+        data = response.get("data") if isinstance(response.get("data"), dict) else {}
+        token = data.get("token")
+        if not isinstance(token, str) or not token:
+            raise SourceError("OpenList 登录成功，但响应中缺少 token")
+    else:
+        token = password or None
+
+    files: list[str] = []
+    visited_directories = 0
+    stack: list[tuple[str, str]] = [(root_path, "")]
+    while stack:
+        current_path, current_rel = stack.pop()
+        visited_directories += 1
+        if visited_directories > MAX_DIRECTORIES:
+            raise SourceError("来源目录数量超过上限，请缩小来源路径范围")
+        entries = _openlist_list_dir(base_url, current_path, token)
+        for entry in entries:
+            name = entry.get("name")
+            if not _valid_entry_name(name):
+                continue
+            child_rel = f"{current_rel}/{name}" if current_rel else name
+            child_path = (
+                posixpath.join(current_path, name)
+                if current_path != "/"
+                else "/" + name
+            )
+            if entry.get("is_dir"):
+                stack.append((child_path, child_rel))
+            else:
+                files.append(child_rel)
+                if len(files) > MAX_FILES:
+                    raise SourceError("来源文件数量超过上限，请缩小来源路径范围")
+    return sorted(files)
+
+
+def _local_name(tag: object) -> str:
+    return str(tag).rsplit("}", 1)[-1]
+
+
+def _webdav_propfind(
+    request_url: str, auth_header: str | None
+) -> list[tuple[str, bool]]:
+    headers = {
+        "Depth": "1",
+        "Content-Type": "application/xml; charset=utf-8",
+        "Accept": "application/xml, text/xml, */*",
+    }
+    if auth_header:
+        headers["Authorization"] = auth_header
+    try:
+        _, raw = _http_request(
+            request_url,
+            method="PROPFIND",
+            headers=headers,
+            body=DAV_BODY,
+            context="WebDAV 列目录",
+            limit=MAX_RESPONSE_BYTES,
+        )
+    except _HTTPStatusError as exc:
+        if exc.status in {401, 403}:
+            raise SourceError("WebDAV 认证失败或没有访问权限") from exc
+        if exc.status == 404:
+            raise SourceError("WebDAV 来源路径不存在") from exc
+        if exc.status == 405:
+            raise SourceError("该服务未启用 WebDAV PROPFIND（HTTP 405）") from exc
+        raise SourceError(f"WebDAV 列目录失败：HTTP {exc.status}") from exc
+    try:
+        root = ET.fromstring(raw)
+    except ET.ParseError as exc:
+        raise SourceError("WebDAV 返回的目录数据不是有效的 XML") from exc
+
+    base_url = request_url if request_url.endswith("/") else request_url + "/"
+    root_path = unquote(urlsplit(base_url).path).rstrip("/")
+    prefix = root_path + "/" if root_path else "/"
+    entries: list[tuple[str, bool]] = []
+    for response in root.iter():
+        if _local_name(response.tag) != "response":
+            continue
+        href = None
+        for child in response:
+            if _local_name(child.tag) == "href" and child.text:
+                href = child.text.strip()
+                break
+        if not href:
+            continue
+        is_dir = False
+        for propstat in response:
+            if _local_name(propstat.tag) != "propstat":
+                continue
+            status_text = ""
+            prop = None
+            for child in propstat:
+                if _local_name(child.tag) == "status" and child.text:
+                    status_text = child.text
+                elif _local_name(child.tag) == "prop":
+                    prop = child
+            if prop is None or (status_text and " 200 " not in status_text):
+                continue
+            for element in prop.iter():
+                if _local_name(element.tag) == "collection":
+                    is_dir = True
+                    break
+        full_path = unquote(urlsplit(urljoin(base_url, href)).path).rstrip("/")
+        if full_path == root_path:
+            continue
+        if not full_path.startswith(prefix):
+            continue
+        name = full_path[len(prefix):]
+        if not name or "/" in name:
+            continue
+        entries.append((name, is_dir))
+    return entries
+
+
+def _webdav_url(base_url: str, remote_path: str) -> str:
+    parts = urlsplit(base_url)
+    base_path = parts.path.rstrip("/")
+    encoded = "/".join(
+        quote(segment, safe="")
+        for segment in remote_path.strip("/").split("/")
+        if segment
+    )
+    if encoded:
+        path = f"{base_path}/{encoded}/"
+    else:
+        path = f"{base_path}/" if base_path else "/"
+    return urlunsplit((parts.scheme, parts.netloc, path, "", ""))
+
+
+def list_webdav_files(
+    source_url: str,
+    source_path: str,
+    username: str,
+    password: str,
+) -> list[str]:
+    base_url = normalize_source_url(source_url)
+    root_path = normalize_source_path(source_path)
+    auth_header = None
+    if username or password:
+        token = base64.b64encode(f"{username}:{password}".encode("utf-8")).decode("ascii")
+        auth_header = "Basic " + token
+
+    files: list[str] = []
+    visited_directories = 0
+    stack: list[tuple[str, str, str]] = [
+        (root_path, "", _webdav_url(base_url, root_path))
+    ]
+    while stack:
+        current_path, current_rel, url = stack.pop()
+        visited_directories += 1
+        if visited_directories > MAX_DIRECTORIES:
+            raise SourceError("来源目录数量超过上限，请缩小来源路径范围")
+        entries = sorted(_webdav_propfind(url, auth_header), key=lambda item: item[0])
+        for name, is_dir in entries:
+            if not _valid_entry_name(name):
+                continue
+            child_rel = f"{current_rel}/{name}" if current_rel else name
+            if is_dir:
+                child_path = (
+                    posixpath.join(current_path, name)
+                    if current_path != "/"
+                    else "/" + name
+                )
+                stack.append((child_path, child_rel, _webdav_url(base_url, child_path)))
+            else:
+                files.append(child_rel)
+                if len(files) > MAX_FILES:
+                    raise SourceError("来源文件数量超过上限，请缩小来源路径范围")
+    return sorted(files)
+
+
+def list_source_files(library: dict) -> list[str]:
+    source_type = normalize_source_type(library.get("source_type"))
+    source_url = str(library.get("source_url") or "")
+    source_path = str(library.get("source_path") or "/")
+    username = str(library.get("source_username") or "")
+    password = str(library.get("source_password") or "")
+    if source_type == "openlist":
+        return list_openlist_files(source_url, source_path, username, password)
+    return list_webdav_files(source_url, source_path, username, password)

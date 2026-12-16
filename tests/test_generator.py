@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from app.config import Config, load_config
+from app.config import load_config
 from app.generator import (
     DEFAULT_EXTENSIONS,
     GenerationError,
@@ -22,27 +22,17 @@ class GeneratorTests(unittest.TestCase):
             {
                 "STRMBANK_CONFIG_DIR": str(self.root / "config"),
                 "STRMBANK_MEDIA_ROOT": str(self.root / "media"),
-                "STRMBANK_SOURCE_ROOT": str(self.root / "source"),
                 "STRMBANK_LOGO_DIR": str(self.root / "logo"),
             }
         )
-        self.source = self.config.source_root / "Movies"
-        self.source.mkdir(parents=True)
         self.output = self.config.media_root / "Strm" / "Movies"
 
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def write_source(self, rel: str, content: str = "video") -> Path:
-        target = self.source / rel
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content, encoding="utf-8")
-        return target
-
     def library(self, **overrides) -> dict:
         data = {
             "id": 1,
-            "source_dir": str(self.source),
             "output_dir": str(self.output),
             "base_url": "http://media.local:5244/dav/Movies",
             "query_string": "",
@@ -57,6 +47,7 @@ class GeneratorTests(unittest.TestCase):
 
     def run_generation(
         self,
+        discovered: list[str],
         library: dict | None = None,
         previous: list[str] | None = None,
         dry_run: bool = False,
@@ -65,6 +56,7 @@ class GeneratorTests(unittest.TestCase):
         return generate_library(
             self.config,
             library or self.library(),
+            discovered,
             gateway,
             previous or [],
             dry_run=dry_run,
@@ -72,19 +64,22 @@ class GeneratorTests(unittest.TestCase):
 
     # ------------------------------------------------------------------ tests
     def test_direct_generation_encoding_and_incremental_updates(self) -> None:
-        self.write_source("Inception (2010).mkv")
-        self.write_source("剧集/S01E01.mp4")
-        self.write_source("readme.txt")
-        self.write_source(".hidden.mp4")
-        self.write_source("sample-clip.mp4")
-        self.write_source("@eaDir/thumb.mp4")
-        self.write_source(".Trash/old.mp4")
-
+        discovered = [
+            "Inception (2010).mkv",
+            "剧集/S01E01.mp4",
+            "readme.txt",
+            ".hidden.mp4",
+            "sample-clip.mp4",
+            "@eaDir/thumb.mp4",
+            ".Trash/old.mp4",
+            "../escape.mp4",
+            "bad\\name.mp4",
+        ]
         library = self.library(
             extensions="mp4, mkv",
             exclude_patterns="*sample*\n@eaDir/*",
         )
-        result = self.run_generation(library)
+        result = self.run_generation(discovered, library)
 
         self.assertEqual(result["total"], 2)
         self.assertEqual(result["created"], 2)
@@ -105,9 +100,10 @@ class GeneratorTests(unittest.TestCase):
         self.assertFalse((self.output / "sample-clip.strm").exists())
         self.assertFalse((self.output / "@eaDir").exists())
         self.assertFalse((self.output / ".Trash").exists())
+        self.assertFalse((self.root / "escape.strm").exists())
 
         previous = [item["rel_path"] for item in result["artifacts"]]
-        second = self.run_generation(library, previous)
+        second = self.run_generation(discovered, library, previous)
         self.assertEqual(second["created"], 0)
         self.assertEqual(second["updated"], 0)
         self.assertEqual(second["skipped"], 2)
@@ -118,7 +114,7 @@ class GeneratorTests(unittest.TestCase):
             exclude_patterns="*sample*\n@eaDir/*",
             query_string="?sign=abc",
         )
-        third = self.run_generation(changed, previous)
+        third = self.run_generation(discovered, changed, previous)
         self.assertEqual(third["updated"], 2)
         self.assertEqual(third["created"], 0)
         self.assertTrue(
@@ -128,7 +124,6 @@ class GeneratorTests(unittest.TestCase):
         )
 
     def test_gateway_mode_writes_gateway_path_without_query(self) -> None:
-        self.write_source("剧集/第 1 集.mkv")
         library = self.library(
             url_mode="gateway",
             id=7,
@@ -136,7 +131,7 @@ class GeneratorTests(unittest.TestCase):
             query_string="?token=xyz",
             extensions=".mkv",
         )
-        result = self.run_generation(library)
+        result = self.run_generation(["剧集/第 1 集.mkv"], library)
         self.assertEqual(result["created"], 1)
         content = (self.output / "剧集" / "第 1 集.strm").read_text(encoding="utf-8")
         self.assertEqual(
@@ -145,31 +140,43 @@ class GeneratorTests(unittest.TestCase):
             "%E5%89%A7%E9%9B%86/%E7%AC%AC%201%20%E9%9B%86.mkv\n",
         )
         with self.assertRaises(GenerationError):
-            self.run_generation(library, gateway="")
+            self.run_generation(["剧集/第 1 集.mkv"], library, gateway="")
 
     def test_dry_run_reports_changes_without_touching_files(self) -> None:
-        self.write_source("A.mp4")
-        result = self.run_generation(dry_run=True)
+        result = self.run_generation(["A.mp4"], dry_run=True)
         self.assertTrue(result["dry_run"])
         self.assertEqual(result["created"], 1)
         self.assertEqual(result["artifacts"], [])
         self.assertFalse(self.output.exists())
 
-        real = self.run_generation()
+        real = self.run_generation(["A.mp4"])
         previous = [item["rel_path"] for item in real["artifacts"]]
-        self.write_source("A.mp4", "changed")
         (self.output / "A.strm").write_text("stale\n", encoding="utf-8")
-        self.write_source("B.mp4")
-        preview = self.run_generation(previous=previous, dry_run=True, library=self.library(delete_orphans=True))
+        preview = self.run_generation(
+            ["A.mp4", "B.mp4"],
+            library=self.library(delete_orphans=True),
+            previous=previous,
+            dry_run=True,
+        )
         self.assertEqual(preview["updated"], 1)
         self.assertEqual(preview["created"], 1)
         self.assertEqual(preview["failed"], 0)
         self.assertEqual((self.output / "A.strm").read_text(encoding="utf-8"), "stale\n")
+        self.assertFalse((self.output / "B.strm").exists())
+
+        orphan_preview = self.run_generation(
+            ["A.mp4"],
+            library=self.library(delete_orphans=True),
+            previous=["A.strm", "gone.strm"],
+            dry_run=True,
+        )
+        self.assertEqual(orphan_preview["updated"], 1)
+        self.assertEqual(orphan_preview["failed"], 0)
 
     def test_colliding_output_names_are_reported(self) -> None:
-        self.write_source("a.mkv")
-        self.write_source("a.mp4")
-        result = self.run_generation(self.library(extensions=".mp4,.mkv"))
+        result = self.run_generation(
+            ["a.mkv", "a.mp4"], self.library(extensions=".mp4,.mkv")
+        )
         self.assertEqual(result["total"], 2)
         self.assertEqual(result["created"], 1)
         self.assertEqual(result["conflicts"], 1)
@@ -178,20 +185,16 @@ class GeneratorTests(unittest.TestCase):
         self.assertTrue(any("输出重名" in item for item in result["issues"]))
 
     def test_orphan_cleanup_only_removes_tracked_files(self) -> None:
-        self.write_source("A.mp4")
-        self.write_source("B.mp4")
         library = self.library(extensions=".mp4", delete_orphans=True)
-        first = self.run_generation(library)
+        first = self.run_generation(["A.mp4", "B.mp4"], library)
         previous = [item["rel_path"] for item in first["artifacts"]]
         self.assertEqual(sorted(previous), ["A.strm", "B.strm"])
 
         (self.output / "A.strm").write_text("manual-edit\n", encoding="utf-8")
         (self.output / "manual.strm").write_text("user-file\n", encoding="utf-8")
-        (self.source / "B.mp4").unlink()
-        self.write_source("C.mp4")
 
         no_overwrite = self.library(extensions=".mp4", delete_orphans=True, overwrite=False)
-        second = self.run_generation(no_overwrite, previous)
+        second = self.run_generation(["A.mp4", "C.mp4"], no_overwrite, previous)
         self.assertEqual(second["total"], 2)
         self.assertEqual(second["skipped"], 1)
         self.assertEqual(second["created"], 1)
@@ -207,10 +210,8 @@ class GeneratorTests(unittest.TestCase):
             ["A.strm", "C.strm"],
         )
 
-        # An empty scan is treated as a possible mount problem and leaves files alone.
-        (self.source / "A.mp4").unlink()
-        (self.source / "C.mp4").unlink()
-        keep = self.run_generation(no_overwrite, ["A.strm", "C.strm"])
+        # An empty scan is treated as a possible source problem and leaves files alone.
+        keep = self.run_generation([], no_overwrite, ["A.strm", "C.strm"])
         self.assertEqual(keep["total"], 0)
         self.assertEqual(keep["deleted"], 0)
         self.assertEqual(keep["removed_artifacts"], [])
@@ -218,23 +219,20 @@ class GeneratorTests(unittest.TestCase):
         self.assertTrue((self.output / "C.strm").exists())
 
     def test_existing_untracked_file_is_not_claimed_when_overwrite_is_off(self) -> None:
-        self.write_source("A.mp4")
         self.output.mkdir(parents=True)
         (self.output / "A.strm").write_text("hand-made\n", encoding="utf-8")
-        result = self.run_generation(self.library(overwrite=False, delete_orphans=True))
+        result = self.run_generation(
+            ["A.mp4"], self.library(overwrite=False, delete_orphans=True)
+        )
         self.assertEqual(result["skipped"], 1)
         self.assertEqual(result["artifacts"], [])
         self.assertEqual((self.output / "A.strm").read_text(encoding="utf-8"), "hand-made\n")
 
-    def test_paths_outside_configured_roots_are_rejected(self) -> None:
+    def test_output_directory_outside_media_root_is_rejected(self) -> None:
         outside = self.root / "outside"
         outside.mkdir()
         with self.assertRaises(GenerationError):
-            self.run_generation(self.library(source_dir=str(outside)))
-        with self.assertRaises(GenerationError):
-            self.run_generation(self.library(output_dir=str(outside)))
-        with self.assertRaises(GenerationError):
-            self.run_generation(self.library(source_dir=str(self.root / "missing")))
+            self.run_generation(["A.mp4"], self.library(output_dir=str(outside)))
 
     def test_validation_helpers(self) -> None:
         self.assertEqual(normalize_extensions("MP4, .mkv;mp4"), ".mp4,.mkv")

@@ -14,6 +14,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .cloud import SourceError, list_source_files, validate_source_settings
 from .config import Config
 from .db import connect, init_db, parse_utc, utc_in, utc_now
 from .generator import (
@@ -77,7 +78,6 @@ class AppService:
         for directory in (
             config.config_dir,
             config.media_root,
-            config.source_root,
             config.logo_dir,
         ):
             directory.mkdir(parents=True, exist_ok=True)
@@ -362,7 +362,6 @@ class AppService:
             "paths": {
                 "config": str(self.config.config_dir),
                 "media": str(self.config.media_root),
-                "source": str(self.config.source_root),
                 "logo": str(self.config.logo_dir),
             },
         }
@@ -457,6 +456,8 @@ class AppService:
     def _public_library(self, row: sqlite3.Row | dict, active_id: int | None) -> dict:
         data = dict(row)
         library_id = data["id"]
+        secret = data.pop("source_password", "")
+        data["source_password_set"] = bool(secret)
         for key in ("overwrite", "delete_orphans", "enabled"):
             data[key] = bool(data.get(key, 0))
         data["artifact_count"] = int(data.get("artifact_count", 0))
@@ -501,14 +502,46 @@ class AppService:
             raise ServiceError("媒体库名称长度需为 1–80 个字符")
 
         try:
-            source_dir = resolve_under(self.config.source_root, field("source_dir"), "源目录")
+            source_type, source_url, source_path = validate_source_settings(
+                field("source_type", "openlist"),
+                field("source_url", ""),
+                field("source_path", "/"),
+            )
             output_dir = resolve_under(self.config.media_root, field("output_dir"), "STRM 输出目录")
             base_url = normalize_http_url(field("base_url"), "媒体源地址")
             query_string = normalize_query(field("query_string", ""))
             extensions = normalize_extensions(field("extensions", DEFAULT_EXTENSIONS))
             patterns = normalize_patterns(field("exclude_patterns", ""))
-        except GenerationError as exc:
+        except (GenerationError, SourceError) as exc:
             raise ServiceError(str(exc)) from exc
+
+        source_username_raw = field("source_username", "")
+        if source_username_raw is None:
+            source_username_raw = ""
+        if not isinstance(source_username_raw, str):
+            raise ServiceError("来源用户名格式有误")
+        source_username = source_username_raw.strip()
+        if len(source_username) > 128 or any(ch in source_username for ch in "\r\n"):
+            raise ServiceError("来源用户名请控制在 128 个字符以内")
+
+        secret_raw = payload.get("source_password", "")
+        if secret_raw is None:
+            secret_raw = ""
+        if not isinstance(secret_raw, str):
+            raise ServiceError("来源密码格式有误")
+        clear_secret = payload.get("clear_source_password", False)
+        if not isinstance(clear_secret, bool):
+            raise ServiceError("clear_source_password 需为布尔值")
+        if existing is None:
+            source_password = secret_raw
+        elif clear_secret:
+            source_password = ""
+        elif secret_raw:
+            source_password = secret_raw
+        else:
+            source_password = str(existing.get("source_password") or "")
+        if len(source_password) > 512:
+            raise ServiceError("来源密码请控制在 512 个字符以内")
 
         url_mode = field("url_mode", "direct")
         if url_mode not in {"direct", "gateway"}:
@@ -554,7 +587,11 @@ class AppService:
 
         return {
             "name": name,
-            "source_dir": str(source_dir),
+            "source_type": source_type,
+            "source_url": source_url,
+            "source_path": source_path,
+            "source_username": source_username,
+            "source_password": source_password,
             "output_dir": str(output_dir),
             "base_url": base_url,
             "query_string": query_string,
@@ -572,13 +609,18 @@ class AppService:
         now = utc_now()
         with self.db() as conn:
             cursor = conn.execute(
-                "INSERT INTO libraries (name, source_dir, output_dir, base_url, query_string, "
-                "url_mode, extensions, exclude_patterns, overwrite, delete_orphans, enabled, "
-                "interval_minutes, last_status, last_message, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'never', '', ?, ?)",
+                "INSERT INTO libraries (name, source_type, source_url, source_path, source_username, "
+                "source_password, output_dir, base_url, query_string, url_mode, extensions, "
+                "exclude_patterns, overwrite, delete_orphans, enabled, interval_minutes, "
+                "last_status, last_message, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'never', '', ?, ?)",
                 (
                     data["name"],
-                    data["source_dir"],
+                    data["source_type"],
+                    data["source_url"],
+                    data["source_path"],
+                    data["source_username"],
+                    data["source_password"],
                     data["output_dir"],
                     data["base_url"],
                     data["query_string"],
@@ -604,17 +646,31 @@ class AppService:
             raise ServiceError("媒体库不存在", 404, "not_found")
         if existing["is_running"]:
             raise ServiceError("该媒体库正在生成，请等待当前任务完成", 409, "library_running")
-        data = self._normalize_library(payload, existing)
+        with self.db() as conn:
+            raw_row = conn.execute(
+                "SELECT * FROM libraries WHERE id = ?", (library_id,)
+            ).fetchone()
+        if not raw_row:
+            raise ServiceError("媒体库不存在", 404, "not_found")
+        merge_source = dict(raw_row)
+        for key in ("overwrite", "delete_orphans", "enabled"):
+            merge_source[key] = bool(merge_source.get(key, 0))
+        data = self._normalize_library(payload, merge_source)
         now = utc_now()
         with self.db() as conn:
             conn.execute(
-                "UPDATE libraries SET name = ?, source_dir = ?, output_dir = ?, base_url = ?, "
+                "UPDATE libraries SET name = ?, source_type = ?, source_url = ?, source_path = ?, "
+                "source_username = ?, source_password = ?, output_dir = ?, base_url = ?, "
                 "query_string = ?, url_mode = ?, extensions = ?, exclude_patterns = ?, "
                 "overwrite = ?, delete_orphans = ?, enabled = ?, interval_minutes = ?, "
                 "updated_at = ? WHERE id = ?",
                 (
                     data["name"],
-                    data["source_dir"],
+                    data["source_type"],
+                    data["source_url"],
+                    data["source_path"],
+                    data["source_username"],
+                    data["source_password"],
                     data["output_dir"],
                     data["base_url"],
                     data["query_string"],
@@ -732,8 +788,14 @@ class AppService:
                 ]
                 gateway_public_url = _meta(conn).get("gateway_public_url", "")
 
+            discovered = list_source_files(library)
             result = generate_library(
-                self.config, library, gateway_public_url, previous, dry_run=dry_run
+                self.config,
+                library,
+                discovered,
+                gateway_public_url,
+                previous,
+                dry_run=dry_run,
             )
             status = "success"
             if result["failed"] > 0:

@@ -47,10 +47,9 @@ def main() -> None:
         logger.info("Strmbank 管理后台：http://%s:%s", config.host, config.web_port)
         logger.info("Strmbank 播放网关：http://%s:%s", config.host, config.gateway_port)
         logger.info(
-            "目录：config=%s media=%s source=%s logo=%s",
+            "目录：config=%s media=%s logo=%s",
             config.config_dir,
             config.media_root,
-            config.source_root,
             config.logo_dir,
         )
 

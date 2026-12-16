@@ -20,7 +20,6 @@ services:
       - ./config:/app/config
       - ./media:/app/media
       - ./logo:/app/logo
-      - ./source:/app/source:ro
     healthcheck:
       test:
         - CMD

@@ -17,6 +17,8 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import HTTPCookieProcessor, Request, build_opener, urlopen
 
+from tests.fake_sources import FakeOpenList
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 TEST_PASSWORD = "Str0ngPass!23"
 NEW_PASSWORD = "N3wPassw0rd!"
@@ -38,9 +40,7 @@ class ServerProcess:
         self.root = Path(self._tmp.name)
         self.config_dir = self.root / "config"
         self.media_root = self.root / "media"
-        self.source_root = self.root / "source"
         self.logo_dir = self.root / "logo"
-        self.source_root.mkdir(parents=True)
         self.log_path = self.root / "server.log"
         self._admin_password = admin_password
         self._admin_username = admin_username
@@ -52,7 +52,6 @@ class ServerProcess:
             {
                 "STRMBANK_CONFIG_DIR": str(self.config_dir),
                 "STRMBANK_MEDIA_ROOT": str(self.media_root),
-                "STRMBANK_SOURCE_ROOT": str(self.source_root),
                 "STRMBANK_LOGO_DIR": str(self.logo_dir),
                 "STRMBANK_HOST": "127.0.0.1",
                 "STRMBANK_WEB_PORT": str(self.web_port),
@@ -220,15 +219,24 @@ class IntegrationTests(unittest.TestCase):
             self.assertTrue(client.csrf)
 
             # Configuration changes require the session CSRF token.
-            movies_source = server.source_root / "Movies"
-            (movies_source / "剧集").mkdir(parents=True)
-            (movies_source / "电影 一号.mp4").write_bytes(b"movie-a")
-            (movies_source / "剧集" / "S01E01.mkv").write_bytes(b"episode-1")
-            (movies_source / "notes.txt").write_text("ignored", encoding="utf-8")
+            source = FakeOpenList(
+                [
+                    "/Movies/电影 一号.mp4",
+                    "/Movies/剧集/S01E01.mkv",
+                    "/Movies/notes.txt",
+                    "/Gateway/片段/测试 01.mp4",
+                ]
+            )
+            source.start()
+            self.addCleanup(source.stop)
 
             library_payload = {
                 "name": "电影与剧集",
-                "source_dir": str(movies_source),
+                "source_type": "openlist",
+                "source_url": source.base_url,
+                "source_path": "/Movies",
+                "source_username": "",
+                "source_password": "test-token",
                 "output_dir": str(server.media_root / "Movies"),
                 "base_url": "http://media.local:5244/dav/Movies",
                 "query_string": "?sign=abc",
@@ -247,6 +255,11 @@ class IntegrationTests(unittest.TestCase):
             self.assertEqual(status, 201, payload)
             library = payload["library"]
             self.assertEqual(library["artifact_count"], 0)
+            self.assertEqual(library["source_type"], "openlist")
+            self.assertEqual(library["source_url"], source.base_url)
+            self.assertEqual(library["source_path"], "/Movies")
+            self.assertTrue(library["source_password_set"])
+            self.assertNotIn("source_password", library)
             library_id = library["id"]
 
             # The same output directory is rejected for a second library.
@@ -275,7 +288,7 @@ class IntegrationTests(unittest.TestCase):
             self.assertEqual(payload["stats"]["libraries"], 1)
 
             # A dry run reports a new file without writing it.
-            (movies_source / "新片.mp4").write_bytes(b"new-movie")
+            source.add_file("/Movies/新片.mp4")
             status, payload, _, _ = client.call("POST", f"/api/libraries/{library_id}/run", {"dry_run": True})
             self.assertEqual(status, 202)
             preview = wait_for_run(client, payload["run_id"])
@@ -288,12 +301,13 @@ class IntegrationTests(unittest.TestCase):
             self.assertEqual(payload["library"]["last_status"], "success")
 
             # Gateway-mode library: encoded .strm URL plus a 302 to the configured origin.
-            gateway_source = server.source_root / "Gateway"
-            (gateway_source / "片段").mkdir(parents=True)
-            (gateway_source / "片段" / "测试 01.mp4").write_bytes(b"gateway-video")
             gateway_payload = {
                 "name": "网关媒体库",
-                "source_dir": str(gateway_source),
+                "source_type": "openlist",
+                "source_url": source.base_url,
+                "source_path": "/Gateway",
+                "source_username": "",
+                "source_password": "test-token",
                 "output_dir": str(server.media_root / "Gateway"),
                 "base_url": "http://media.example.test/dav",
                 "query_string": "?token=xyz",
@@ -336,6 +350,7 @@ class IntegrationTests(unittest.TestCase):
 
             status, payload, _, _ = client.call("PUT", f"/api/libraries/{gateway_id}", {"enabled": False})
             self.assertEqual(status, 200, payload)
+            self.assertTrue(payload["library"]["source_password_set"])
             status, _, _ = gateway_request(server, parsed.path)
             self.assertEqual(status, 404)
 
@@ -349,7 +364,7 @@ class IntegrationTests(unittest.TestCase):
             self.assertEqual(payload["settings"]["site_name"], "我的影栈")
             self.assertEqual(payload["settings"]["gateway_public_url"], server.gateway_url)
             self.assertEqual(
-                set(payload["settings"]["paths"]), {"config", "media", "source", "logo"}
+                set(payload["settings"]["paths"]), {"config", "media", "logo"}
             )
             status, payload, _, _ = client.call("GET", "/api/backups")
             self.assertEqual(status, 404)

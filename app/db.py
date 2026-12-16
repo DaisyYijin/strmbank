@@ -28,7 +28,11 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE TABLE IF NOT EXISTS libraries (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
-    source_dir TEXT NOT NULL,
+    source_type TEXT NOT NULL DEFAULT 'openlist' CHECK (source_type IN ('openlist', 'webdav')),
+    source_url TEXT NOT NULL DEFAULT '',
+    source_path TEXT NOT NULL DEFAULT '/',
+    source_username TEXT NOT NULL DEFAULT '',
+    source_password TEXT NOT NULL DEFAULT '',
     output_dir TEXT NOT NULL,
     base_url TEXT NOT NULL,
     query_string TEXT NOT NULL DEFAULT '',
@@ -117,7 +121,7 @@ def init_db(db_path: str | Path) -> None:
         conn.execute("PRAGMA journal_mode = WAL")
         conn.execute("PRAGMA synchronous = NORMAL")
         conn.executescript(SCHEMA)
-        conn.execute("PRAGMA user_version = 1")
+        conn.execute("PRAGMA user_version = 2")
         conn.commit()
     finally:
         conn.close()

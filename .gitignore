@@ -2,7 +2,6 @@
 data/
 config/
 media/
-source/
 logo/
 __pycache__/
 *.py[cod]

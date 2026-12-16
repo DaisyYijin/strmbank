@@ -199,15 +199,11 @@ def summarize_result(result: dict) -> str:
 def generate_library(
     config: Config,
     library: dict,
+    discovered_files: list[str],
     gateway_public_url: str,
     previous_artifacts: list[str],
     dry_run: bool = False,
 ) -> dict:
-    source_dir = resolve_under(config.source_root, library["source_dir"], "源目录")
-    if not source_dir.exists():
-        raise GenerationError(f"源目录不存在：{source_dir}")
-    if not source_dir.is_dir():
-        raise GenerationError(f"源目录不是文件夹：{source_dir}")
     output_dir = resolve_under(config.media_root, library["output_dir"], "STRM 输出目录")
     if output_dir.exists() and not output_dir.is_dir():
         raise GenerationError(f"输出目录不是文件夹：{output_dir}")
@@ -237,20 +233,21 @@ def generate_library(
         return f"{base_url}/{encoded}{query_string}"
 
     discovered: list[str] = []
-    for current, dirs, files in os.walk(source_dir, followlinks=False):
-        dirs[:] = sorted(d for d in dirs if not d.startswith("."))
-        for filename in sorted(files):
-            if filename.startswith("."):
-                continue
-            suffix = Path(filename).suffix.lower()
-            if suffix not in extensions:
-                continue
-            full_path = Path(current) / filename
-            rel_path = full_path.relative_to(source_dir).as_posix()
-            if _is_excluded(rel_path, patterns):
-                continue
-            discovered.append(rel_path)
-    discovered.sort()
+    for raw_path in discovered_files:
+        if not isinstance(raw_path, str) or not raw_path or "\\" in raw_path:
+            continue
+        pure = PurePosixPath(raw_path)
+        if pure.is_absolute() or not pure.parts:
+            continue
+        if any(part in {"", ".", ".."} or part.startswith(".") for part in pure.parts):
+            continue
+        if pure.suffix.lower() not in extensions:
+            continue
+        rel_path = pure.as_posix()
+        if _is_excluded(rel_path, patterns):
+            continue
+        discovered.append(rel_path)
+    discovered = sorted(set(discovered))
 
     issues: list[str] = []
     planned: dict[str, str] = {}
@@ -278,7 +275,6 @@ def generate_library(
         "artifacts": [],
         "removed_artifacts": [],
         "dry_run": dry_run,
-        "source_dir": str(source_dir),
         "output_dir": str(output_dir),
     }
     previous = set(previous_artifacts)

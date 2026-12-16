@@ -13,7 +13,6 @@ class Config:
     static_dir: Path
     config_dir: Path
     media_root: Path
-    source_root: Path
     logo_dir: Path
     host: str
     web_port: int
@@ -55,7 +54,6 @@ def load_config(env: dict[str, str] | None = None) -> Config:
         static_dir=project_root / "app" / "static",
         config_dir=directory("STRMBANK_CONFIG_DIR", project_root / "data" / "config"),
         media_root=directory("STRMBANK_MEDIA_ROOT", project_root / "data" / "media"),
-        source_root=directory("STRMBANK_SOURCE_ROOT", project_root / "data" / "source"),
         logo_dir=directory("STRMBANK_LOGO_DIR", project_root / "data" / "logo"),
         host=(source.get("STRMBANK_HOST") or "0.0.0.0").strip(),
         web_port=_read_port(source, "STRMBANK_WEB_PORT", 6060),

@@ -8,7 +8,6 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     STRMBANK_GATEWAY_PORT=6086 \
     STRMBANK_CONFIG_DIR=/app/config \
     STRMBANK_MEDIA_ROOT=/app/media \
-    STRMBANK_SOURCE_ROOT=/app/source \
     STRMBANK_LOGO_DIR=/app/logo
 
 WORKDIR /app
@@ -16,8 +15,8 @@ WORKDIR /app
 RUN apk add --no-cache su-exec tzdata \
     && addgroup -S -g 1000 strmbank \
     && adduser -S -D -H -u 1000 -G strmbank strmbank \
-    && mkdir -p /app/config /app/media /app/source /app/logo \
-    && chown -R strmbank:strmbank /app/config /app/media /app/source /app/logo
+    && mkdir -p /app/config /app/media /app/logo \
+    && chown -R strmbank:strmbank /app/config /app/media /app/logo
 
 COPY --chown=strmbank:strmbank app /app/app
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
