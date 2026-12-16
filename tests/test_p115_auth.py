@@ -10,6 +10,8 @@ from app.p115_auth import (
     exchange_qr_login,
     fetch_profile,
     format_bytes,
+    list_login_devices,
+    logout_login_device,
     normalize_space,
     normalize_user_info,
     poll_qr_login,
@@ -171,7 +173,7 @@ class P115AuthFlowTests(unittest.TestCase):
                 self.cookies = cookies
                 self.space_payload = None
 
-            def user_info4(self):
+            def user_info3(self):
                 return {
                     "data": {
                         "user_id": "1",
@@ -214,12 +216,51 @@ class P115AuthFlowTests(unittest.TestCase):
         self.assertEqual(profile["used_size"], 1024 ** 3)
         self.assertEqual(client_holder["client"].space_payload, 0)
 
+    def test_fetch_profile_reads_vip_from_nav_endpoint(self) -> None:
+        class FakeNavClient:
+            def __init__(self, cookies: str):
+                self.cookies = cookies
+
+            def user_info3(self):
+                return {
+                    "data": {
+                        "user_id": "80000969",
+                        "user_name": "会员用户",
+                        "face": "//cdn.115.test/vip.jpg",
+                        "vip": 1,
+                        "expire": "9999-12-31",
+                        "forever": 0,
+                    }
+                }
+
+            def fs_index_info(self, payload=0):
+                return {
+                    "data": {
+                        "space_info": {
+                            "all_total": {"size": 100},
+                            "all_use": {"size": 25},
+                            "all_remain": {"size": 75},
+                        }
+                    }
+                }
+
+        with patch("app.p115_auth._load_client", return_value=FakeNavClient):
+            profile = fetch_profile("UID=80000969_A1; CID=cid; SEID=seid")
+        self.assertTrue(profile["is_vip"])
+        self.assertEqual(profile["vip_level"], 1)
+        self.assertTrue(profile["vip_forever"])
+        self.assertEqual(profile["vip_name"], "长期 VIP")
+        self.assertEqual(
+            vip_expire_text(profile["vip_expire"], profile["vip_forever"]),
+            "永久有效",
+        )
+
     def test_user_info_falls_back_to_other_methods(self) -> None:
         class FallbackClient:
             def __init__(self, cookies: str):
                 self.cookies = cookies
 
-            def user_info4(self):
+            def user_info3(self):
                 raise RuntimeError("endpoint changed")
 
             def user_info_open(self):
@@ -231,6 +272,65 @@ class P115AuthFlowTests(unittest.TestCase):
         with patch("app.p115_auth._load_client", return_value=FallbackClient):
             profile = fetch_profile("UID=9_A1; CID=cid; SEID=seid")
         self.assertEqual(profile["user_name"], "备用昵称")
+
+    def test_login_devices_are_sorted_and_logout_uses_ssoent(self) -> None:
+        class FakeDevicesClient:
+            def __init__(self, cookies: str):
+                self.cookies = cookies
+                self.logout_call = None
+
+            def login_devices(self):
+                return {
+                    "data": {
+                        "list": [
+                            {
+                                "ssoent": "F1",
+                                "name": "旧手机",
+                                "is_current": 0,
+                                "utime": 1700000000,
+                                "ip": "1.2.3.4",
+                                "city": "上海",
+                                "is_unusual": 1,
+                            },
+                            {
+                                "ssoent": "P7",
+                                "name": "当前电脑",
+                                "is_current": 1,
+                                "utime": 1760000000,
+                            },
+                            {
+                                "ssoent": "A1",
+                                "name": "网页端",
+                                "is_current": 0,
+                                "utime": 1750000000,
+                            },
+                        ]
+                    }
+                }
+
+            def logout_by_ssoent(self, payload, app="web"):
+                self.logout_call = (payload, app)
+                return {"state": 1}
+
+        holder = {}
+
+        def factory(cookies: str):
+            client = FakeDevicesClient(cookies)
+            holder["client"] = client
+            return client
+
+        with patch("app.p115_auth._load_client", return_value=factory):
+            devices = list_login_devices("UID=1_A1; CID=cid; SEID=seid")
+            self.assertEqual([item["ssoent"] for item in devices], ["P7", "A1", "F1"])
+            self.assertTrue(devices[0]["is_current"])
+            self.assertEqual(devices[2]["ip"], "1.2.3.4")
+            self.assertEqual(devices[2]["city"], "上海")
+            self.assertTrue(devices[2]["is_unusual"])
+            self.assertTrue(devices[2]["login_at"].endswith("Z"))
+            logout_login_device("UID=1_A1; CID=cid; SEID=seid", "F1")
+        self.assertEqual(
+            holder["client"].logout_call, ({"ssoent": "F1"}, "web")
+        )
 
     def test_device_validation(self) -> None:
         self.assertEqual(validate_app(""), "android")

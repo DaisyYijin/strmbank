@@ -101,6 +101,7 @@ class P115AccountServiceTests(unittest.TestCase):
         self.assertEqual(account["vip"]["name"], "SVIP")
         self.assertEqual(account["capacity"]["total_text"], "1.00 TB")
         self.assertEqual(account["capacity"]["used_text"], "1.00 GB")
+        self.assertEqual(account["profile_version"], 2)
         self.assertNotIn("cookies", account)
         self.assertNotIn("UID=1_A1", json.dumps(account))
         credential_file = p115_store.account_path(self.config.config_dir)
@@ -166,6 +167,79 @@ class P115AccountServiceTests(unittest.TestCase):
         state = self.service.logout_p115_account()
         self.assertFalse(state["logged_in"])
         self.assertEqual(self.service.p115_cookies(), "")
+
+    def _seed_account(self) -> None:
+        p115_store.save_account(
+            self.config.config_dir,
+            {
+                "version": 1,
+                "cookies": "UID=1_A1; CID=cid; SEID=seid; KID=kid",
+                "app": "android",
+                "profile": {"user_id": "1", "user_name": "阿影", "profile_version": 2},
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-01T00:00:00Z",
+            },
+        )
+
+    def test_old_profile_version_is_preserved_for_auto_refresh(self) -> None:
+        p115_store.save_account(
+            self.config.config_dir,
+            {
+                "version": 1,
+                "cookies": "UID=1_A1; CID=cid; SEID=seid; KID=kid",
+                "app": "android",
+                "profile": {"user_id": "1", "user_name": "旧资料", "vip_name": "普通用户"},
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-01T00:00:00Z",
+            },
+        )
+        state = self.service.p115_account_state()
+        self.assertEqual(state["profile_version"], 0)
+
+    def test_device_listing_and_logout(self) -> None:
+        self._seed_account()
+        devices = [
+            {
+                "ssoent": "F1",
+                "device_type": "115生活_安卓端",
+                "name": "旧手机",
+                "is_current": False,
+            },
+            {
+                "ssoent": "P7",
+                "device_type": "115生活_鸿蒙电脑端",
+                "name": "当前电脑",
+                "is_current": True,
+            },
+        ]
+        with patch(
+            "app.service.p115_auth.list_login_devices", return_value=devices
+        ) as listing:
+            result = self.service.list_p115_devices()
+        listing.assert_called_once_with(
+            "UID=1_A1; CID=cid; SEID=seid; KID=kid", "android"
+        )
+        self.assertEqual(result, devices)
+
+        with patch(
+            "app.service.p115_auth.list_login_devices", return_value=devices
+        ), patch("app.service.p115_auth.logout_login_device") as logout:
+            state = self.service.logout_p115_device("F1")
+        logout.assert_called_once_with(
+            "UID=1_A1; CID=cid; SEID=seid; KID=kid", "F1"
+        )
+        self.assertTrue(state["logged_in"])
+        self.assertTrue(p115_store.account_path(self.config.config_dir).exists())
+
+        with patch(
+            "app.service.p115_auth.list_login_devices", return_value=devices
+        ), patch("app.service.p115_auth.logout_login_device") as logout:
+            state = self.service.logout_p115_device("P7")
+        logout.assert_called_once_with(
+            "UID=1_A1; CID=cid; SEID=seid; KID=kid", "P7"
+        )
+        self.assertFalse(state["logged_in"])
+        self.assertFalse(p115_store.account_path(self.config.config_dir).exists())
 
     def test_unexpected_qr_error_is_reported_with_context(self) -> None:
         with patch(

@@ -3,13 +3,31 @@ from __future__ import annotations
 import base64
 import io
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 
 from . import prepare_p115client
 
 logger = logging.getLogger("strmbank.p115")
 
 DEFAULT_APP = "android"
+PROFILE_VERSION = 2
+PROFILE_VIP_KEYS = (
+    "vip",
+    "is_vip",
+    "is_svip",
+    "vip_info",
+    "vip_data",
+    "vip_name",
+    "vip_title",
+    "vip_expire",
+    "expire",
+    "forever",
+    "vip_forever",
+    "is_forever",
+    "is_privilege",
+    "privilege",
+    "mark3",
+)
 
 DEFAULT_DEVICES: tuple[tuple[str, str], ...] = (
     ("web", "115生活_网页端"),
@@ -185,7 +203,7 @@ def _parse_timestamp(value: object) -> int:
         for pattern in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
             try:
                 return int(datetime.strptime(text, pattern).timestamp())
-            except ValueError:
+            except (OSError, OverflowError, ValueError):
                 continue
     return 0
 
@@ -222,6 +240,14 @@ def format_bytes(value: int) -> str:
     if index == 0:
         return f"{int(amount)} B"
     return f"{amount:.2f} {units[index]}"
+
+
+def _far_future_expiry(value: object) -> bool:
+    if isinstance(value, str):
+        text = value.strip()
+        if len(text) >= 4 and text[:4].isdigit() and int(text[:4]) >= 9000:
+            return True
+    return _as_int(value) >= 253402214400
 
 
 def normalize_user_info(raw: object) -> dict:
@@ -282,12 +308,17 @@ def normalize_user_info(raw: object) -> dict:
         or raw.get("is_forever")
         or (vip_source.get("forever") if vip_source is not raw else False)
     )
-    expire = _parse_timestamp(
+    expire_value = (
         raw.get("expire")
         or raw.get("vip_expire")
         or raw.get("vip_expire_time")
         or (vip_source.get("expire") if vip_source is not raw else 0)
     )
+    expire = _parse_timestamp(expire_value)
+    if raw_vip_name in {"普通用户", "普通会员"} and (level > 0 or forever):
+        raw_vip_name = ""
+    if not forever and level > 0 and _far_future_expiry(expire_value):
+        forever = True
     result["vip_level"] = max(0, level)
     result["vip_name"] = vip_name(max(0, level), forever, raw_vip_name)
     result["vip_expire"] = expire
@@ -517,6 +548,102 @@ def check_login(cookies: str) -> bool:
         raise P115AuthError(f"检查 115 登录状态失败：{_error_text(exc)}") from exc
 
 
+def _new_client(cookies: str):
+    session_cookies = " ".join(str(cookies or "").strip().split())
+    if not session_cookies:
+        raise P115AuthError("请先登录 115 账号")
+    P115Client = _load_client()
+    try:
+        return P115Client(session_cookies)
+    except Exception as exc:  # noqa: BLE001
+        raise P115AuthError(f"115 客户端初始化失败：{_error_text(exc)}") from exc
+
+
+def _iso_from_timestamp(value: object) -> str:
+    seconds = _as_int(value)
+    if seconds <= 0:
+        return ""
+    try:
+        return (
+            datetime.fromtimestamp(seconds, tz=timezone.utc)
+            .isoformat(timespec="seconds")
+            .replace("+00:00", "Z")
+        )
+    except (OverflowError, OSError, ValueError):
+        return ""
+
+
+def list_login_devices(cookies: str, current_app: str = "") -> list[dict]:
+    client = _new_client(cookies)
+    try:
+        resp = client.login_devices()
+    except Exception as exc:  # noqa: BLE001
+        raise P115AuthError(f"获取已登录设备失败：{_error_text(exc)}") from exc
+    data = _unwrap_data(resp)
+    raw_list = data.get("list")
+    if not isinstance(raw_list, list):
+        raise P115AuthError(_response_error(resp) or "115 未返回已登录设备列表")
+    labels: dict[str, str] = {}
+    app_to_ssoent: dict[str, str] = {}
+    try:
+        prepare_p115client()
+        from p115client.const import APP_TO_SSOENT, AVAILABLE_APPS, SSOENT_TO_APP
+
+        labels = {
+            code: str(AVAILABLE_APPS.get(app, ""))
+            for code, app in SSOENT_TO_APP.items()
+        }
+        app_to_ssoent = {str(app): code for code, app in SSOENT_TO_APP.items()}
+        app_to_ssoent.update(APP_TO_SSOENT)
+    except Exception:  # noqa: BLE001
+        labels = {}
+    current_ssoent = app_to_ssoent.get(str(current_app or ""), "")
+    devices: list[dict] = []
+    for item in raw_list:
+        if not isinstance(item, dict):
+            continue
+        ssoent = _clean_text(item.get("ssoent"), 32)
+        if not ssoent:
+            continue
+        fallback = (
+            _clean_text(item.get("desc"), 80)
+            or _clean_text(item.get("name"), 80)
+            or ssoent
+        )
+        utime = _as_int(item.get("utime"))
+        is_current = _truthy(item.get("is_current")) or (
+            bool(current_ssoent) and ssoent == current_ssoent
+        )
+        devices.append(
+            {
+                "ssoent": ssoent,
+                "device_type": labels.get(ssoent) or fallback,
+                "name": _clean_text(item.get("name"), 120),
+                "ip": _clean_text(item.get("ip"), 80),
+                "city": _clean_text(item.get("city"), 80),
+                "utime": utime,
+                "login_at": _iso_from_timestamp(utime),
+                "is_current": is_current,
+                "is_unusual": _truthy(item.get("is_unusual")),
+            }
+        )
+    devices.sort(key=lambda device: (not device["is_current"], -device["utime"]))
+    return devices
+
+
+def logout_login_device(cookies: str, ssoent: str) -> None:
+    code = _clean_text(ssoent, 32)
+    if not code:
+        raise P115AuthError("请选择要退出的设备")
+    client = _new_client(cookies)
+    try:
+        resp = client.logout_by_ssoent({"ssoent": code}, app="web")
+    except Exception as exc:  # noqa: BLE001
+        raise P115AuthError(f"退出 115 设备失败：{_error_text(exc)}") from exc
+    if isinstance(resp, dict) and "state" in resp and not _truthy(resp.get("state")):
+        raise P115AuthError(_response_error(resp) or "退出 115 设备失败")
+
+
 def fetch_profile(cookies: str, fallback: dict | None = None) -> dict:
     cookies = " ".join(str(cookies or "").strip().split())
     if not cookies:
@@ -528,7 +655,8 @@ def fetch_profile(cookies: str, fallback: dict | None = None) -> dict:
         raise P115AuthError(f"115 客户端初始化失败：{_error_text(exc)}") from exc
     profile = finalize_profile(dict(fallback or {}))
     last_user_error = ""
-    for method_name in ("user_info4", "user_info_open", "user_my_info"):
+    membership_seen = False
+    for method_name in ("user_info3", "user_my_info", "user_info_open", "user_info"):
         method = getattr(client, method_name, None)
         if not callable(method):
             continue
@@ -541,8 +669,10 @@ def fetch_profile(cookies: str, fallback: dict | None = None) -> dict:
         if not raw:
             last_user_error = _response_error(resp) or last_user_error
             continue
+        if any(key in raw for key in PROFILE_VIP_KEYS):
+            membership_seen = True
         profile = _merge_profile(profile, normalize_user_info(raw))
-        if profile.get("user_id") and profile.get("user_name"):
+        if profile.get("user_id") and profile.get("user_name") and membership_seen:
             break
     if last_user_error:
         logger.warning("读取 115 用户资料时出现问题：%s", last_user_error)

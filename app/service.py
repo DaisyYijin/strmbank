@@ -501,10 +501,12 @@ class AppService:
             },
             "created_at": record.get("created_at") or "",
             "updated_at": record.get("updated_at") or "",
+            "profile_version": int(profile.get("profile_version") or 0),
         }
 
     def _save_p115_account(self, cookies: str, app: str, profile: dict) -> dict:
         normalized = p115_auth.finalize_profile(profile)
+        normalized["profile_version"] = p115_auth.PROFILE_VERSION
         now = utc_now()
         existing = self._load_p115_record() or {}
         created_at = str(existing.get("created_at") or now)
@@ -655,6 +657,60 @@ class AppService:
             conn.execute(
                 "UPDATE libraries SET source_password = '' WHERE source_type = 'p115'"
             )
+        return self.p115_account_state()
+
+    def list_p115_devices(self) -> list[dict]:
+        record = self._load_p115_record()
+        cookies = str(record.get("cookies") or "") if record else ""
+        if not cookies:
+            raise ServiceError("请先登录 115 账号", 409, "p115_not_logged_in")
+        app = str(record.get("app") or "") if record else ""
+        try:
+            return p115_auth.list_login_devices(cookies, app)
+        except p115_auth.P115AuthError as exc:
+            raise ServiceError(str(exc), 502, "p115_devices_failed") from exc
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("读取 115 登录设备异常")
+            raise ServiceError(
+                f"读取 115 登录设备失败：{_brief_error(exc)}",
+                502,
+                "p115_devices_failed",
+            ) from exc
+
+    def logout_p115_device(self, ssoent: object) -> dict:
+        record = self._load_p115_record()
+        cookies = str(record.get("cookies") or "") if record else ""
+        if not cookies:
+            raise ServiceError("请先登录 115 账号", 409, "p115_not_logged_in")
+        code = str(ssoent or "").strip()
+        if not code:
+            raise ServiceError("请选择要退出的设备")
+        app = str(record.get("app") or "") if record else ""
+        try:
+            devices = p115_auth.list_login_devices(cookies, app)
+            target = next(
+                (device for device in devices if device.get("ssoent") == code), None
+            )
+            if target is None:
+                raise ServiceError(
+                    "该设备已不在登录列表中，请刷新后重试",
+                    404,
+                    "p115_device_not_found",
+                )
+            p115_auth.logout_login_device(cookies, code)
+        except ServiceError:
+            raise
+        except p115_auth.P115AuthError as exc:
+            raise ServiceError(str(exc), 502, "p115_device_logout_failed") from exc
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("退出 115 设备异常")
+            raise ServiceError(
+                f"退出 115 设备失败：{_brief_error(exc)}",
+                502,
+                "p115_device_logout_failed",
+            ) from exc
+        if target.get("is_current"):
+            return self.logout_p115_account()
         return self.p115_account_state()
 
     def update_settings(self, payload: dict) -> dict:

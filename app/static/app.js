@@ -3,6 +3,7 @@
 
   const DEFAULT_EXTENSIONS =
     ".mp4,.mkv,.avi,.mov,.m4v,.ts,.m2ts,.wmv,.flv,.webm,.rmvb,.rm,.mpg,.mpeg,.3gp,.vob,.iso";
+  const P115_PROFILE_VERSION = 2;
 
   const VIEW_META = {
     dashboard: { title: "概览", subtitle: "媒体库状态、生成任务与影栈运行情况" },
@@ -68,6 +69,7 @@
     sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>',
     moon: '<path d="M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5 8.5 8.5 0 1 0 20.5 14.2Z"/>',
     user: '<path d="M20 21a8 8 0 0 0-16 0"/><circle cx="12" cy="8" r="4"/>',
+    devices: '<rect x="2" y="4" width="14" height="10" rx="2"/><path d="M6 18h6M9 14v4"/><rect x="16" y="10" width="6" height="10" rx="1.5"/>',
     qrCode: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v2M14 20h3M20 20h1"/>',
   };
 
@@ -424,6 +426,7 @@
     if (state.modal.type === "library") inner = libraryModalHtml(state.modal);
     else if (state.modal.type === "run") inner = runModalHtml(state.modal.run);
     else if (state.modal.type === "confirm") inner = confirmModalHtml(state.modal);
+    else if (state.modal.type === "p115-devices") inner = p115DevicesModalHtml(state.modal);
     root.innerHTML = `<div class="modal-backdrop" data-action="backdrop-close">${inner}</div>`;
     document.body.classList.add("modal-open");
     if (state.modal.type === "library") updateLibrarySourceUi();
@@ -1361,7 +1364,7 @@
       <form id="p115-qr-form" class="p115-login-form" novalidate>
         <div class="field p115-device-field">
           <label for="p115-app">登录设备</label>
-          <div class="p115-device-row">
+          <div class="p115-device-control">
             <select id="p115-app" name="app">${options}</select>
             <button class="btn btn-primary" type="submit">${icon("qrCode", 17)}${qr ? "重新生成二维码" : "生成登录二维码"}</button>
           </div>
@@ -1411,6 +1414,7 @@
           </div>
         </div>
         <div class="p115-actions">
+          <button class="btn btn-secondary btn-sm" type="button" data-action="view-p115-devices">${icon("devices", 15)}已登录设备</button>
           <button class="btn btn-secondary btn-sm" type="button" data-action="refresh-p115-account">${icon("refresh", 15)}刷新信息</button>
           <button class="btn btn-ghost btn-sm btn-danger-ghost" type="button" data-action="logout-p115-account">${icon("logout", 15)}退出账号</button>
         </div>
@@ -1442,21 +1446,7 @@
       </div>
       ${capacity.total ? "" : `<p class="help">容量数据尚未获取，点击「刷新信息」后重试。</p>`}
     </section>`;
-    const ready = `<section class="panel p115-card span-2">
-      <div class="card-title-row">
-        <div class="card-title">
-          <span class="card-title-icon mint">${icon("check", 19)}</span>
-          <div><h2>115 账号已就绪</h2><p>现在可以直接新建 115 媒体库，扫描网盘并生成 STRM。</p></div>
-        </div>
-      </div>
-      <div class="p115-ready-row">
-        <div><span class="p115-step-num">1</span><span>在「媒体库」新建 115 媒体库</span></div>
-        <div><span class="p115-step-num">2</span><span>填写网盘内的来源路径</span></div>
-        <div><span class="p115-step-num">3</span><span>试运行后生成 STRM</span></div>
-        <a class="btn btn-secondary btn-sm" href="#/libraries">前往媒体库 ${icon("arrowRight", 15)}</a>
-      </div>
-    </section>`;
-    return `${profile}${capacityCard}${ready}`;
+    return `${profile}${capacityCard}`;
   }
 
   function p115ViewHtml() {
@@ -1466,6 +1456,90 @@
       return `<div class="p115-grid">${p115LoginCardHtml(account)}${p115GuideCardHtml()}</div>`;
     }
     return `<div class="p115-grid">${p115ProfileCardsHtml(account)}</div>`;
+  }
+
+  function p115DevicesModalHtml(modal) {
+    const devices = Array.isArray(modal.devices) ? modal.devices : [];
+    const rows = devices
+      .map((device) => {
+        const title = device.device_type || device.name || device.ssoent || "115 设备";
+        const meta = [];
+        if (device.name && device.name !== title) meta.push(device.name);
+        if (device.city) meta.push(device.city);
+        if (device.ip) meta.push(`IP ${device.ip}`);
+        if (device.login_at) meta.push(`登录时间 ${formatDateTime(device.login_at)}`);
+        return `<div class="p115-device-row">
+          <span class="p115-device-icon">${icon("devices", 18)}</span>
+          <div class="p115-device-main">
+            <div class="p115-device-title">
+              <strong>${esc(title)}</strong>
+              ${device.is_current ? '<span class="badge badge-success">当前设备</span>' : ""}
+              ${device.is_unusual ? '<span class="badge badge-warning">异常登录</span>' : ""}
+            </div>
+            <div class="p115-device-meta">${esc(meta.join(" · ") || "暂无更多信息")}</div>
+          </div>
+          <button class="btn btn-ghost btn-sm btn-danger-ghost" type="button" data-action="logout-p115-device" data-ssoent="${esc(device.ssoent || "")}" data-label="${esc(title)}" data-current="${device.is_current ? "true" : "false"}">${device.is_current ? "退出当前" : "退出设备"}</button>
+        </div>`;
+      })
+      .join("");
+    return `<div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      ${modalHeader("115 DEVICES", "已登录设备", "查看该 115 账号的登录设备，并将不需要的设备下线。")}
+      <div class="modal-body">
+        ${
+          devices.length
+            ? `<div class="p115-device-list">${rows}</div>`
+            : `<div class="empty-state compact"><span class="empty-icon">${icon("devices", 22)}</span><h3>没有已登录设备</h3><p>115 未返回任何登录设备信息。</p></div>`
+        }
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" type="button" data-autofocus data-action="close-modal">关闭</button>
+      </div>
+    </div>`;
+  }
+
+  async function openP115Devices(button = null) {
+    if (button) setButtonBusy(button, true, "");
+    try {
+      const result = await api("/api/p115/devices");
+      openModal({ type: "p115-devices", devices: result.devices || [] });
+    } catch (error) {
+      if (error.status !== 401) showToast(error.message, "error");
+    } finally {
+      if (button) setButtonBusy(button, false);
+    }
+  }
+
+  function confirmP115DeviceLogout(button) {
+    const ssoent = button.dataset.ssoent || "";
+    const label = button.dataset.label || "该设备";
+    const current = button.dataset.current === "true";
+    if (!ssoent) return;
+    openConfirm({
+      eyebrow: "DEVICE LOGOUT",
+      title: current ? "退出当前设备" : "退出登录设备",
+      html: current
+        ? `将退出「<strong>${esc(label)}</strong>」并结束 Strmbank 当前使用的 115 登录会话，之后需要重新扫码登录。`
+        : `将把「<strong>${esc(label)}</strong>」从 115 账号下线，该设备后续需要重新登录。`,
+      confirmLabel: current ? "退出当前设备" : "退出设备",
+      danger: true,
+      onConfirm: async () => {
+        const result = await api("/api/p115/devices/logout", {
+          method: "POST",
+          body: { ssoent },
+        });
+        if (result.account && !result.account.logged_in) {
+          stopP115Polling();
+          state.p115Qr = null;
+          state.p115 = result.account;
+          state.p115LoggedIn = false;
+          showToast("已退出当前设备，请重新扫码登录", "info");
+          render();
+          return;
+        }
+        showToast("设备已退出", "success");
+        await openP115Devices();
+      },
+    });
   }
 
   function stopP115Polling() {
@@ -1601,6 +1675,18 @@
       if (state.p115LoggedIn) {
         stopP115Polling();
         state.p115Qr = null;
+      }
+      if (
+        state.p115LoggedIn &&
+        Number(state.p115?.profile_version || 0) < P115_PROFILE_VERSION
+      ) {
+        try {
+          const refreshed = await api("/api/p115/refresh", { method: "POST" });
+          state.p115 = refreshed.account;
+          state.p115LoggedIn = Boolean(refreshed.account?.logged_in);
+        } catch (error) {
+          if (error.status === 401) throw error;
+        }
       }
     } else if (view === "runs") {
       const data = await api("/api/runs?limit=100");
@@ -2140,6 +2226,12 @@
         break;
       case "refresh-p115-account":
         await refreshP115Account(actionEl);
+        break;
+      case "view-p115-devices":
+        await openP115Devices(actionEl);
+        break;
+      case "logout-p115-device":
+        confirmP115DeviceLogout(actionEl);
         break;
       case "logout-p115-account":
         confirmP115Logout();

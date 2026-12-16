@@ -389,6 +389,10 @@ class WebHandler(BaseHTTPRequestHandler):
             return allow({"POST": WebHandler._api_logo_upload, "DELETE": WebHandler._api_logo_reset})
         if path == "/api/p115/account":
             return allow({"GET": WebHandler._api_p115_account})
+        if path == "/api/p115/devices":
+            return allow({"GET": WebHandler._api_p115_devices})
+        if path == "/api/p115/devices/logout":
+            return allow({"POST": WebHandler._api_p115_devices_logout})
         if path == "/api/p115/qrcode":
             return allow({"POST": WebHandler._api_p115_qrcode_create})
         if re.fullmatch(r"/api/p115/qrcode/[a-f0-9]{32}", path):
@@ -455,6 +459,16 @@ class WebHandler(BaseHTTPRequestHandler):
 
     def _api_p115_account(self, service, session, token, method, path, query) -> None:
         self._send_json(200, {"account": service.p115_account_state()})
+
+    def _api_p115_devices(self, service, session, token, method, path, query) -> None:
+        self._send_json(200, {"devices": service.list_p115_devices()})
+
+    def _api_p115_devices_logout(
+        self, service, session, token, method, path, query
+    ) -> None:
+        payload = self._read_json()
+        account = service.logout_p115_device(payload.get("ssoent"))
+        self._send_json(200, {"ok": True, "account": account})
 
     def _api_p115_qrcode_create(self, service, session, token, method, path, query) -> None:
         payload = self._read_json()
