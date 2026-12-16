@@ -571,6 +571,53 @@ class AppService:
     def _logo_url(filename: str) -> str | None:
         return f"/logo/{filename}" if filename else None
 
+    # ------------------------------------------------------------------ activity logs
+    def add_log(
+        self,
+        message: object,
+        level: str = "info",
+        source: str = "system",
+        detail: object = "",
+    ) -> None:
+        text = str(message or "").strip()[:500]
+        if not text:
+            return
+        level = level if level in {"info", "success", "warning", "error"} else "info"
+        source = str(source or "system").strip()[:40] or "system"
+        detail_text = str(detail or "").strip()[:1500]
+        try:
+            with self.db() as conn:
+                conn.execute(
+                    "INSERT INTO project_logs (created_at, level, source, message, detail) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (utc_now(), level, source, text, detail_text),
+                )
+                conn.execute(
+                    "DELETE FROM project_logs WHERE id NOT IN "
+                    "(SELECT id FROM project_logs ORDER BY id DESC LIMIT 1000)"
+                )
+        except Exception:  # noqa: BLE001
+            logger.exception("写入项目日志失败")
+
+    def get_logs(self, limit: int = 200) -> dict:
+        try:
+            limit = max(1, min(int(limit), 500))
+        except (TypeError, ValueError):
+            limit = 200
+        with self.db() as conn:
+            rows = conn.execute(
+                "SELECT id, created_at, level, source, message, detail "
+                "FROM project_logs ORDER BY id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+            total = conn.execute("SELECT COUNT(*) FROM project_logs").fetchone()[0]
+        return {"logs": [dict(row) for row in rows], "total": int(total)}
+
+    def clear_logs(self) -> dict:
+        with self.db() as conn:
+            conn.execute("DELETE FROM project_logs")
+        return {"ok": True}
+
     def get_settings(self, username: str | None = None) -> dict:
         with self.db() as conn:
             meta = _meta(conn)
@@ -817,6 +864,8 @@ class AppService:
         p115_store.save_account(self.config.config_dir, record)
         with self.db() as conn:
             _set_meta(conn, "p115_login_app", app or p115_auth.DEFAULT_APP)
+        if not existing.get("cookies") or existing.get("cookies") != record["cookies"]:
+            self.add_log("115 账号已登录", "success", "p115")
         return self.p115_account_state()
 
     def start_p115_qr(self, app: object) -> dict:
@@ -1063,6 +1112,7 @@ class AppService:
             _set_meta(conn, "strm_exist", strm_exist)
             _set_meta(conn, "emby_url", emby_url)
             _set_meta(conn, "emby_api_key", emby_api_key)
+        self.add_log("系统设置已更新", "info", "settings")
         return self.get_settings()
 
     def test_tmdb_connection(self, payload: dict) -> dict:
@@ -1266,6 +1316,7 @@ class AppService:
                 "notifications",
                 json.dumps(config, ensure_ascii=False),
             )
+        self.add_log("通知配置已更新", "info", "notifications")
         return self.get_notifications()
 
     def _notification_proxy(self) -> str:
@@ -1295,6 +1346,7 @@ class AppService:
                     for item in results.values()
                 )
                 raise ServiceError(f"测试通知发送失败：{detail}", 502)
+            self.add_log("Emby 测试通知已发送", "success", "notifications")
             return {"ok": True, "message": "Emby 测试通知已发送", "results": results}
         if not isinstance(payload, dict):
             raise ServiceError("通知配置格式有误")
@@ -1317,7 +1369,9 @@ class AppService:
             else:
                 notifications.send_qq_onebot(config["qq"], text)
         except notifications.NotificationError as exc:
+            self.add_log(f"测试通知发送失败：{exc}", "error", "notifications")
             raise ServiceError(str(exc), 502, "notification_failed") from exc
+        self.add_log(f"测试通知已发送（{channel}）", "success", "notifications")
         return {"ok": True, "message": "测试通知已发送"}
 
     def _dispatch_notifications_safely(
@@ -1334,8 +1388,17 @@ class AppService:
             ]
             if failed:
                 logger.warning("通知发送部分失败：%s", "；".join(failed))
+                self.add_log(
+                    f"通知「{title}」发送部分失败",
+                    "warning",
+                    "notifications",
+                    "；".join(failed)[:1000],
+                )
+            elif results:
+                self.add_log(f"通知已发送：{title}", "success", "notifications")
         except Exception:  # noqa: BLE001
             logger.exception("通知发送异常")
+            self.add_log(f"通知发送异常：{title}", "error", "notifications")
 
     def notify_event(self, title: str, content: str) -> None:
         try:
@@ -1499,6 +1562,7 @@ class AppService:
         selected = config.get("events") or []
         if event["category"] != "test" and event["category"] not in selected:
             return {"ok": True, "ignored": True}
+        self.add_log(f"收到 Emby 事件：{event['title']}", "info", "emby")
         self.notify_event(event["title"], event["content"])
         return {
             "ok": True,
@@ -1540,6 +1604,7 @@ class AppService:
                 "organizer_config",
                 json.dumps(config, ensure_ascii=False),
             )
+        self.add_log("媒体整理配置已更新", "info", "organizer")
         return self.get_organizer()
 
     def test_organizer_ai(self, payload: object) -> dict:
@@ -1557,10 +1622,13 @@ class AppService:
         except ValueError as exc:
             raise ServiceError(str(exc)) from exc
         try:
-            return organizer.test_ai(
+            result = organizer.test_ai(
                 config["ai"], proxy=self._notification_proxy()
             )
+            self.add_log("AI 接口连接测试成功", "success", "organizer")
+            return result
         except organizer.OrganizerError as exc:
+            self.add_log(f"AI 接口连接测试失败：{exc}", "error", "organizer")
             raise ServiceError(str(exc), 502, "organizer_ai_failed") from exc
 
     def run_organizer(self, dry_run: bool = True) -> dict:
@@ -1572,6 +1640,12 @@ class AppService:
                     _meta(conn).get("organizer_config", "")
                 )
             settings = self.get_settings()
+            mode_label = "试运行" if dry_run else "正式整理"
+            self.add_log(
+                f"开始媒体整理（{mode_label}）",
+                "info",
+                "organizer",
+            )
             try:
                 last_run = organizer.run_organizer(
                     config,
@@ -1580,6 +1654,11 @@ class AppService:
                     proxy=str(settings.get("project_proxy") or ""),
                 )
             except (organizer.OrganizerError, ValueError) as exc:
+                self.add_log(
+                    f"媒体整理失败：{exc}",
+                    "error",
+                    "organizer",
+                )
                 raise ServiceError(
                     str(exc), 400, "organizer_failed"
                 ) from exc
@@ -1589,6 +1668,31 @@ class AppService:
                     "organizer_last_run",
                     json.dumps(last_run, ensure_ascii=False),
                 )
+            strm_total = int(last_run.get("strm_created") or 0) + int(
+                last_run.get("strm_updated") or 0
+            )
+            failed = int(last_run.get("failed") or 0) + int(
+                last_run.get("strm_failed") or 0
+            )
+            summary = (
+                f"{mode_label}完成：扫描 {last_run.get('scanned', 0)}，"
+                f"入库 {last_run.get('moved', 0)}，替换 {last_run.get('replaced', 0)}，"
+                f"并存 {last_run.get('coexisting', 0)}，"
+                f"保留旧版 {last_run.get('kept_existing', 0)}，"
+                f"冗余 {last_run.get('unrecognized', 0)}，"
+                f"STRM {strm_total}，失败 {failed}"
+            )
+            self.add_log(
+                summary,
+                "error" if failed else "success",
+                "organizer",
+                "；".join(
+                    str(item.get("message") or "")
+                    for item in (last_run.get("items") or [])
+                    if item.get("action") == "error"
+                    and item.get("message")
+                )[:1000],
+            )
             return {"config": config, "last_run": last_run}
         finally:
             self.organizer_lock.release()
@@ -2386,6 +2490,11 @@ class AppService:
                 daemon=True,
             )
             worker.start()
+            self.add_log(
+                f"开始媒体同步：{'全量' if mode == 'full' else '增量'}",
+                "info",
+                "sync",
+            )
             return run_id
         except Exception:
             with self._state_lock:
@@ -2577,6 +2686,11 @@ class AppService:
                 title,
                 f"{'全量' if full else '增量'}同步：{message}",
             )
+            self.add_log(
+                f"{title}：{message}",
+                "error" if status != "success" else "success",
+                "sync",
+            )
         except Exception as exc:  # noqa: BLE001 - a failed run must be recorded
             if isinstance(exc, ServiceError):
                 detail = exc.message
@@ -2600,6 +2714,7 @@ class AppService:
             except sqlite3.Error:
                 logger.exception("同步任务 #%s 的失败状态未能写入", run_id)
             self.notify_event("媒体同步失败", message)
+            self.add_log(f"媒体同步失败：{message}", "error", "sync")
         finally:
             with self._state_lock:
                 self.active_library_id = None
@@ -2652,6 +2767,11 @@ class AppService:
                 daemon=True,
             )
             worker.start()
+            self.add_log(
+                f"开始生成任务 #{run_id}：{library['name']}（{'试运行' if dry_run else '正式生成'}）",
+                "info",
+                "generate",
+            )
             return run_id
         except Exception:
             with self._state_lock:
@@ -2812,6 +2932,11 @@ class AppService:
                 f"{title}：{library['name']}",
                 message,
             )
+            self.add_log(
+                f"{title}：{library['name']}，{message}",
+                "error" if status != "success" else "success",
+                "generate",
+            )
         except Exception as exc:  # noqa: BLE001 - a failed run must be recorded
             if isinstance(exc, ServiceError):
                 detail = exc.message
@@ -2835,6 +2960,7 @@ class AppService:
             except sqlite3.Error:
                 logger.exception("任务 #%s 的失败状态未能写入", run_id)
             self.notify_event("生成任务失败", message)
+            self.add_log(f"生成任务失败：{message}", "error", "generate")
         finally:
             with self._state_lock:
                 self.active_library_id = None

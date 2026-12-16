@@ -27,6 +27,8 @@ DEFAULT_ORGANIZER_CONFIG = {
         "target_dir": "/media/媒体库",
         "existing_dir": "/media/已存在",
         "redundant_dir": "/media/冗余",
+        "strm_output_dir": "/media/STRM",
+        "strm_enabled": True,
         "extensions": ".mkv,.mp4,.avi,.mov,.wmv,.ts,.m2ts,.flv,.webm,.rmvb,.iso",
         "recursive": True,
     },
@@ -216,6 +218,7 @@ def merge_organizer_config(current: dict | None, payload: object) -> dict:
             ("target_dir", "目标媒体目录"),
             ("existing_dir", "已存在目录"),
             ("redundant_dir", "冗余目录"),
+            ("strm_output_dir", "STRM 输出目录"),
         ):
             if key in update:
                 value = _clean_text(update[key], 500, label)
@@ -239,6 +242,8 @@ def merge_organizer_config(current: dict | None, payload: object) -> dict:
             section["extensions"] = ",".join(dict.fromkeys(extensions))
         if "recursive" in update:
             section["recursive"] = _as_bool(update["recursive"], "递归扫描")
+        if "strm_enabled" in update:
+            section["strm_enabled"] = _as_bool(update["strm_enabled"], "整理后生成 STRM")
     if "rename" in payload:
         update = payload["rename"]
         if not isinstance(update, dict):
@@ -907,12 +912,16 @@ def run_organizer(
     target_root = Path(str(dirs.get("target_dir") or ""))
     existing_root = Path(str(dirs.get("existing_dir") or ""))
     redundant_root = Path(str(dirs.get("redundant_dir") or ""))
+    strm_enabled = bool(dirs.get("strm_enabled", True))
+    strm_root = Path(str(dirs.get("strm_output_dir") or ""))
     if not str(dirs.get("target_dir") or "").strip():
         raise OrganizerError("请填写目标媒体目录")
     if not str(dirs.get("existing_dir") or "").strip():
         raise OrganizerError("请填写已存在目录")
     if not str(dirs.get("redundant_dir") or "").strip():
         raise OrganizerError("请填写冗余目录")
+    if strm_enabled and not str(dirs.get("strm_output_dir") or "").strip():
+        raise OrganizerError("请填写 STRM 输出目录")
     resolved_target = target_root.resolve()
     if existing_root.resolve() == resolved_target or redundant_root.resolve() == resolved_target:
         raise OrganizerError("目标媒体目录与已存在目录或冗余目录需分开")
@@ -968,11 +977,16 @@ def run_organizer(
         "coexisting": 0,
         "unrecognized": 0,
         "failed": 0,
+        "strm_created": 0,
+        "strm_updated": 0,
+        "strm_failed": 0,
     }
     if not dry_run:
         target_root.mkdir(parents=True, exist_ok=True)
         existing_root.mkdir(parents=True, exist_ok=True)
         redundant_root.mkdir(parents=True, exist_ok=True)
+        if strm_enabled:
+            strm_root.mkdir(parents=True, exist_ok=True)
 
     def add_item(
         source: Path,
@@ -999,6 +1013,31 @@ def run_organizer(
                 "message": message,
             }
         )
+
+    def write_strm_for_target(target: Path) -> str:
+        if dry_run or not strm_enabled:
+            return ""
+        try:
+            relative = _relative_target(target, target_root)
+            strm_path = strm_root / relative.with_suffix(".strm")
+            content = target.resolve().as_posix() + "\n"
+            existed = strm_path.exists()
+            if existed:
+                try:
+                    if strm_path.read_text(encoding="utf-8") == content:
+                        return str(strm_path)
+                except OSError:
+                    pass
+            strm_path.parent.mkdir(parents=True, exist_ok=True)
+            strm_path.write_text(content, encoding="utf-8")
+            if existed:
+                counts["strm_updated"] += 1
+            else:
+                counts["strm_created"] += 1
+            return str(strm_path)
+        except Exception:  # noqa: BLE001
+            counts["strm_failed"] += 1
+            return ""
 
     for video in video_files:
         try:
@@ -1129,6 +1168,8 @@ def run_organizer(
                         action = "skip"
                         destination = _move_loser(video, loser_root, target_root, target, sidecars)
                         target = destination
+                        if old_path and old_path.exists():
+                            write_strm_for_target(old_path)
                     add_item(video, target, action, metadata, "保留画质更合适的现有版本")
                     continue
                 if decision == "coexist":
@@ -1148,6 +1189,7 @@ def run_organizer(
                     )
                     if not dry_run:
                         _move_media(video, target, sidecars)
+                        write_strm_for_target(target)
                     add_item(video, target, action, metadata, "保留两份")
                     continue
                 counts["replaced"] += 1
@@ -1170,6 +1212,7 @@ def run_organizer(
                     if old_path and old_path.exists():
                         _move_loser(old_path, loser_root, target_root, target, old_sidecars)
                     _move_media(video, target, sidecars)
+                    write_strm_for_target(target)
                     planned_versions.setdefault(identity, []).append(
                         {"name": target.name, "size": new_size}
                     )
@@ -1183,6 +1226,7 @@ def run_organizer(
             )
             if not dry_run:
                 _move_media(video, target, sidecars)
+                write_strm_for_target(target)
             add_item(video, target, action, metadata, "")
         except Exception as exc:  # noqa: BLE001
             counts["failed"] += 1

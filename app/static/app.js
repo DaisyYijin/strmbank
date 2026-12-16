@@ -448,6 +448,7 @@
     else if (state.modal.type === "p115-devices") inner = p115DevicesModalHtml(state.modal);
     else if (state.modal.type === "directory-browser") inner = directoryBrowserModalHtml(state.modal);
     else if (state.modal.type === "organizer-rules") inner = organizerRulesModalHtml(state.modal);
+    else if (state.modal.type === "logs") inner = logsModalHtml(state.modal);
     const backdropClass =
       state.modal.type === "directory-browser"
         ? "modal-backdrop dir-browser-backdrop"
@@ -896,7 +897,8 @@
       state.view === "dashboard" || state.view === "libraries"
         ? `<button class="btn btn-primary" type="button" data-action="new-library">${icon("plus", 17)}新建媒体库</button>`
         : "";
-    return `${refresh}${add}${themeToggleHtml()}`;
+    const logs = `<button class="btn btn-secondary btn-sm log-button" type="button" data-action="show-logs" title="项目日志" aria-label="项目日志">${icon("clock", 16)}<span>日志</span></button>`;
+    return `${refresh}${add}${logs}${themeToggleHtml()}`;
   }
 
   function bootScreenHtml() {
@@ -2551,6 +2553,8 @@
       ["并存", run.coexisting ?? 0],
       ["移到冗余", run.unrecognized ?? 0],
       ["失败", run.failed ?? 0],
+      ["STRM 生成", (run.strm_created ?? 0) + (run.strm_updated ?? 0)],
+      ["STRM 失败", run.strm_failed ?? 0],
     ]
       .map(
         ([label, value]) =>
@@ -2671,6 +2675,18 @@
               <label for="organizer-redundant-dir">冗余目录</label>
               <input id="organizer-redundant-dir" name="redundant_dir" type="text" value="${esc(dirs.redundant_dir || "")}" placeholder="/media/冗余" spellcheck="false" autocomplete="off">
               <span class="help">识别失败的视频会放在这里，避免直接丢弃。</span>
+            </div>
+          </div>
+          <div class="form-grid two">
+            <div class="field">
+              <label for="organizer-strm-enabled">整理后生成 STRM</label>
+              <select id="organizer-strm-enabled" name="strm_enabled">${boolOptions(dirs.strm_enabled !== false)}</select>
+              <span class="help">正式整理成功后，为入库、替换或并存的视频生成对应 STRM；试运行只预览，不改动媒体文件或 STRM。</span>
+            </div>
+            <div class="field">
+              <label for="organizer-strm-output-dir">STRM 输出目录</label>
+              <input id="organizer-strm-output-dir" name="strm_output_dir" type="text" value="${esc(dirs.strm_output_dir || "/media/STRM")}" placeholder="/media/STRM" spellcheck="false" autocomplete="off">
+              <span class="help">按目标媒体目录下的相对路径生成同名 <code>.strm</code>，内容为整理后文件的绝对路径；填写 Emby 能访问到的路径。</span>
             </div>
           </div>
           <div class="form-grid two">
@@ -4348,6 +4364,8 @@
         target_dir: value("target_dir"),
         existing_dir: value("existing_dir"),
         redundant_dir: value("redundant_dir"),
+        strm_output_dir: value("strm_output_dir"),
+        strm_enabled: form.elements.strm_enabled?.value === "true",
         extensions: value("extensions"),
         recursive: form.elements.recursive?.value === "true",
       };
@@ -4449,6 +4467,88 @@
     target.dispatchEvent(new Event("input", { bubbles: true }));
     const details = button.closest("details");
     if (details) details.open = false;
+  }
+
+  async function openLogs(button = null) {
+    if (button) setButtonBusy(button, true, "");
+    try {
+      const data = await api("/api/logs?limit=300");
+      openModal({
+        type: "logs",
+        logs: data.logs || [],
+        total: data.total || 0,
+      });
+    } catch (error) {
+      if (error.status !== 401) showToast(error.message, "error");
+    } finally {
+      if (button && document.body.contains(button)) setButtonBusy(button, false);
+    }
+  }
+
+  async function refreshLogsModal() {
+    try {
+      const data = await api("/api/logs?limit=300");
+      if (!state.modal || state.modal.type !== "logs") return;
+      state.modal.logs = data.logs || [];
+      state.modal.total = data.total || 0;
+      renderModal();
+    } catch (error) {
+      if (error.status !== 401) showToast(error.message, "error");
+    }
+  }
+
+  function logsModalHtml(modal) {
+    const logs = Array.isArray(modal.logs) ? modal.logs : [];
+    const sourceLabels = {
+      organizer: "媒体整理",
+      generate: "生成任务",
+      sync: "媒体同步",
+      notifications: "消息通知",
+      emby: "Emby",
+      settings: "系统设置",
+      system: "系统",
+    };
+    const levelLabels = {
+      info: "信息",
+      success: "成功",
+      warning: "提醒",
+      error: "失败",
+    };
+    const rows = logs
+      .map((log) => {
+        const level = ["info", "success", "warning", "error"].includes(log.level)
+          ? log.level
+          : "info";
+        const source = sourceLabels[log.source] || log.source || "系统";
+        const detail = String(log.detail || "").trim();
+        return `<div class="log-row log-${level}">
+          <span class="log-dot" aria-hidden="true"></span>
+          <div class="log-main">
+            <div class="log-head">
+              <strong>${esc(source)}</strong>
+              <span class="log-level">${esc(levelLabels[level] || level)}</span>
+              <time>${esc(formatDateTime(log.created_at))}</time>
+            </div>
+            <div class="log-message">${esc(log.message || "")}</div>
+            ${detail ? `<details class="log-detail"><summary>查看详情</summary><pre>${esc(detail)}</pre></details>` : ""}
+          </div>
+        </div>`;
+      })
+      .join("");
+    return `<div class="modal modal-lg log-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      ${modalHeader("ACTIVITY LOG", "项目日志", "整理、STRM 生成、同步、通知和系统设置等处理记录")}
+      <div class="modal-body">
+        ${
+          rows
+            ? `<div class="log-list">${rows}</div>`
+            : `<div class="empty-state compact"><span class="empty-icon">${icon("clock", 22)}</span><h3>暂无日志</h3><p>项目的处理开始后会显示在这里。</p></div>`
+        }
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" type="button" data-action="refresh-logs">${icon("refresh", 16)}刷新</button>
+        <button class="btn btn-secondary" type="button" data-autofocus data-action="close-modal">关闭</button>
+      </div>
+    </div>`;
   }
 
   function readFileAsDataUrl(file) {
@@ -4727,6 +4827,12 @@
         break;
       case "insert-rename-token":
         insertRenameToken(actionEl);
+        break;
+      case "show-logs":
+        await openLogs(actionEl);
+        break;
+      case "refresh-logs":
+        await refreshLogsModal();
         break;
       default:
         break;

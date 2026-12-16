@@ -175,6 +175,7 @@ class OrganizerRunTests(unittest.TestCase):
         self.target = self.root / "media"
         self.existing = self.root / "existing"
         self.redundant = self.root / "redundant"
+        self.strm = self.root / "STRM"
         self.source.mkdir()
         self.config = organizer.load_organizer_config(None)
         self.config["directories"].update(
@@ -183,6 +184,8 @@ class OrganizerRunTests(unittest.TestCase):
                 "target_dir": str(self.target),
                 "existing_dir": str(self.existing),
                 "redundant_dir": str(self.redundant),
+                "strm_output_dir": str(self.strm),
+                "strm_enabled": True,
             }
         )
         self.settings = {"tmdb_api_key": ""}
@@ -212,12 +215,35 @@ class OrganizerRunTests(unittest.TestCase):
         self.assertEqual(actual["scanned"], 3)
         self.assertEqual(actual["moved"], 2)
         self.assertEqual(actual["unrecognized"], 1)
+        self.assertEqual(actual["strm_created"], 2)
+        self.assertEqual(actual["strm_failed"], 0)
         self.assertFalse(movie.exists())
         self.assertFalse(episode.exists())
         self.assertTrue((self.target / "电影" / "未分类" / "钢铁侠 (2008)" / "钢铁侠 (2008).mkv").exists())
         self.assertTrue((self.target / "电影" / "未分类" / "钢铁侠 (2008)" / "钢铁侠 (2008).srt").exists())
         self.assertTrue((self.target / "电视剧" / "未分类" / "绝命毒师" / "Season 01" / "绝命毒师 - S01E01.mkv").exists())
         self.assertTrue((self.redundant / "S01E01.mkv").exists())
+        movie_target = (
+            self.target / "电影" / "未分类" / "钢铁侠 (2008)" / "钢铁侠 (2008).mkv"
+        )
+        movie_strm = (
+            self.strm / "电影" / "未分类" / "钢铁侠 (2008)" / "钢铁侠 (2008).strm"
+        )
+        self.assertTrue(movie_strm.exists())
+        self.assertEqual(
+            movie_strm.read_text(encoding="utf-8").strip(),
+            movie_target.resolve().as_posix(),
+        )
+        self.assertTrue(
+            (
+                self.strm
+                / "电视剧"
+                / "未分类"
+                / "绝命毒师"
+                / "Season 01"
+                / "绝命毒师 - S01E01.strm"
+            ).exists()
+        )
 
     def test_better_version_replaces_existing_and_keeps_old(self) -> None:
         old = (
@@ -235,6 +261,7 @@ class OrganizerRunTests(unittest.TestCase):
             self.config, settings=self.settings, dry_run=False
         )
         self.assertEqual(result["replaced"], 1)
+        self.assertEqual(result["strm_created"], 1)
         self.assertFalse(new.exists())
         self.assertTrue(
             (
@@ -243,6 +270,15 @@ class OrganizerRunTests(unittest.TestCase):
                 / "未分类"
                 / "测试电影 (2020)"
                 / "测试电影 (2020).mkv"
+            ).exists()
+        )
+        self.assertTrue(
+            (
+                self.strm
+                / "电影"
+                / "未分类"
+                / "测试电影 (2020)"
+                / "测试电影 (2020).strm"
             ).exists()
         )
         self.assertTrue(
@@ -309,6 +345,15 @@ class OrganizerServiceTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         test_ai.assert_called_once()
         self.assertEqual(test_ai.call_args.args[0]["model"], "qwen")
+
+    def test_activity_logs_store_and_clear(self) -> None:
+        self.service.add_log("整理已完成", "success", "organizer", "详情")
+        data = self.service.get_logs(10)
+        self.assertEqual(data["logs"][0]["message"], "整理已完成")
+        self.assertEqual(data["logs"][0]["source"], "organizer")
+        self.assertGreaterEqual(data["total"], 1)
+        self.service.clear_logs()
+        self.assertEqual(self.service.get_logs(10)["total"], 0)
 
 
 if __name__ == "__main__":

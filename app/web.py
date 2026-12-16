@@ -502,6 +502,10 @@ class WebHandler(BaseHTTPRequestHandler):
             return allow({"POST": WebHandler._api_organizer_ai_test})
         if path == "/api/organizer/run":
             return allow({"POST": WebHandler._api_organizer_run})
+        if path == "/api/logs":
+            return allow({"GET": WebHandler._api_logs_get})
+        if path == "/api/logs/clear":
+            return allow({"POST": WebHandler._api_logs_clear})
         if path == "/api/logo":
             return allow({"POST": WebHandler._api_logo_upload, "DELETE": WebHandler._api_logo_reset})
         if path == "/api/p115/account":
@@ -798,6 +802,17 @@ class WebHandler(BaseHTTPRequestHandler):
     ) -> None:
         payload = self._read_json()
         self._send_json(200, service.run_organizer(bool(payload.get("dry_run", True))))
+
+    def _api_logs_get(
+        self, service, session, token, method, path, query
+    ) -> None:
+        limit = self._query_dict(query).get("limit", "200")
+        self._send_json(200, service.get_logs(limit))
+
+    def _api_logs_clear(
+        self, service, session, token, method, path, query
+    ) -> None:
+        self._send_json(200, service.clear_logs())
 
     def _api_logo_upload(self, service, session, token, method, path, query) -> None:
         payload = self._read_json(LOGO_BODY_LIMIT)

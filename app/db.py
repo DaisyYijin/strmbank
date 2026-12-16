@@ -125,6 +125,18 @@ CREATE TABLE IF NOT EXISTS media_sync_entries (
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_media_sync_entries_output
     ON media_sync_entries (output_rel);
+
+CREATE TABLE IF NOT EXISTS project_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at TEXT NOT NULL,
+    level TEXT NOT NULL DEFAULT 'info',
+    source TEXT NOT NULL DEFAULT 'system',
+    message TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_project_logs_created
+    ON project_logs (id DESC);
 """
 
 
