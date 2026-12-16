@@ -173,7 +173,6 @@ class OrganizerRunTests(unittest.TestCase):
         self.root = Path(self._tmp.name)
         self.source = self.root / "source"
         self.target = self.root / "media"
-        self.existing = self.root / "existing"
         self.redundant = self.root / "redundant"
         self.strm = self.root / "STRM"
         self.source.mkdir()
@@ -182,7 +181,6 @@ class OrganizerRunTests(unittest.TestCase):
             {
                 "source_dirs": [str(self.source)],
                 "target_dir": str(self.target),
-                "existing_dir": str(self.existing),
                 "redundant_dir": str(self.redundant),
                 "strm_output_dir": str(self.strm),
                 "strm_enabled": True,
@@ -283,7 +281,7 @@ class OrganizerRunTests(unittest.TestCase):
         )
         self.assertTrue(
             (
-                self.existing
+                self.redundant
                 / "电影"
                 / "未分类"
                 / "测试电影 (2020)"
@@ -310,7 +308,6 @@ class OrganizerServiceTests(unittest.TestCase):
     def test_update_organizer_and_dry_run(self) -> None:
         source = Path(self._tmp.name) / "source"
         target = Path(self._tmp.name) / "target"
-        existing = Path(self._tmp.name) / "existing"
         redundant = Path(self._tmp.name) / "redundant"
         source.mkdir()
         (source / "示例电影.2021.1080p.WEB-DL.mkv").write_bytes(b"x" * 20)
@@ -319,7 +316,6 @@ class OrganizerServiceTests(unittest.TestCase):
                 "directories": {
                     "source_dirs": str(source),
                     "target_dir": str(target),
-                    "existing_dir": str(existing),
                     "redundant_dir": str(redundant),
                 }
             }

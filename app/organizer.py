@@ -25,7 +25,6 @@ DEFAULT_ORGANIZER_CONFIG = {
     "directories": {
         "source_dirs": [],
         "target_dir": "/media/媒体库",
-        "existing_dir": "/media/已存在",
         "redundant_dir": "/media/冗余",
         "strm_output_dir": "/media/STRM",
         "strm_enabled": True,
@@ -55,7 +54,6 @@ DEFAULT_ORGANIZER_CONFIG = {
         "mode": "better",
         "prefer_resolution": "max",
         "tie_size": "small",
-        "loser_dir": "existing",
     },
     "ai": {
         "enabled": False,
@@ -107,7 +105,9 @@ def load_organizer_config(raw: str | dict | None) -> dict:
     for section in ("directories", "rename", "category", "wash", "ai"):
         value = raw.get(section)
         if isinstance(value, dict):
-            config[section].update(value)
+            for key, item in value.items():
+                if key in config[section]:
+                    config[section][key] = item
     if not isinstance(config["directories"].get("source_dirs"), list):
         config["directories"]["source_dirs"] = []
     return config
@@ -216,7 +216,6 @@ def merge_organizer_config(current: dict | None, payload: object) -> dict:
             )
         for key, label in (
             ("target_dir", "目标媒体目录"),
-            ("existing_dir", "已存在目录"),
             ("redundant_dir", "冗余目录"),
             ("strm_output_dir", "STRM 输出目录"),
         ):
@@ -288,11 +287,6 @@ def merge_organizer_config(current: dict | None, payload: object) -> dict:
             if value not in {"small", "large", "any"}:
                 raise ValueError("同画质体积偏好选项有误")
             section["tie_size"] = value
-        if "loser_dir" in update:
-            value = _clean_text(update["loser_dir"], 32, "旧版去向")
-            if value not in {"existing", "redundant"}:
-                raise ValueError("旧版去向选项有误")
-            section["loser_dir"] = value
     if "ai" in payload:
         update = payload["ai"]
         if not isinstance(update, dict):
@@ -908,23 +902,20 @@ def run_organizer(
     dirs = config.get("directories") or {}
     source_dirs = [Path(str(item)) for item in dirs.get("source_dirs") or [] if str(item).strip()]
     if not source_dirs:
-        raise OrganizerError("请先在「整理目录」中填写来源目录")
+        raise OrganizerError("请先在「整理目录」中填写等待整理目录")
     target_root = Path(str(dirs.get("target_dir") or ""))
-    existing_root = Path(str(dirs.get("existing_dir") or ""))
     redundant_root = Path(str(dirs.get("redundant_dir") or ""))
     strm_enabled = bool(dirs.get("strm_enabled", True))
     strm_root = Path(str(dirs.get("strm_output_dir") or ""))
     if not str(dirs.get("target_dir") or "").strip():
-        raise OrganizerError("请填写目标媒体目录")
-    if not str(dirs.get("existing_dir") or "").strip():
-        raise OrganizerError("请填写已存在目录")
+        raise OrganizerError("请填写存在目录")
     if not str(dirs.get("redundant_dir") or "").strip():
         raise OrganizerError("请填写冗余目录")
     if strm_enabled and not str(dirs.get("strm_output_dir") or "").strip():
         raise OrganizerError("请填写 STRM 输出目录")
     resolved_target = target_root.resolve()
-    if existing_root.resolve() == resolved_target or redundant_root.resolve() == resolved_target:
-        raise OrganizerError("目标媒体目录与已存在目录或冗余目录需分开")
+    if redundant_root.resolve() == resolved_target:
+        raise OrganizerError("存在目录与冗余目录需分开")
     extensions = {
         token.strip().lower()
         for token in str(dirs.get("extensions") or "").split(",")
@@ -935,7 +926,7 @@ def run_organizer(
     missing = [str(source) for source in source_dirs if not source.is_dir()]
     if missing:
         raise OrganizerError("来源目录不存在：" + "、".join(missing))
-    skip_roots = {resolved_target, existing_root.resolve(), redundant_root.resolve()}
+    skip_roots = {resolved_target, redundant_root.resolve()}
     video_files: list[Path] = []
     for source_root in source_dirs:
         if bool(dirs.get("recursive", True)):
@@ -983,7 +974,6 @@ def run_organizer(
     }
     if not dry_run:
         target_root.mkdir(parents=True, exist_ok=True)
-        existing_root.mkdir(parents=True, exist_ok=True)
         redundant_root.mkdir(parents=True, exist_ok=True)
         if strm_enabled:
             strm_root.mkdir(parents=True, exist_ok=True)
@@ -1108,7 +1098,7 @@ def run_organizer(
             new_score, _ = _quality_score(video.name, wash)
             new_size = video.stat().st_size
             identity = _media_identity(metadata)
-            loser_root = existing_root if wash.get("loser_dir") == "existing" else redundant_root
+            loser_root = redundant_root
             candidates: list[dict] = []
             if target.parent.is_dir():
                 for candidate in target.parent.iterdir():
