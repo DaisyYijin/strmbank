@@ -54,30 +54,30 @@ class DirectoryBrowserTests(unittest.TestCase):
         client = object()
         calls = []
 
-        def fake_get_id(_client, **kwargs):
-            calls.append(kwargs)
-            return 123
-
         def fake_iterdir(_client, cid, **kwargs):
             calls.append({"cid": cid, **kwargs})
-            yield {"is_dir": True, "name": "动作"}
-            yield {"is_dir": False, "name": "movie.mp4"}
-            yield {"is_dir": True, "name": "科幻"}
+            if cid == 0:
+                yield {"is_dir": True, "name": "电影", "id": 123}
+            else:
+                yield {"is_dir": True, "name": "动作", "id": 124}
+                yield {"is_dir": False, "name": "movie.mp4", "id": 125}
+                yield {"is_dir": True, "name": "科幻", "id": 126}
 
         with patch(
             "app.cloud._load_p115_browse_tools",
-            return_value=(fake_get_id, fake_iterdir),
+            return_value=fake_iterdir,
         ), patch("app.cloud._new_p115_client", return_value=client):
             result = cloud.browse_p115_directories("cookies", "/电影")
         self.assertEqual(result["path"], "/电影")
+        self.assertEqual(result["cid"], 123)
         self.assertEqual(result["parent"], "/")
         self.assertEqual(
             [item["name"] for item in result["directories"]], ["动作", "科幻"]
         )
         self.assertEqual(result["directories"][0]["path"], "/电影/动作")
-        self.assertEqual(calls[0], {"path": "/电影", "ensure_file": False})
-        self.assertEqual(calls[1]["cid"], 123)
-        self.assertEqual(calls[1]["show_dir"], 1)
+        self.assertEqual(result["directories"][0]["cid"], 124)
+        self.assertEqual([call["cid"] for call in calls], [0, 123])
+        self.assertEqual(calls[0]["show_dir"], 1)
 
     def test_p115_root_browser_uses_root_cid(self) -> None:
         client = object()
@@ -85,16 +85,37 @@ class DirectoryBrowserTests(unittest.TestCase):
 
         def fake_iterdir(_client, cid, **kwargs):
             calls.append(cid)
-            yield {"is_dir": True, "name": "电影"}
+            yield {"is_dir": True, "name": "电影", "id": 10}
 
         with patch(
             "app.cloud._load_p115_browse_tools",
-            return_value=(lambda *args, **kwargs: 1, fake_iterdir),
+            return_value=fake_iterdir,
         ), patch("app.cloud._new_p115_client", return_value=client):
             result = cloud.browse_p115_directories("cookies", "/")
         self.assertIsNone(result["parent"])
         self.assertEqual(result["directories"][0]["path"], "/电影")
+        self.assertEqual(result["directories"][0]["cid"], 10)
         self.assertEqual(calls, [0])
+
+    def test_p115_browser_navigates_by_cid_without_path_lookup(self) -> None:
+        client = object()
+        calls = []
+
+        def fake_iterdir(_client, cid, **kwargs):
+            calls.append(cid)
+            if cid == 126:
+                yield {"is_dir": True, "name": "沙丘", "id": 127}
+
+        with patch(
+            "app.cloud._load_p115_browse_tools",
+            return_value=fake_iterdir,
+        ), patch("app.cloud._new_p115_client", return_value=client):
+            result = cloud.browse_p115_directories("cookies", "/电影/科幻", cid=126)
+        self.assertEqual(result["cid"], 126)
+        self.assertEqual(result["path"], "/电影/科幻")
+        self.assertEqual(result["parent"], "/电影")
+        self.assertEqual(result["directories"][0]["path"], "/电影/科幻/沙丘")
+        self.assertEqual(calls, [126])
 
 
 if __name__ == "__main__":

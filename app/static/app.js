@@ -1378,12 +1378,12 @@
     const isP115 = modal.kind === "p115";
     const directories = modal.directories || [];
     const parentRow = modal.parent
-      ? `<button type="button" class="dir-row dir-row-parent" data-action="browse-dir-open" data-path="${esc(modal.parent)}">${icon("arrowRight", 16, "dir-back-icon")}<span class="dir-name">返回上级</span></button>`
+      ? `<button type="button" class="dir-row dir-row-parent" data-action="browse-dir-parent">${icon("arrowRight", 16, "dir-back-icon")}<span class="dir-name">返回上级</span></button>`
       : "";
     const rows = directories
       .map(
         (directory) =>
-          `<button type="button" class="dir-row" data-action="browse-dir-open" data-path="${esc(directory.path)}">${icon("folder", 16)}<span class="dir-name">${esc(directory.name)}</span>${icon("chevronRight", 14)}</button>`
+          `<button type="button" class="dir-row" data-action="browse-dir-open" data-path="${esc(directory.path)}" data-cid="${esc(directory.cid ?? "")}">${icon("folder", 16)}<span class="dir-name">${esc(directory.name)}</span>${icon("chevronRight", 14)}</button>`
       )
       .join("");
     return `<div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="modal-title">
@@ -1421,7 +1421,7 @@
           throw firstError;
         }
       }
-      openModal({ type: "directory-browser", kind, targetField, ...data });
+      openModal({ type: "directory-browser", kind, targetField, stack: [], ...data });
     } catch (error) {
       showToast(error.message, "error");
     } finally {
@@ -1429,11 +1429,16 @@
     }
   }
 
-  async function browseDirectoryTo(path) {
+  async function loadDirectoryPosition(path, cid, { parent = false } = {}) {
     const modal = state.modal;
     if (!modal || modal.type !== "directory-browser") return;
+    const params = new URLSearchParams();
+    params.set("path", path || "");
+    if (cid !== undefined && cid !== null && cid !== "") {
+      params.set("cid", String(cid));
+    }
     try {
-      const data = await api(`/api/browse/${modal.kind}?path=${encodeURIComponent(path)}`);
+      const data = await api(`/api/browse/${modal.kind}?${params.toString()}`);
       if (
         !state.modal ||
         state.modal.type !== "directory-browser" ||
@@ -1441,11 +1446,49 @@
       ) {
         return;
       }
-      state.modal = { ...state.modal, ...data };
+      if (modal.kind !== "p115") {
+        state.modal = { ...modal, ...data, stack: [] };
+        renderModal();
+        return;
+      }
+      let stack = Array.isArray(modal.stack) ? [...modal.stack] : [];
+      let parentPath;
+      let parentCid;
+      if (parent) {
+        if (stack.length) {
+          stack.pop();
+          const above = stack[stack.length - 1];
+          parentPath = above ? above.path : null;
+          parentCid = above ? above.cid : null;
+        } else {
+          parentPath = data.parent;
+          parentCid = null;
+        }
+      } else {
+        stack.push({ path: modal.path, cid: modal.cid });
+        parentPath = modal.path;
+        parentCid = modal.cid;
+      }
+      state.modal = { ...modal, ...data, parent: parentPath, parentCid, stack };
       renderModal();
     } catch (error) {
       showToast(error.message, "error");
     }
+  }
+
+  async function browseDirectoryParent() {
+    const modal = state.modal;
+    if (!modal || modal.type !== "directory-browser" || !modal.parent) return;
+    if (
+      modal.kind === "p115" &&
+      modal.parentCid !== undefined &&
+      modal.parentCid !== null &&
+      modal.parentCid !== ""
+    ) {
+      await loadDirectoryPosition(modal.parent, modal.parentCid, { parent: true });
+      return;
+    }
+    await loadDirectoryPosition(modal.parent, null, { parent: true });
   }
 
   function chooseCurrentDirectory() {
@@ -2665,7 +2708,14 @@
         await openDirectoryBrowser(actionEl);
         break;
       case "browse-dir-open":
-        await browseDirectoryTo(actionEl.dataset.path || "");
+        await loadDirectoryPosition(
+          actionEl.dataset.path || "",
+          actionEl.dataset.cid || "",
+          {}
+        );
+        break;
+      case "browse-dir-parent":
+        await browseDirectoryParent();
         break;
       case "choose-directory":
         chooseCurrentDirectory();

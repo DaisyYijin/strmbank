@@ -551,7 +551,8 @@ class WebHandler(BaseHTTPRequestHandler):
     def _api_browse_p115(self, service, session, token, method, path, query) -> None:
         params = urllib.parse.parse_qs(query)
         path_value = (params.get("path") or [""])[0]
-        self._send_json(200, service.browse_p115_directories(path_value))
+        cid_value = (params.get("cid") or [None])[0]
+        self._send_json(200, service.browse_p115_directories(path_value, cid_value))
 
     def _api_runs(self, service, session, token, method, path, query) -> None:
         params = urllib.parse.parse_qs(query)

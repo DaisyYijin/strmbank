@@ -1170,14 +1170,14 @@ class AppService:
             "directories": directories,
         }
 
-    def browse_p115_directories(self, path: str) -> dict:
+    def browse_p115_directories(self, path: str, cid: int | str | None = None) -> dict:
         cookies = self.p115_cookies()
         if not cookies:
             raise ServiceError(
                 "请先在左侧「账号登陆」中登录 115 账号", 409, "p115_not_logged_in"
             )
         try:
-            return browse_p115_directories_in_cloud(cookies, path)
+            return browse_p115_directories_in_cloud(cookies, path, cid)
         except SourceError as exc:
             raise ServiceError(str(exc), 502, "p115_browse_failed") from exc
 

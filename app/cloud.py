@@ -412,31 +412,13 @@ def _new_p115_client(cookies: str):
 def _load_p115_browse_tools():
     try:
         prepare_p115client()
-        from p115client.tool import get_id, iterdir
+        from p115client.tool import iterdir
     except Exception as exc:  # noqa: BLE001
         raise SourceError(f"115 目录浏览组件加载失败：{_p115_error(exc)}") from exc
-    return get_id, iterdir
+    return iterdir
 
 
-def browse_p115_directories(cookies: str, path: str = "/") -> dict:
-    cookies = str(cookies or "").strip()
-    if not cookies:
-        raise SourceError("请先在左侧「账号登陆」中登录 115 账号")
-    current = normalize_source_path(path)
-    get_id, iterdir = _load_p115_browse_tools()
-    client = _new_p115_client(cookies)
-    if current == "/":
-        cid = 0
-    else:
-        try:
-            cid = int(get_id(client, path=current, ensure_file=False))
-        except Exception as exc:  # noqa: BLE001
-            raise SourceError(
-                f"115 目录不存在或当前 Cookies 无权访问：{current}"
-            ) from exc
-        if cid <= 0:
-            raise SourceError(f"115 目录不存在：{current}")
-
+def _list_p115_child_dirs(client, iterdir, cid, base_path: str) -> list[dict]:
     directories: list[dict] = []
     seen: set[str] = set()
     iterator = None
@@ -455,11 +437,21 @@ def browse_p115_directories(cookies: str, path: str = "/") -> dict:
             name = str(attr.get("name") or "").strip()
             if not name:
                 continue
-            child = posixpath.join(current, name)
+            child = posixpath.join(base_path, name)
             if child in seen:
                 continue
             seen.add(child)
-            directories.append({"name": name, "path": child})
+            raw_id = attr.get("id")
+            if raw_id is None:
+                raw_id = attr.get("file_id")
+            try:
+                child_cid = int(raw_id) if raw_id not in (None, "") else None
+            except (TypeError, ValueError):
+                child_cid = None
+            item = {"name": name, "path": child}
+            if child_cid is not None:
+                item["cid"] = child_cid
+            directories.append(item)
     except Exception as exc:  # noqa: BLE001
         raise SourceError(f"115 目录读取失败：{_p115_error(exc)}") from exc
     finally:
@@ -469,8 +461,49 @@ def browse_p115_directories(cookies: str, path: str = "/") -> dict:
             except Exception:  # noqa: BLE001
                 pass
     directories.sort(key=lambda item: item["name"].lower())
+    return directories
+
+
+def browse_p115_directories(
+    cookies: str, path: str = "/", cid: int | str | None = None
+) -> dict:
+    cookies = str(cookies or "").strip()
+    if not cookies:
+        raise SourceError("请先在左侧「账号登陆」中登录 115 账号")
+    current = normalize_source_path(path)
+    iterdir = _load_p115_browse_tools()
+    client = _new_p115_client(cookies)
+    if cid is not None and str(cid).strip() != "":
+        try:
+            cid_value = int(str(cid).strip())
+        except ValueError as exc:
+            raise SourceError("115 目录标识有误") from exc
+    else:
+        cid_value = 0
+        prefix_parts: list[str] = []
+        for part in [item for item in current.split("/") if item]:
+            base_path = "/" + "/".join(prefix_parts) if prefix_parts else "/"
+            children = _list_p115_child_dirs(
+                client, iterdir, cid_value, base_path
+            )
+            match = next(
+                (item for item in children if item["name"] == part), None
+            )
+            if not match or "cid" not in match:
+                raise SourceError(
+                    f"115 目录不存在或当前 Cookies 无权访问：{current}"
+                )
+            cid_value = int(match["cid"])
+            prefix_parts.append(part)
+
+    directories = _list_p115_child_dirs(client, iterdir, cid_value, current)
     parent = None if current == "/" else (posixpath.dirname(current) or "/")
-    return {"path": current, "parent": parent, "directories": directories}
+    return {
+        "cid": cid_value,
+        "path": current,
+        "parent": parent,
+        "directories": directories,
+    }
 
 
 def list_p115_entries(library: dict) -> list[dict]:
