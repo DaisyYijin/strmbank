@@ -394,6 +394,40 @@ def _p115_error(exc: Exception) -> str:
     return message.replace("\n", " ")[:280]
 
 
+def _p115_get_id(get_id_fn, client, path: str, *, ensure_file: bool = False, refresh: bool = False):
+    """Work around p115client get_id_to_path leaving ``patht`` unbound for leading-slash paths."""
+    if str(path or "").strip() in {"", "/"}:
+        return 0
+    kwargs = {"ensure_file": ensure_file}
+    if refresh:
+        kwargs["refresh"] = True
+    try:
+        return get_id_fn(
+            client,
+            path=path,
+            **kwargs,
+        )
+    except UnboundLocalError as exc:
+        message = str(exc)
+        if "patht" not in message and "path" not in message:
+            raise
+        relaxed = str(path).lstrip("/")
+        try:
+            return get_id_fn(
+                client,
+                path=relaxed,
+                **kwargs,
+            )
+        except UnboundLocalError as retry_exc:
+            if "patht" not in str(retry_exc) and "path" not in str(retry_exc):
+                raise
+            return get_id_fn(
+                client,
+                {"path": relaxed},
+                **kwargs,
+            )
+
+
 def _load_p115client():
     try:
         prepare_p115client()
@@ -625,7 +659,7 @@ def list_p115_entries(library: dict) -> list[dict]:
     _, get_id, iter_files = _load_p115client()
     client = _new_p115_client(cookies)
     try:
-        cid = int(get_id(client, path=root_path, ensure_file=False))
+        cid = int(_p115_get_id(get_id, client, root_path, ensure_file=False))
     except Exception as exc:  # noqa: BLE001
         raise SourceError(f"115 目录不存在或当前 Cookies 无权访问：{root_path}") from exc
     if cid <= 0:

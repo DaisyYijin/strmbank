@@ -2392,6 +2392,7 @@
     code: "",
     studio: "",
     number: "",
+    actress: "",
     original_name: "钢铁侠.Iron.Man.2008.BluRay.DV.HDR.2160p.H265.10bit.TrueHD.7.1.mkv",
     ext: ".mkv",
   };
@@ -2412,6 +2413,7 @@
     ["{code}", "小姐姐番号", "SSIS-123"],
     ["{studio}", "番号前缀", "SSIS"],
     ["{number}", "番号数字部分", "123"],
+    ["{actress}", "女优姓名（需元数据 API）", "三上悠亚"],
     ["{season:02d}", "季号（两位数）", "01"],
     ["{episode:02d}", "集号（两位数）", "01"],
     ["{season_episode}", "季集编号", "S01E01"],
@@ -2504,6 +2506,7 @@
           code: "SSIS-123",
           studio: "SSIS",
           number: "123",
+          actress: "三上悠亚",
           tmdb_id: "",
           en_title: "",
           resolution: "1080",
@@ -2564,6 +2567,7 @@
         "group",
         "resource_source",
         "fps",
+        "actress",
         "original_name",
       ]) {
         values[key] = "";
@@ -2664,7 +2668,7 @@
         <ul><li><code>.upper()</code>：转成大写。</li><li><code>.lower()</code>：转成小写。</li><li><code>.replace('旧', '新')</code>：替换字符，例如把空格换成点。</li></ul></section>
         <section><h3>电影与剧集方案</h3><ul><li>电影、剧集和小姐姐分别有文件夹规则与文件规则；文件扩展名由 <code>{ext}</code> 输出。</li><li>电影和剧集使用 TMDB 识别片名、年份、季集、国家和题材；模板会自动清理缺失变量留下的重复点、空括号和首尾分隔符。</li><li>文件夹模板可以用 <code>/</code> 创建子目录；文件模板只填写文件名。</li><li>示例：<code>{title}.{year}</code> → <code>钢铁侠.2008</code>；<code>{season_episode}</code> → <code>S01E01</code>。</li></ul></section>
         <section><h3>小姐姐方案</h3><p>正常影视用 TMDB 识别最合适；小姐姐内容使用文件名里的番号识别最稳定，不需要 TMDB 或 AI。支持 <code>SSIS-123</code>、<code>IPX-456</code>、<code>FC2-PPV-1234567</code>、<code>300MIUM-123</code> 等格式；番号统一大写并去掉尾号前导零，用作同一部作品的比较和洗版依据。</p><pre><code>文件夹：{code}
-文件：  {code}&lt;.{title}&gt;&lt;.{resource_type}&gt;&lt;.{resource_pix}&gt;&lt;.{video_encode}&gt;{ext}</code></pre><p>示例：<code>SSIS-123.三上悠亚.作品名.1080p.WEB-DL.x264.mkv</code> 会识别出番号 <code>SSIS-123</code>、标题文字「三上悠亚 作品名」和清晰度、片源信息；默认整理为 <code>SSIS-123/SSIS-123.三上悠亚 作品名.WEB-DL.1080p.x264.mkv</code>。标题缺失时可选块自动省略，只保留番号。</p></section>
+文件：  {code}&lt;.{title}&gt;&lt;.{resource_type}&gt;&lt;.{resource_pix}&gt;&lt;.{video_encode}&gt;{ext}</code></pre><p>示例：<code>SSIS-123.三上悠亚.作品名.1080p.WEB-DL.x264.mkv</code> 会识别出番号 <code>SSIS-123</code>、标题文字「三上悠亚 作品名」和清晰度、片源信息；默认整理为 <code>SSIS-123/SSIS-123.三上悠亚 作品名.WEB-DL.1080p.x264.mkv</code>。标题缺失时可选块自动省略，只保留番号。</p><p>文件名广告多或命名混乱时，可在「AI 增强」页配置 ThePornDB Token 并启用「小姐姐元数据 API」：会用识别出的番号查询官方 API，用返回结果补全标题、女优、片商、发行日期和标签；API 失败或没有匹配时自动退回文件名方案。</p></section>
       </div>`;
     } else if (rule === "wash") {
       title = "洗版策略 YAML 说明";
@@ -2759,6 +2763,7 @@ adult:
     const category = config.category || {};
     const wash = config.wash || {};
     const ai = config.ai || {};
+    const adultMeta = config.adult_meta || {};
     const tabs = [
       ["directories", "整理目录"],
       ["rename", "重命名规则"],
@@ -2910,7 +2915,7 @@ adult:
             <strong>模板说明</strong>
             <p><code>&lt;...&gt;</code> 是可选块：块内所有变量都有值时保留，任一变量缺失时整块省略；<code>[[...]]</code> 用于保留需要显示的字面花括号。</p>
             <p>每个规则下方点击「插入变量」可直接把变量或函数插入输入框光标位置，点击「恢复默认」恢复内置规则；输入时实时显示信息齐全与信息缺失示例。</p>
-            <p><strong>小姐姐方案：</strong>正常影视使用 TMDB 识别；小姐姐不查 TMDB，而是从文件名提取番号（例如 <code>SSIS-123</code>、<code>FC2-PPV-1234567</code>），用番号作为同一作品的比较依据，并解析清晰度、片源、编码、特效和体积。标题取番号之外的文字；没有番号的视频会按普通影视流程识别。</p>
+            <p><strong>小姐姐方案：</strong>正常影视使用 TMDB 识别；小姐姐不查 TMDB，而是从文件名提取番号（例如 <code>SSIS-123</code>、<code>FC2-PPV-1234567</code>），用番号作为同一作品的比较依据，并解析清晰度、片源、编码、特效和体积。标题取番号之外的文字；没有番号的视频会按普通影视流程识别。纯文件名不够用时，可在「AI 增强」页配置 ThePornDB 官方 API，按番号补全标题、女优、片商、发行日期和标签，接口失败时继续使用文件名结果。</p>
           </div>
           <div class="form-error" id="organizer-rename-error" role="alert" hidden></div>
           <div class="form-actions">
@@ -2972,7 +2977,7 @@ adult:
         <div class="card-title-row">
           <div class="card-title">
             <span class="card-title-icon">${icon("sparkles", 19)}</span>
-            <div><h2>AI 增强</h2><p>规则和 TMDB 都没拿到信息时，用 OpenAI 兼容接口补全片名、年份、类型与分类依据。</p></div>
+            <div><h2>AI 增强</h2><p>普通影视在 TMDB 没拿到信息时可使用 AI 补全；小姐姐可使用下方独立的 ThePornDB 元数据 API。</p></div>
           </div>
         </div>
         <form id="organizer-ai-form" class="form-stack" novalidate>
@@ -3007,6 +3012,41 @@ adult:
           <div class="form-actions">
             <button class="btn btn-secondary" type="button" data-action="organizer-test-ai">${icon("pulse", 16)}测试 AI 连接</button>
             <button class="btn btn-primary" type="submit">${icon("save", 16)}保存 AI 配置</button>
+          </div>
+        </form>
+        <div class="card-title-row" style="margin-top: 26px;">
+          <div class="card-title">
+            <span class="card-title-icon">${icon("film", 19)}</span>
+            <div><h2>小姐姐元数据 API</h2><p>ThePornDB 官方 API，可选启用；按番号补全标题、女优、片商、发行日期和标签。</p></div>
+          </div>
+        </div>
+        <form id="organizer-adult-meta-form" class="form-stack" novalidate>
+          <div class="field">
+            <label for="organizer-adult-meta-enabled">启用小姐姐元数据 API</label>
+            <select id="organizer-adult-meta-enabled" name="enabled">
+              <option value="true" ${adultMeta.enabled ? "selected" : ""}>启用</option>
+              <option value="false" ${!adultMeta.enabled ? "selected" : ""}>关闭</option>
+            </select>
+            <span class="help">关闭时只按文件名番号识别。启用后会先用文件名的番号调用 ThePornDB API，再用返回的标题、女优、片商、日期和标签补全结果；接口失败或没有匹配时自动保留文件名识别结果。</span>
+          </div>
+          <div class="form-grid two">
+            <div class="field">
+              <label for="organizer-adult-meta-api-url">API 地址</label>
+              <input id="organizer-adult-meta-api-url" name="api_url" type="url" value="${esc(adultMeta.api_url || "https://api.theporndb.net")}" placeholder="https://api.theporndb.net" spellcheck="false" autocomplete="off">
+              <span class="help">默认 <code>https://api.theporndb.net</code>，也可以填写可访问的代理地址或兼容的 <code>/jav</code> 接口地址。</span>
+            </div>
+            <div class="field">
+              <label for="organizer-adult-meta-api-key">ThePornDB Token</label>
+              <div class="input-wrap">
+                <input id="organizer-adult-meta-api-key" name="api_key" type="password" maxlength="512" value="${esc(adultMeta.api_key || "")}" autocomplete="off" placeholder="ThePornDB API Token">
+                <button class="input-affix" type="button" data-action="toggle-password" data-target="organizer-adult-meta-api-key" aria-label="显示 ThePornDB Token">${icon("eye", 17)}</button>
+              </div>
+              <span class="help">在 ThePornDB 申请 API Token。Token 留空时不会调用接口。</span>
+            </div>
+          </div>
+          <div class="form-error" id="organizer-adult-meta-error" role="alert" hidden></div>
+          <div class="form-actions">
+            <button class="btn btn-primary" type="submit">${icon("save", 16)}保存小姐姐元数据配置</button>
           </div>
         </form>
       </section>`;
@@ -4494,6 +4534,13 @@ adult:
     if (section === "wash") {
       return { yaml: form.elements.yaml?.value || "" };
     }
+    if (section === "adult_meta") {
+      return {
+        enabled: form.elements.enabled?.value === "true",
+        api_url: value("api_url"),
+        api_key: value("api_key"),
+      };
+    }
     return {
       enabled: form.elements.enabled?.value === "true",
       api_url: value("api_url"),
@@ -4522,31 +4569,32 @@ adult:
     }
   }
 
-  async function createOrganizerDirectories(button) {
-    if (button) setButtonBusy(button, true, "创建中…");
-    try {
-      const result = await api("/api/organizer/directories/create", {
-        method: "POST",
-        body: {},
-      });
-      const form = document.getElementById("organizer-directories-form");
-      if (!form) return;
-      form.elements.source_dirs.value =
-        (result.source_dirs || [])[0] || (result.directories || [])[0] || "";
-      form.elements.existing_dir.value = result.existing_dir || "";
-      form.elements.redundant_dir.value = result.redundant_dir || "";
-      const data = await api("/api/organizer", {
-        method: "PUT",
-        body: { directories: organizerSectionFromForm(form, "directories") },
-      });
-      state.organizer = data;
-      showToast("整理目录已创建并保存", "success");
-      render();
-    } catch (error) {
-      if (error.status !== 401) showToast(error.message, "error");
-    } finally {
-      if (button && document.body.contains(button)) setButtonBusy(button, false);
-    }
+  function createOrganizerDirectories() {
+    openConfirm({
+      eyebrow: "115 DIRECTORIES",
+      title: "一键创建整理目录",
+      html: `将在 115 网盘创建以下目录，已存在的目录会直接复用并保留其中的文件：<br><br><code>/影视整理</code><br><code>/影视整理/等待整理</code><br><code>/影视整理/存在目录</code><br><code>/影视整理/冗余目录</code><br><br>创建成功后会把这三个路径自动填入整理目录并保存当前配置。`,
+      confirmLabel: "确认创建",
+      onConfirm: async () => {
+        const result = await api("/api/organizer/directories/create", {
+          method: "POST",
+          body: {},
+        });
+        const form = document.getElementById("organizer-directories-form");
+        if (!form) return;
+        form.elements.source_dirs.value =
+          (result.source_dirs || [])[0] || (result.directories || [])[0] || "";
+        form.elements.existing_dir.value = result.existing_dir || "";
+        form.elements.redundant_dir.value = result.redundant_dir || "";
+        const data = await api("/api/organizer", {
+          method: "PUT",
+          body: { directories: organizerSectionFromForm(form, "directories") },
+        });
+        state.organizer = data;
+        showToast("整理目录已创建并保存", "success");
+        render();
+      },
+    });
   }
 
   async function runOrganizerAction(button) {
@@ -5052,6 +5100,13 @@ adult:
         "ai",
         "organizer-ai-error",
         "AI 增强配置已保存"
+      );
+    else if (form.id === "organizer-adult-meta-form")
+      await saveOrganizerForm(
+        form,
+        "adult_meta",
+        "organizer-adult-meta-error",
+        "小姐姐元数据 API 配置已保存"
       );
     else if (form.id === "password-form") await submitPassword(form);
     else if (form.id === "p115-qr-form") await submitP115Qr(form);

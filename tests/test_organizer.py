@@ -425,6 +425,87 @@ class OrganizerModuleTests(unittest.TestCase):
             organizer.DEFAULT_ORGANIZER_CONFIG["rename"]["adult_folder"],
         )
 
+    def test_adult_metadata_api_lookup_and_config(self) -> None:
+        parsed = organizer.parse_media_filename(
+            "SSIS-123.广告标题.1080p.WEB-DL.x264.mkv"
+        )
+        captured = {}
+
+        def fake_request_json(request, **kwargs):
+            captured["url"] = request.full_url
+            captured["auth"] = request.get_header("Authorization")
+            return {
+                "data": [
+                    {
+                        "id": "meta-1",
+                        "title": "API 返回的正式标题",
+                        "sku": "SSIS-123",
+                        "date": "2024-05-01",
+                        "site": {"name": "S1 NO.1 STYLE"},
+                        "performers": [{"name": "三上悠亚"}],
+                        "tags": [{"name": "剧情"}],
+                    }
+                ]
+            }
+
+        with patch.object(organizer, "_request_json", side_effect=fake_request_json):
+            result = organizer._adult_meta_lookup(
+                parsed,
+                {"api_url": "https://api.theporndb.net", "api_key": "token-1"},
+                "",
+            )
+        self.assertIn("q=SSIS-123", captured["url"])
+        self.assertEqual(captured["auth"], "Bearer token-1")
+        self.assertEqual(result["title"], "API 返回的正式标题")
+        self.assertEqual(result["studio"], "S1 NO.1 STYLE")
+        self.assertEqual(result["actress"], "三上悠亚")
+        self.assertEqual(result["year"], 2024)
+        self.assertEqual(result["genres"], ["剧情"])
+        with patch.object(organizer, "_request_json", return_value={"data": []}):
+            self.assertEqual(
+                organizer._adult_meta_lookup(
+                    parsed,
+                    {"api_url": "https://api.theporndb.net", "api_key": "token-1"},
+                    "",
+                ),
+                {},
+            )
+        saved = organizer.merge_organizer_config(
+            None,
+            {
+                "adult_meta": {
+                    "enabled": True,
+                    "api_url": "https://api.theporndb.net",
+                    "api_key": "token-1",
+                }
+            },
+        )
+        self.assertTrue(saved["adult_meta"]["enabled"])
+        self.assertEqual(saved["adult_meta"]["api_key"], "token-1")
+        with self.assertRaises(ValueError):
+            organizer.merge_organizer_config(
+                saved, {"adult_meta": {"enabled": True, "api_key": ""}}
+            )
+
+    def test_p115_get_id_path_unbound_workaround(self) -> None:
+        calls = []
+
+        def fake_get_id(client, id=-1, path="", ensure_file=None, refresh=False):
+            if isinstance(id, dict):
+                path = id["path"]
+            if str(path).startswith("/"):
+                raise UnboundLocalError(
+                    "cannot access local variable 'patht' where it is not associated with a value"
+                )
+            calls.append(("relative", path))
+            return 42
+
+        result = organizer._p115_get_id(
+            fake_get_id, object(), "/影视整理", ensure_file=False
+        )
+        self.assertEqual(result, 42)
+        self.assertEqual(calls, [("relative", "影视整理")])
+
     def test_ai_response_parsing(self) -> None:
         parsed = organizer.parse_media_filename("Unknown.Movie.mkv")
         response = {

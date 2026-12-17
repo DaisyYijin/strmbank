@@ -15,7 +15,7 @@ import urllib.parse
 import urllib.request
 
 from . import notifications
-from .cloud import SourceError, _p115_error, normalize_source_path
+from .cloud import SourceError, _p115_error, _p115_get_id, normalize_source_path
 from .generator import GenerationError, normalize_http_url
 
 
@@ -129,6 +129,11 @@ DEFAULT_ORGANIZER_CONFIG = {
         "api_key": "",
         "model": "",
     },
+    "adult_meta": {
+        "enabled": False,
+        "api_url": "https://api.theporndb.net",
+        "api_key": "",
+    },
 }
 
 SIDECAR_EXTENSIONS = {
@@ -174,6 +179,7 @@ TEMPLATE_VARIABLES = {
     "code": "小姐姐番号，例如 SSIS-123 / FC2-PPV-1234567",
     "studio": "番号前缀，例如 SSIS / FC2",
     "number": "番号数字部分",
+    "actress": "女优姓名（由小姐姐元数据 API 补全）",
     "original_name": "原文件名（不含扩展名）",
     "ext": "扩展名，含点",
 }
@@ -209,7 +215,7 @@ def load_organizer_config(raw: str | dict | None) -> dict:
             raw = None
     if not isinstance(raw, dict):
         return config
-    for section in ("directories", "rename", "category", "wash", "ai"):
+    for section in ("directories", "rename", "category", "wash", "ai", "adult_meta"):
         value = raw.get(section)
         if isinstance(value, dict):
             for key, item in value.items():
@@ -827,6 +833,30 @@ def merge_organizer_config(current: dict | None, payload: object) -> dict:
             section["enabled"] = _as_bool(update["enabled"], "AI 启用状态")
         if section["enabled"] and not section["model"]:
             raise ValueError("启用 AI 增强后请填写模型名称")
+    if "adult_meta" in payload:
+        update = payload["adult_meta"]
+        if not isinstance(update, dict):
+            raise ValueError("小姐姐元数据 API 配置格式有误")
+        section = config["adult_meta"]
+        if "enabled" in update:
+            section["enabled"] = _as_bool(update["enabled"], "启用小姐姐元数据 API")
+        for key, label, limit in (
+            ("api_url", "小姐姐元数据 API 地址", 500),
+            ("api_key", "ThePornDB Token", 512),
+        ):
+            if key in update:
+                section[key] = _clean_text(update[key], limit, label)
+        if section["api_url"]:
+            try:
+                section["api_url"] = normalize_http_url(
+                    section["api_url"], "小姐姐元数据 API 地址"
+                )
+            except GenerationError as exc:
+                raise ValueError(str(exc)) from exc
+        else:
+            section["api_url"] = DEFAULT_ORGANIZER_CONFIG["adult_meta"]["api_url"]
+        if section["enabled"] and not section["api_key"]:
+            raise ValueError("启用小姐姐元数据 API 后请填写 ThePornDB Token")
     return config
 
 
@@ -1239,6 +1269,7 @@ def _rename_values(metadata: dict) -> dict[str, Any]:
         "code": metadata.get("code") or "",
         "studio": metadata.get("studio") or "",
         "number": metadata.get("number") or "",
+        "actress": metadata.get("actress") or "",
         "original_name": metadata.get("original_name") or "",
         "ext": metadata.get("ext") or "",
         "en_title": metadata.get("en_title") or "",
@@ -1258,6 +1289,88 @@ def _request_json(
         )
     except notifications.NotificationError as exc:
         raise OrganizerError(str(exc)) from exc
+
+
+def _adult_code_compact(code: object) -> str:
+    return re.sub(r"[^A-Z0-9]+", "", _normalize_adult_code(str(code or "")))
+
+
+def _adult_meta_lookup(metadata: dict, config: dict, proxy: str) -> dict:
+    """Optional ThePornDB enrichment by normalized JAV code; failures fall back to filename."""
+    code = str(metadata.get("code") or "").strip()
+    api_key = str(config.get("api_key") or "").strip()
+    if not code or not api_key:
+        return {}
+    base = str(config.get("api_url") or "https://api.theporndb.net").strip().rstrip("/")
+    if not base:
+        base = "https://api.theporndb.net"
+    endpoint = base if base.endswith("/jav") else base + "/jav"
+    query = urllib.parse.urlencode({"q": code, "per_page": 5})
+    request = urllib.request.Request(
+        f"{endpoint}?{query}",
+        headers={
+            "Accept": "application/json",
+            "Authorization": f"Bearer {api_key}",
+            "User-Agent": "Strmbank",
+        },
+    )
+    try:
+        payload = _request_json(
+            request, proxy=proxy, label="小姐姐元数据接口", timeout=15
+        )
+    except Exception:  # noqa: BLE001 - optional metadata, filename result is retained
+        return {}
+    items = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(items, list):
+        return {}
+    target = _adult_code_compact(code)
+    chosen = None
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        for key in ("sku", "external_id", "title", "slug", "url"):
+            if target and target in _adult_code_compact(str(item.get(key) or "")):
+                chosen = item
+                break
+        if chosen:
+            break
+    if not chosen:
+        return {}
+    result: dict[str, Any] = {}
+    title = str(chosen.get("title") or "").strip()
+    if title:
+        result["title"] = title
+    date_text = str(chosen.get("date") or "").strip()
+    year_match = re.match(r"(\d{4})", date_text)
+    if year_match:
+        result["year"] = int(year_match.group(1))
+        result["release_date"] = date_text
+    site = chosen.get("site")
+    if isinstance(site, dict):
+        sitename = str(site.get("name") or site.get("short_name") or "").strip()
+        if sitename:
+            result["studio"] = sitename
+    performers = []
+    for performer in chosen.get("performers") or []:
+        if isinstance(performer, dict):
+            name = str(performer.get("name") or performer.get("full_name") or "").strip()
+            if name:
+                performers.append(name)
+    if performers:
+        result["performers"] = performers
+        result["actress"] = " ".join(performers)
+    tags = []
+    for tag in chosen.get("tags") or []:
+        if isinstance(tag, dict):
+            name = str(tag.get("name") or "").strip()
+            if name:
+                tags.append(name)
+    if tags:
+        result["genres"] = tags
+        result["tags"] = tags
+    if chosen.get("id") not in (None, ""):
+        result["adult_meta_id"] = str(chosen.get("id"))
+    return result
 
 
 def _tmdb_request(
@@ -1758,6 +1871,11 @@ def run_organizer(
     ai_config = config.get("ai") or {}
     tmdb_enabled = bool(str(settings.get("tmdb_api_key") or "").strip())
     genre_cache: dict[str, dict[int, str]] = {}
+    adult_meta_config = config.get("adult_meta") or {}
+    adult_meta_enabled = bool(
+        adult_meta_config.get("enabled") and adult_meta_config.get("api_key")
+    )
+    adult_meta_cache: dict[str, dict] = {}
     planned: dict[str, dict] = {}
     planned_versions: dict[tuple, list[dict]] = {}
     items: list[dict] = []
@@ -1865,6 +1983,16 @@ def run_organizer(
                             source_type = "tmdb"
             if is_adult:
                 source_type = "filename_code"
+            if is_adult and adult_meta_enabled:
+                api_cache_key = _normalize_adult_code(str(metadata.get("code") or ""))
+                if api_cache_key not in adult_meta_cache:
+                    adult_meta_cache[api_cache_key] = _adult_meta_lookup(
+                        metadata, adult_meta_config, proxy
+                    )
+                api_meta = adult_meta_cache.get(api_cache_key) or {}
+                if api_meta:
+                    metadata.update(api_meta)
+                    source_type = "adult_api"
             metadata["source_type"] = source_type
             if is_adult:
                 category = _select_category_yaml(metadata, adult_category_rules)
@@ -2109,7 +2237,11 @@ class P115OrganizerBackend:
         if normalized == "/":
             return 0
         try:
-            cid = int(self.get_id(self.client, path=normalized, ensure_file=False))
+            cid = int(
+                _p115_get_id(
+                    self.get_id, self.client, normalized, ensure_file=False
+                )
+            )
             if cid > 0:
                 return cid
         except Exception:
@@ -2122,8 +2254,11 @@ class P115OrganizerBackend:
             current_path += "/" + part
             try:
                 cid = int(
-                    self.get_id(
-                        self.client, path=current_path, ensure_file=False
+                    _p115_get_id(
+                        self.get_id,
+                        self.client,
+                        current_path,
+                        ensure_file=False,
                     )
                 )
             except Exception:
@@ -2136,9 +2271,10 @@ class P115OrganizerBackend:
             except Exception as exc:  # noqa: BLE001
                 try:
                     cid = int(
-                        self.get_id(
+                        _p115_get_id(
+                            self.get_id,
                             self.client,
-                            path=current_path,
+                            current_path,
                             ensure_file=False,
                             refresh=True,
                         )
@@ -2152,9 +2288,10 @@ class P115OrganizerBackend:
             if cid <= 0:
                 try:
                     cid = int(
-                        self.get_id(
+                        _p115_get_id(
+                            self.get_id,
                             self.client,
-                            path=current_path,
+                            current_path,
                             ensure_file=False,
                             refresh=True,
                         )
@@ -2400,6 +2537,11 @@ def run_p115_organizer(
     ai_config = config.get("ai") or {}
     tmdb_enabled = bool(str(settings.get("tmdb_api_key") or "").strip())
     genre_cache: dict[str, dict[int, str]] = {}
+    adult_meta_config = config.get("adult_meta") or {}
+    adult_meta_enabled = bool(
+        adult_meta_config.get("enabled") and adult_meta_config.get("api_key")
+    )
+    adult_meta_cache: dict[str, dict] = {}
     counts = {
         "scanned": 0,
         "moved": 0,
@@ -2573,6 +2715,16 @@ def run_p115_organizer(
                         source_type = "ai"
                 if is_adult:
                     source_type = "filename_code"
+                if is_adult and adult_meta_enabled:
+                    api_cache_key = _normalize_adult_code(str(metadata.get("code") or ""))
+                    if api_cache_key not in adult_meta_cache:
+                        adult_meta_cache[api_cache_key] = _adult_meta_lookup(
+                            metadata, adult_meta_config, proxy
+                        )
+                    api_meta = adult_meta_cache.get(api_cache_key) or {}
+                    if api_meta:
+                        metadata.update(api_meta)
+                        source_type = "adult_api"
                 metadata["source_type"] = source_type
                 if is_adult:
                     category = _select_category_yaml(metadata, adult_category_rules)
