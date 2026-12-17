@@ -286,6 +286,102 @@ class OrganizerModuleTests(unittest.TestCase):
         )
         self.assertEqual(selected_tv["mode"], "better")
 
+    def test_wash_priority_levels_scope_and_modes(self) -> None:
+        yaml_text = """电影1080P:
+  mode: replace
+  scope: group
+  media_type: movie
+  priority_level:
+    - resource_pix: "1080p"
+      resource_type: "BluRay"
+      resource_team: "WiKi"
+    - resource_pix: "1080p"
+电影2160P:
+  mode: replace
+  scope: group
+  media_type: movie
+  priority_level:
+    - resource_team: "WiKi"
+      resource_effect: "!DV"
+    - resource_pix: "2160p,4k"
+      resource_type: "BluRay"
+      resource_effect: "!DV"
+    - resource_pix: "1080p"
+电影兜底:
+  media_type: movie
+  mode: max_size
+"""
+        strategies = organizer.parse_wash_yaml(yaml_text)
+        self.assertEqual(strategies[0]["mode"], "replace")
+        self.assertEqual(strategies[0]["scope"], "group")
+        self.assertEqual(len(strategies[1]["priority_level"]), 3)
+        self.assertEqual(strategies[2]["mode"], "max_size")
+        self.assertTrue(
+            organizer._priority_condition_matches("2160p", "2160p,4k")
+        )
+        self.assertTrue(
+            organizer._priority_condition_matches("DV HDR", "!DV") is False
+        )
+        self.assertTrue(organizer._priority_condition_matches("HDR", "!DV"))
+        wiki = organizer.parse_media_filename(
+            "测试电影.2024.2160p.BluRay.H265.HDR-WiKi.mkv"
+        )
+        dv = organizer.parse_media_filename(
+            "测试电影.2024.2160p.BluRay.H265.DV.HDR-WiKi.mkv"
+        )
+        hd = organizer.parse_media_filename(
+            "测试电影.2024.1080p.BluRay.H265.mkv"
+        )
+        self.assertEqual(strategies[1]["priority_level"][0]["resource_effect"], "!DV")
+        self.assertEqual(organizer._wash_priority_rank(strategies[1], wiki), 3)
+        self.assertEqual(organizer._wash_priority_rank(strategies[1], dv), 0)
+        self.assertEqual(
+            organizer._select_wash_strategy(strategies, wiki, "电影/未分类")["name"],
+            "电影2160P",
+        )
+        self.assertEqual(
+            organizer._select_wash_strategy(strategies, hd, "电影/未分类")["name"],
+            "电影1080P",
+        )
+        self.assertEqual(organizer._wash_group_key(wiki), "2160")
+        self.assertEqual(organizer._wash_group_key(hd), "1080")
+        max_wash = strategies[2]
+        self.assertEqual(
+            organizer._decide_wash(
+                0, 0, 200, 100, max_wash, new_rank=1, old_rank=1
+            ),
+            "replace",
+        )
+        self.assertEqual(
+            organizer._decide_wash(
+                0, 0, 50, 100, max_wash, new_rank=1, old_rank=1
+            ),
+            "skip",
+        )
+        min_wash = {**max_wash, "mode": "min_size"}
+        self.assertEqual(
+            organizer._decide_wash(
+                0, 0, 50, 100, min_wash, new_rank=1, old_rank=1
+            ),
+            "replace",
+        )
+        self.assertEqual(
+            organizer._decide_wash(
+                0, 0, 50, 100, strategies[1], new_rank=3, old_rank=1
+            ),
+            "replace",
+        )
+        self.assertEqual(
+            organizer._decide_wash(
+                0, 0, 50, 100, strategies[1], new_rank=1, old_rank=3
+            ),
+            "skip",
+        )
+        coexist = {**max_wash, "mode": "coexist"}
+        self.assertEqual(
+            organizer._decide_wash(0, 0, 1, 1, coexist), "coexist"
+        )
+
     def test_yaml_config_validation(self) -> None:
         config = organizer.merge_organizer_config(
             None,
@@ -820,6 +916,85 @@ class OrganizerRunTests(unittest.TestCase):
         ai.assert_not_called()
         self.assertEqual(result["items"][0]["source_type"], "tmdb")
 
+    def test_sha1_duplicate_moves_to_existing_before_recognition(self) -> None:
+        old = self.target / "电影" / "已有目录" / "任意旧文件名.mkv"
+        old.parent.mkdir(parents=True)
+        old.write_bytes(b"same-content" * 20)
+        incoming = self.source / "完全不同的名字.mkv"
+        incoming.write_bytes(b"same-content" * 20)
+        result = organizer.run_organizer(
+            self.config, settings=self.settings, dry_run=False
+        )
+        self.assertEqual(result["existing_sha1"], 1)
+        self.assertEqual(result["moved"], 0)
+        self.assertEqual(result["unrecognized"], 0)
+        self.assertTrue(old.exists())
+        self.assertFalse(incoming.exists())
+        self.assertTrue((self.existing / incoming.name).exists())
+        self.assertEqual(result["items"][0]["action"], "existing")
+
+    def test_wash_priority_outweighs_resolution(self) -> None:
+        old = (
+            self.target
+            / "电影"
+            / "未分类"
+            / "测试电影.2020"
+            / "测试电影 (2020) 1080p WEB-DL-WiKi.mkv"
+        )
+        old.parent.mkdir(parents=True)
+        old.write_bytes(b"old" * 20)
+        incoming = self.source / "测试电影.2020.2160p.BluRay.mkv"
+        incoming.write_bytes(b"new" * 100)
+        self.config["wash"]["yaml"] = """电影优先级:
+  mode: replace
+  media_type: movie
+  priority_level:
+    - resource_team: "WiKi"
+    - resource_pix: "2160p"
+"""
+        result = organizer.run_organizer(
+            self.config, settings=self.settings, dry_run=False
+        )
+        self.assertEqual(result["kept_existing"], 1)
+        self.assertTrue(old.exists())
+        self.assertFalse(incoming.exists())
+
+    def test_wash_group_scope_keeps_different_resolutions(self) -> None:
+        old = (
+            self.target
+            / "电影"
+            / "未分类"
+            / "测试电影.2020"
+            / "测试电影 (2020) 2160p BluRay.mkv"
+        )
+        old.parent.mkdir(parents=True)
+        old.write_bytes(b"old" * 20)
+        incoming = self.source / "测试电影.2020.1080p.BluRay.mkv"
+        incoming.write_bytes(b"new" * 100)
+        self.config["wash"]["yaml"] = """电影分组:
+  mode: replace
+  media_type: movie
+  scope: group
+  priority_level:
+    - resource_pix: "2160p"
+    - resource_pix: "1080p"
+"""
+        result = organizer.run_organizer(
+            self.config, settings=self.settings, dry_run=False
+        )
+        self.assertEqual(result["moved"], 1)
+        self.assertEqual(result["replaced"], 0)
+        self.assertTrue(old.exists())
+        self.assertTrue(
+            (
+                self.target
+                / "电影"
+                / "未分类"
+                / "测试电影.2020"
+                / "测试电影.2020.BluRay.1080p.mkv"
+            ).exists()
+        )
+
     def test_dry_run_and_actual_move_with_sidecars(self) -> None:
         movie = self.source / "钢铁侠.2008.1080p.BluRay.x264-TnT.mkv"
         subtitle = self.source / "钢铁侠.2008.1080p.BluRay.x264-TnT.srt"
@@ -1140,6 +1315,7 @@ class FakeP115OrganizerBackend:
                 "path": item["path"],
                 "size": item.get("size", 0),
                 "pickcode": item.get("pickcode", ""),
+                "sha1": item.get("sha1", ""),
             }
             for item in files
         }
@@ -1278,6 +1454,93 @@ class P115OrganizerTests(unittest.TestCase):
         )
         self.assertEqual(backend.files["4"]["path"], "/redundant/S01E01.mkv")
         self.assertEqual(backend.files["5"]["path"], "/redundant/广告.url")
+
+    def test_cloud_sha1_duplicate_uses_sync_records(self) -> None:
+        backend = FakeP115OrganizerBackend(
+            ["/waiting", "/library", "/existing", "/redundant"],
+            [
+                {
+                    "id": "1",
+                    "name": "完全不认识的广告名.mkv",
+                    "path": "/waiting/完全不认识的广告名.mkv",
+                    "pickcode": "newpick",
+                    "size": 100,
+                    "sha1": "ABCDEF123456",
+                }
+            ],
+        )
+        config = organizer.load_organizer_config(None)
+        apply_legacy_movie_rename(config)
+        config["category"]["yaml"] = "movie:\n  未分类:\n"
+        config["directories"].update(
+            {
+                "storage": "p115",
+                "source_dirs": ["/waiting"],
+                "existing_dir": "/existing",
+                "redundant_dir": "/redundant",
+                "strm_enabled": False,
+            }
+        )
+        result = organizer.run_p115_organizer(
+            config,
+            settings={"tmdb_api_key": ""},
+            cookies="fake-cookie",
+            library_root="/library",
+            dry_run=False,
+            backend=backend,
+            synced_sha1={"abcdef123456"},
+        )
+        self.assertEqual(result["existing_sha1"], 1)
+        self.assertEqual(result["moved"], 0)
+        self.assertEqual(result["unrecognized"], 0)
+        self.assertEqual(
+            backend.files["1"]["path"],
+            "/existing/完全不认识的广告名.mkv",
+        )
+        self.assertEqual(result["items"][0]["action"], "existing")
+
+    def test_cloud_tv_sync_record_duplicate_moves_to_existing(self) -> None:
+        backend = FakeP115OrganizerBackend(
+            ["/waiting", "/library", "/existing", "/redundant"],
+            [
+                {
+                    "id": "1",
+                    "name": "某剧.S01E01.1080p.WEB-DL.mkv",
+                    "path": "/waiting/某剧.S01E01.1080p.WEB-DL.mkv",
+                    "pickcode": "newep",
+                    "size": 100,
+                }
+            ],
+        )
+        config = organizer.load_organizer_config(None)
+        apply_legacy_movie_rename(config)
+        config["category"]["yaml"] = "movie:\n  未分类:\ntv:\n  未分类:\n"
+        config["directories"].update(
+            {
+                "storage": "p115",
+                "source_dirs": ["/waiting"],
+                "existing_dir": "/existing",
+                "redundant_dir": "/redundant",
+                "strm_enabled": False,
+            }
+        )
+        result = organizer.run_p115_organizer(
+            config,
+            settings={"tmdb_api_key": ""},
+            cookies="fake-cookie",
+            library_root="/library",
+            dry_run=False,
+            backend=backend,
+            synced_output_rels={
+                "电视剧/未分类/某剧/Season 1/某剧.S01E01.1080p.WEB-DL.mkv"
+            },
+        )
+        self.assertEqual(result["existing_synced"], 1)
+        self.assertEqual(result["moved"], 0)
+        self.assertEqual(
+            backend.files["1"]["path"],
+            "/existing/某剧.S01E01.1080p.WEB-DL.mkv",
+        )
 
     def test_cloud_replace_moves_old_version_to_existing_dir(self) -> None:
         backend = FakeP115OrganizerBackend(

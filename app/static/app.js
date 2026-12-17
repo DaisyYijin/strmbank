@@ -2284,44 +2284,28 @@
       </div>`;
     } else if (rule === "wash") {
       title = "洗版策略 YAML 说明";
-      subtitle = "策略匹配、字段含义与示例";
+      subtitle = "策略匹配、优先级规则与示例";
       body = `<div class="rule-doc">
-        <section><h3>YAML 示例</h3><pre><code>小姐姐高清优先:
-  media_type: adult
+        <section><h3>优先级 YAML 示例</h3><pre><code>电影洗版策略:
   mode: replace
-  prefer:
-    max_pix: max
-    dv: prefer
-    size: small
-  old_version_target: existing
-
-电影1080p优先:
+  scope: all
   media_type: movie
-  category: 电影/动画电影
-  mode: replace
-  prefer:
-    max_pix: 1080p
-    size: small
-  old_version_target: existing
+  # category: 华语电影,动画电影
+  priority_level:
+    - resource_team: "WiKi"
+      resource_effect: "!DV"
+    - resource_pix: "2160p,4k"
+      resource_type: "BluRay"
+      resource_effect: "!DV"
+    - resource_pix: "1080p"
 
-默认洗版:
-  mode: replace
-  prefer:
-    max_pix: max
-    dv: prefer
-    size: small
-  old_version_target: existing</code></pre><p>顶层可以写多个带名字的策略，按从上到下顺序匹配；也可以写一条只包含 mode / prefer 的默认策略。media_type 支持 movie、tv 或 adult（小姐姐）；category 可用逗号写多个分类；省略 media_type 和 category 表示适用于全部。</p></section>
-        <section><h3>mode 字段</h3><ul><li><code>replace</code> / <code>better</code>：比较画质，新版更好才替换。</li><li><code>always</code>：总是用新版替换旧版。</li><li><code>coexist</code>：两份都保留，新版存入旧版去向目录。</li><li><code>skip</code>：总是保留旧版，新版存入旧版去向目录。</li></ul></section>
-        <section><h3>prefer 字段</h3><ul><li><code>max_pix</code>：<code>max</code> 表示分辨率越高越好；<code>1080p</code> 表示最高 1080p，4K 排在后面。</li><li><code>dv</code>：<code>prefer</code> 优先杜比视界，<code>any</code> 不比较，<code>avoid</code> 避开杜比视界。</li><li><code>size</code>：主要画质和片源相同时，<code>small</code> 优先小体积，<code>large</code> 优先大体积，<code>any</code> 不看体积并保留旧版。</li></ul></section>
-        <section><h3>其他字段</h3><ul><li><code>old_version_target</code>：<code>existing</code> 移到存在目录，<code>redundant</code> 移到冗余目录。</li><li>画质比较顺序：分辨率 → 片源 → DV → 同画质时体积；片源顺序为 REMUX &gt; BluRay &gt; WEB-DL &gt; WEBRip &gt; HDTV / DVDRip &gt; CAM。</li><li>同片或同集按全量同步媒体库中的文件名识别：电影按片名 + 年份，剧集按片名 + 季集匹配。</li></ul></section>
-        <section><h3>小姐姐洗版方案</h3><p>默认内置一条 <code>media_type: adult</code> 的策略。小姐姐不通过 TMDB 识别，而是按文件名番号判重：<code>SSIS-123</code>、<code>ssis-001</code> 会归一为同一个番号，番号相同才进入洗版比较；分辨率、片源、DV、编码和体积从文件名中的 <code>1080p</code>、<code>WEB-DL</code>、<code>x264</code> 等信息解析。</p><pre><code>小姐姐高清优先:
-  media_type: adult
-  mode: replace
-  prefer:
-    max_pix: max
-    dv: prefer
-    size: small
-  old_version_target: existing</code></pre><p>这个方案默认保留清晰度更高、片源更好的版本；画质相同时优先体积较小的版本；被替换的旧版和被挡下的新版进入存在目录。</p></section>
+电影兜底策略:
+  media_type: movie
+  mode: max_size</code></pre><p>顶层可以写多个带名字的策略。priority_level 从上到下匹配，上面的规则优先级最高；同一行多个字段需要同时满足。字段值支持逗号表示任意一个满足，前缀 <code>!</code> 表示排除。可用字段包括 <code>resource_pix</code>、<code>resource_type</code>、<code>resource_effect</code>、<code>resource_team</code>、<code>video_encode</code>、<code>audio_encode</code>、<code>fps</code>、<code>year</code> 等所有重命名变量。</p></section>
+        <section><h3>mode 字段</h3><ul><li><code>replace</code>：有 priority_level 时按优先级洗版，优先级更高才替换；优先级相同默认保留旧版，可用 <code>prefer.size</code> 决定同优先级时的体积取向。</li><li><code>max_size</code>：先比较优先级，优先级相同时保留体积更大的版本。</li><li><code>min_size</code>：先比较优先级，优先级相同时保留体积更小的版本。</li><li><code>coexist</code>：多版本共存，新版本和旧版本都保留在媒体库。</li><li><code>skip</code>：只要存在同片或同集，新版本移入落选目录。</li><li>旧版兼容：<code>better</code> / <code>replace</code>（无 priority_level）使用内置画质评分；<code>always</code> 总是替换。</li></ul></section>
+        <section><h3>scope 与分类</h3><ul><li><code>scope: all</code>：同片/同集的所有版本参与比较，默认值。</li><li><code>scope: group</code>：按分辨率档位分组洗版，例如 2160p 和 1080p 各保留一个最优版本；不同档位互不替换。</li><li><code>media_type</code> 支持 movie、tv、adult（小姐姐），省略即匹配全部；<code>category</code> 可用逗号写多个二级分类名。</li></ul></section>
+        <section><h3>其他字段与兼容</h3><ul><li><code>prefer.max_pix</code>、<code>prefer.dv</code>、<code>prefer.size</code>、<code>old_version_target</code> 继续支持；<code>old_version_target</code> 控制被替换或跳过的版本移入 <code>existing</code> 存在目录或 <code>redundant</code> 冗余目录。</li><li>多策略时，优先选择 priority_level 能匹配当前视频的策略，其次选择没有 priority_level 的兜底策略。</li><li>同片或同集按媒体库中的实际文件名识别：电影按片名 + 年份，剧集按片名 + 季集，小姐姐按番号。</li></ul></section>
+        <section><h3>小姐姐洗版方案</h3><p>默认内置一条 <code>media_type: adult</code> 的策略，按番号判重，继续使用画质评分；也可以给小姐姐策略添加 priority_level 和 scope: group。</p></section>
       </div>`;
     } else {
       title = "二级分类 YAML 说明";
@@ -2576,9 +2560,9 @@ adult:
           <div class="field">
             <label for="organizer-wash-yaml">洗版策略（YAML）</label>
             <textarea id="organizer-wash-yaml" class="yaml-editor" name="yaml" rows="18" spellcheck="false">${esc(wash.yaml || data.defaults?.wash_yaml || "")}</textarea>
-            <span class="help">支持 <code>mode</code>：<code>replace</code> / <code>better</code>（比较画质）、<code>always</code>、<code>coexist</code>、<code>skip</code>；<code>prefer.max_pix</code>：<code>max</code> 或 <code>1080p</code>；<code>prefer.dv</code>：<code>prefer</code> / <code>any</code> / <code>avoid</code>；<code>prefer.size</code>：<code>small</code> / <code>large</code> / <code>any</code>；<code>old_version_target</code>：<code>existing</code> 或 <code>redundant</code>。可用 <code>media_type</code>（<code>movie</code> / <code>tv</code> / <code>adult</code>）和 <code>category</code> 限定策略，按从上到下匹配第一条。默认已包含「小姐姐高清优先」策略。</span>
+            <span class="help">支持 <code>mode</code>：<code>replace</code>（按 <code>priority_level</code> 优先级洗版）、<code>max_size</code>、<code>min_size</code>、<code>coexist</code>、<code>skip</code>；旧版 <code>better</code>、<code>always</code> 与 <code>prefer</code> 字段继续兼容。<code>priority_level</code> 从上到下匹配，同一行字段同时满足，字段值支持逗号 OR 与 <code>!</code> 排除，可使用所有重命名变量；<code>scope</code> 支持 <code>all</code> 或 <code>group</code>，<code>group</code> 按分辨率档位分组洗版。可用 <code>media_type</code> 和 <code>category</code> 限定策略。默认已包含「小姐姐高清优先」策略。</span>
           </div>
-          <div class="inline-note">${icon("info", 15)}<span>没有写 <code>mode</code> 时默认按 <code>replace</code> 比较替换；最后建议保留一条不限定媒体类型和分类的兜底策略。旧版和被挡下的新版按 <code>old_version_target</code> 移入存在目录或冗余目录。</span></div>
+          <div class="inline-note">${icon("info", 15)}<span>没有写 <code>mode</code> 时默认按 <code>replace</code> 处理；最后建议保留一条不限定媒体类型和分类的兜底策略，例如 <code>mode: max_size</code>。旧版和被挡下的新版按 <code>old_version_target</code> 移入存在目录或冗余目录；<code>coexist</code> 会把多版本都保留在媒体库。</span></div>
           <div class="form-error" id="organizer-wash-error" role="alert" hidden></div>
           <div class="form-actions">
             <button class="btn btn-secondary" type="button" data-action="reset-organizer-yaml" data-kind="wash">恢复默认</button>

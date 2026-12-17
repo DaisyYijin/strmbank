@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import logging
 import os
 import posixpath
@@ -189,6 +190,37 @@ TEMPLATE_VARIABLES = {
     "actress": "女优姓名（由小姐姐元数据 API 补全）",
     "original_name": "原文件名（不含扩展名）",
     "ext": "扩展名，含点",
+}
+
+RENAME_VARIABLE_NAMES = {
+    "title",
+    "first_letter",
+    "year",
+    "season",
+    "episode",
+    "season_num",
+    "season_episode",
+    "resolution",
+    "resource_pix",
+    "source",
+    "resource_type",
+    "codec",
+    "video_encode",
+    "audio_encode",
+    "group",
+    "resource_source",
+    "resource_team",
+    "resource_effect",
+    "resource_version",
+    "fps",
+    "tmdb_id",
+    "code",
+    "studio",
+    "number",
+    "actress",
+    "original_name",
+    "ext",
+    "en_title",
 }
 
 def _load_yaml_module():
@@ -635,6 +667,39 @@ def _select_category_yaml(item: dict, rules: list[dict]) -> str:
     )
 
 
+def _parse_wash_priority_levels(name: str, raw: object) -> list[dict[str, str]]:
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise ValueError(f"洗版策略「{name}」的 priority_level 需为 YAML 列表")
+    levels: list[dict[str, str]] = []
+    for index, item in enumerate(raw, start=1):
+        if not isinstance(item, dict) or not item:
+            raise ValueError(
+                f"洗版策略「{name}」的第 {index} 条 priority_level 需为非空映射"
+            )
+        rule: dict[str, str] = {}
+        for field, condition in item.items():
+            key = str(field).strip()
+            if key not in RENAME_VARIABLE_NAMES:
+                raise ValueError(
+                    f"洗版策略「{name}」的 priority_level 变量名有误：{key}"
+                )
+            if isinstance(condition, (list, tuple)):
+                condition_text = ",".join(
+                    str(value).strip() for value in condition if str(value).strip()
+                )
+            else:
+                condition_text = str(condition if condition is not None else "").strip()
+            if not condition_text:
+                raise ValueError(
+                    f"洗版策略「{name}」的 priority_level 字段需填写非空条件：{key}"
+                )
+            rule[key] = condition_text
+        levels.append(rule)
+    return levels
+
+
 def _legacy_wash_strategy(wash: dict) -> dict:
     return {
         "name": "默认洗版",
@@ -645,6 +710,8 @@ def _legacy_wash_strategy(wash: dict) -> dict:
         "prefer_dv": "prefer",
         "tie_size": str(wash.get("tie_size") or "any"),
         "loser_dir": "existing",
+        "scope": "all",
+        "priority_level": [],
     }
 
 
@@ -684,8 +751,12 @@ def parse_wash_yaml(text: object) -> list[dict]:
     for name, raw_body in raw:
         if not isinstance(raw_body, dict):
             raise ValueError(f"洗版策略「{name}」需为 YAML 映射")
-        if raw_body.get("priority_level"):
-            raise ValueError("洗版 YAML 当前支持 mode / prefer / old_version_target，priority_level 规则暂未启用")
+        priority_levels = _parse_wash_priority_levels(
+            name, raw_body.get("priority_level")
+        )
+        scope = str(raw_body.get("scope") or "all").strip().lower()
+        if scope not in {"all", "group"}:
+            raise ValueError(f"洗版策略「{name}」的 scope 只支持 all 或 group")
         mode_value = str(raw_body.get("mode") or "replace").strip().lower()
         mode_map = {
             "better": "better",
@@ -693,9 +764,16 @@ def parse_wash_yaml(text: object) -> list[dict]:
             "always": "always",
             "coexist": "coexist",
             "skip": "skip",
+            "max_size": "max_size",
+            "min_size": "min_size",
         }
         if mode_value not in mode_map:
             raise ValueError(f"洗版策略「{name}」的 mode 有误：{mode_value}")
+        mapped_mode = (
+            "replace"
+            if mode_value == "replace" and priority_levels
+            else ("better" if mode_value == "replace" else mode_map[mode_value])
+        )
         media_type = str(raw_body.get("media_type") or "").strip().lower()
         if media_type in {"all", "全部"}:
             media_type = ""
@@ -730,13 +808,15 @@ def parse_wash_yaml(text: object) -> list[dict]:
         strategies.append(
             {
                 "name": name,
-                "mode": mode_map[mode_value],
+                "mode": mapped_mode,
                 "media_type": media_type,
                 "categories": categories,
                 "prefer_resolution": prefer_resolution,
                 "prefer_dv": prefer_dv,
                 "tie_size": tie_size or "any",
                 "loser_dir": loser_dir,
+                "scope": scope,
+                "priority_level": priority_levels,
             }
         )
     if not strategies:
@@ -744,11 +824,95 @@ def parse_wash_yaml(text: object) -> list[dict]:
     return strategies
 
 
+def _priority_token_matches(actual: object, token: str) -> bool:
+    token_value = token.strip().lower()
+    actual_value = str(actual or "").strip().lower()
+    if not token_value or not actual_value:
+        return False
+    aliases = {
+        "4k": "2160p",
+        "2160": "2160p",
+        "1080": "1080p",
+        "720": "720p",
+        "480": "480p",
+        "blu-ray": "bluray",
+        "webdl": "web-dl",
+    }
+    token_value = aliases.get(token_value, token_value)
+    actual_value = actual_value.replace("blu-ray", "bluray").replace("webdl", "web-dl")
+    return token_value in actual_value
+
+
+def _priority_condition_matches(actual: object, condition: str) -> bool:
+    positives: list[str] = []
+    negatives: list[str] = []
+    for raw_token in str(condition or "").split(","):
+        token = raw_token.strip()
+        if not token:
+            continue
+        if token.startswith("!"):
+            negative = token[1:].strip()
+            if negative:
+                negatives.append(negative)
+        else:
+            positives.append(token)
+    if any(_priority_token_matches(actual, token) for token in negatives):
+        return False
+    if positives and not any(
+        _priority_token_matches(actual, token) for token in positives
+    ):
+        return False
+    return bool(positives or negatives)
+
+
+def _priority_rule_matches(rule: dict[str, str], values: dict[str, Any]) -> bool:
+    return all(
+        _priority_condition_matches(values.get(field), condition)
+        for field, condition in rule.items()
+    )
+
+
+def _wash_priority_rank(wash: dict, metadata: dict) -> int:
+    levels = wash.get("priority_level") or []
+    if not levels:
+        return 0
+    values = _rename_values(metadata)
+    total = len(levels)
+    for index, rule in enumerate(levels):
+        if _priority_rule_matches(rule, values):
+            return total - index
+    return 0
+
+
+def _wash_group_key(metadata: dict) -> str:
+    values = _rename_values(metadata)
+    return str(values.get("resolution") or "unknown").strip().lower() or "unknown"
+
+
+def _wash_candidate_key(filename: str, size: int, wash: dict) -> tuple:
+    metadata = parse_media_filename(filename)
+    rank = _wash_priority_rank(wash, metadata)
+    score, _ = _quality_score(filename, wash)
+    mode = wash.get("mode") or "better"
+    if wash.get("priority_level"):
+        if mode == "min_size":
+            return (rank, -int(size), score)
+        if mode == "max_size":
+            return (rank, int(size), score)
+        return (rank, score, int(size))
+    if mode == "min_size":
+        return (0, -int(size), score)
+    if mode == "max_size":
+        return (0, int(size), score)
+    return (score, int(size), 0)
+
+
 def _select_wash_strategy(
     strategies: list[dict], metadata: dict, category: str
 ) -> dict:
     media_type = metadata.get("media_type") or "movie"
     segments = {part.strip() for part in str(category or "").split("/") if part.strip()}
+    eligible: list[dict] = []
     for strategy in strategies:
         if strategy.get("media_type") and strategy["media_type"] != media_type:
             continue
@@ -760,7 +924,15 @@ def _select_wash_strategy(
             for item in wanted
         ):
             continue
-        return strategy
+        eligible.append(strategy)
+    for strategy in eligible:
+        if strategy.get("priority_level") and _wash_priority_rank(strategy, metadata) > 0:
+            return strategy
+    for strategy in eligible:
+        if not strategy.get("priority_level"):
+            return strategy
+    if eligible:
+        return eligible[0]
     for strategy in reversed(strategies):
         if not strategy.get("media_type") and not strategy.get("categories"):
             return strategy
@@ -1867,6 +2039,9 @@ def _decide_wash(
     new_size: int,
     old_size: int,
     wash: dict,
+    *,
+    new_rank: int | None = None,
+    old_rank: int | None = None,
 ) -> str:
     mode = wash.get("mode") or "better"
     if mode == "always":
@@ -1875,6 +2050,23 @@ def _decide_wash(
         return "skip"
     if mode == "coexist":
         return "coexist"
+    if wash.get("priority_level") or mode in {"max_size", "min_size"}:
+        new_priority = int(new_rank or 0)
+        old_priority = int(old_rank or 0)
+        if new_priority > old_priority:
+            return "replace"
+        if new_priority < old_priority:
+            return "skip"
+        if mode == "max_size":
+            return "replace" if new_size > old_size else "skip"
+        if mode == "min_size":
+            return "replace" if new_size < old_size else "skip"
+        preference = wash.get("tie_size") or "any"
+        if preference == "small":
+            return "replace" if new_size < old_size else "skip"
+        if preference == "large":
+            return "replace" if new_size > old_size else "skip"
+        return "skip"
     if new_score > old_score:
         return "replace"
     if new_score < old_score:
@@ -1913,6 +2105,17 @@ def _unique_path(path: Path) -> Path:
         if not candidate.exists():
             return candidate
     raise OrganizerError("目标名称冲突过多")
+
+
+def _file_sha1(path: Path) -> str:
+    digest = hashlib.sha1()
+    with path.open("rb") as handle:
+        while True:
+            chunk = handle.read(1024 * 1024)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def _relative_target(path: Path, root: Path) -> Path:
@@ -2079,6 +2282,7 @@ def run_organizer(
         "kept_existing": 0,
         "coexisting": 0,
         "unrecognized": 0,
+        "existing_sha1": 0,
         "failed": 0,
         "strm_created": 0,
         "strm_updated": 0,
@@ -2142,8 +2346,37 @@ def run_organizer(
             counts["strm_failed"] += 1
             return ""
 
+    known_sha1: set[str] = set()
+    if target_root.exists():
+        for existing_path in target_root.rglob("*"):
+            if (
+                existing_path.is_file()
+                and existing_path.suffix.lower() in extensions
+            ):
+                try:
+                    known_sha1.add(_file_sha1(existing_path))
+                except OSError:
+                    continue
+
     for video in video_files:
         try:
+            video_sha1 = _file_sha1(video) if known_sha1 else ""
+            if video_sha1 and video_sha1 in known_sha1:
+                counts["existing_sha1"] += 1
+                sidecars = _sidecars_for(
+                    video, [p for p in video.parent.iterdir() if p.is_file()]
+                )
+                destination = _unique_path(existing_root / video.name)
+                if not dry_run:
+                    _move_media(video, destination, sidecars)
+                add_item(
+                    video,
+                    destination,
+                    "existing",
+                    {"title": video.stem, "original_name": video.name},
+                    "SHA1 已存在于媒体库",
+                )
+                continue
             parsed = parse_media_filename(video.name)
             metadata = dict(parsed)
             source_type = "filename"
@@ -2228,6 +2461,8 @@ def run_organizer(
             target = _safe_target(target_root, category, folder, filename)
             sidecars = _sidecars_for(video, [p for p in video.parent.iterdir() if p.is_file()])
             new_score, _ = _quality_score(video.name, wash)
+            new_rank = _wash_priority_rank(wash, metadata)
+            new_group = _wash_group_key(metadata)
             new_size = video.stat().st_size
             identity = _media_identity(metadata)
             loser_root = (
@@ -2258,32 +2493,66 @@ def run_organizer(
                 for planned_info in planned_versions.get(identity, []):
                     if planned_info.get("name") not in existing_names:
                         candidates.append(planned_info)
+            if wash.get("scope") == "group":
+                candidates = [
+                    candidate
+                    for candidate in candidates
+                    if _wash_group_key(
+                        parse_media_filename(str(candidate.get("name") or ""))
+                    )
+                    == new_group
+                ]
             old_info: dict | None = None
             if candidates:
                 scored = []
                 for candidate in candidates:
-                    score, _ = _quality_score(str(candidate.get("name") or ""), wash)
                     scored.append(
-                        (score, int(candidate.get("size") or 0), candidate)
+                        (
+                            _wash_candidate_key(
+                                str(candidate.get("name") or ""),
+                                int(candidate.get("size") or 0),
+                                wash,
+                            ),
+                            candidate,
+                        )
                     )
-                old_info = max(scored, key=lambda value: (value[0], value[1]))[2]
+                old_info = max(scored, key=lambda value: value[0])[1]
             elif target.exists() or (dry_run and str(target) in planned):
-                if target.exists():
-                    old_info = {
-                        "path": str(target),
-                        "name": target.name,
-                        "size": target.stat().st_size if target.is_file() else 0,
-                    }
+                target_group = (
+                    _wash_group_key(parse_media_filename(target.name))
+                    if target.exists()
+                    else new_group
+                )
+                if wash.get("scope") != "group" or target_group == new_group:
+                    if target.exists():
+                        old_info = {
+                            "path": str(target),
+                            "name": target.name,
+                            "size": target.stat().st_size if target.is_file() else 0,
+                        }
+                    else:
+                        old_info = planned[str(target)]
                 else:
-                    old_info = planned[str(target)]
+                    old_info = None
             if old_info is not None:
                 old_name = str(old_info.get("name") or target.name)
                 old_size = int(old_info.get("size") or 0)
                 old_score, _ = _quality_score(old_name, wash)
+                old_rank = _wash_priority_rank(
+                    wash, parse_media_filename(old_name)
+                )
                 old_path = (
                     Path(str(old_info["path"])) if old_info.get("path") else None
                 )
-                decision = _decide_wash(new_score, old_score, new_size, old_size, wash)
+                decision = _decide_wash(
+                    new_score,
+                    old_score,
+                    new_size,
+                    old_size,
+                    wash,
+                    new_rank=new_rank,
+                    old_rank=old_rank,
+                )
                 if decision == "skip":
                     counts["kept_existing"] += 1
                     if dry_run:
@@ -2342,6 +2611,16 @@ def run_organizer(
                     )
                 add_item(video, target, action, metadata, "用画质更好的新版替换旧版")
                 continue
+            if target.exists() or str(target) in planned:
+                if dry_run:
+                    candidate = _unique_path(target)
+                    while str(candidate) in planned:
+                        candidate = candidate.with_name(
+                            f"{candidate.stem} [2]{candidate.suffix}"
+                        )
+                    target = candidate
+                else:
+                    target = _unique_path(target)
             counts["moved"] += 1
             action = "would_move" if dry_run else "move"
             planned[str(target)] = {"name": target.name, "size": new_size}
@@ -2736,6 +3015,8 @@ def run_p115_organizer(
     dry_run: bool = True,
     proxy: str = "",
     backend: P115OrganizerBackend | None = None,
+    synced_sha1: set[str] | None = None,
+    synced_output_rels: set[str] | None = None,
 ) -> dict:
     """Organize files in 115 cloud directories and place duplicates into existing_dir."""
     started_at = datetime.now(timezone.utc).isoformat()
@@ -2801,6 +3082,24 @@ def run_p115_organizer(
         library_by_identity.setdefault(identity, []).append(entry)
     existing_used = {entry["rel_path"] for entry in existing_entries}
     redundant_used = {entry["rel_path"] for entry in redundant_entries}
+    known_sha1 = {
+        str(value).strip().lower()
+        for value in (synced_sha1 or set())
+        if str(value).strip()
+    }
+    for source_entries in (library_entries, existing_entries, redundant_entries):
+        for entry in source_entries:
+            value = str(entry.get("sha1") or "").strip().lower()
+            if value:
+                known_sha1.add(value)
+    synced_tv_identities: set[tuple] = set()
+    for rel in synced_output_rels or set():
+        name = PurePosixPath(str(rel)).name
+        if PurePosixPath(name).suffix.lower() not in extensions:
+            continue
+        synced_parsed = parse_media_filename(name)
+        if synced_parsed.get("media_type") == "tv":
+            synced_tv_identities.add(_media_identity(synced_parsed))
     category_config = config.get("category") or {}
     category_yaml_text = str(category_config.get("yaml") or "").strip()
     category_yaml_rules = (
@@ -2839,6 +3138,8 @@ def run_p115_organizer(
         "kept_existing": 0,
         "coexisting": 0,
         "unrecognized": 0,
+        "existing_sha1": 0,
+        "existing_synced": 0,
         "failed": 0,
     }
     items: list[dict] = []
@@ -2971,6 +3272,20 @@ def run_p115_organizer(
             counts["scanned"] += 1
             sidecars = _cloud_sidecars(entry, waiting_entries)
             try:
+                entry_sha1 = str(entry.get("sha1") or "").strip().lower()
+                if entry_sha1 and entry_sha1 in known_sha1:
+                    counts["existing_sha1"] += 1
+                    rel = unique_rel(entry["rel_path"], existing_used)
+                    dest = move_group(entry, sidecars, existing_root, rel)
+                    existing_used.add(rel)
+                    add_item(
+                        entry,
+                        dest,
+                        "existing",
+                        {"title": entry.get("name") or "", "original_name": entry.get("name") or ""},
+                        "SHA1 已存在于同步记录或媒体库",
+                    )
+                    continue
                 if _cloud_junk(entry):
                     counts["unrecognized"] += 1
                     rel = unique_rel(entry["rel_path"], redundant_used)
@@ -3025,6 +3340,23 @@ def run_p115_organizer(
                         metadata.update(api_meta)
                         source_type = "adult_api"
                 metadata["source_type"] = source_type
+                if (
+                    not is_adult
+                    and metadata.get("media_type") == "tv"
+                    and _media_identity(metadata) in synced_tv_identities
+                ):
+                    counts["existing_synced"] += 1
+                    rel = unique_rel(entry["rel_path"], existing_used)
+                    dest = move_group(entry, sidecars, existing_root, rel)
+                    existing_used.add(rel)
+                    add_item(
+                        entry,
+                        dest,
+                        "existing",
+                        metadata,
+                        "同步记录中已存在当前剧集",
+                    )
+                    continue
                 if is_adult:
                     category = _select_category_yaml(metadata, adult_category_rules)
                 elif category_yaml_rules:
@@ -3071,21 +3403,50 @@ def run_p115_organizer(
                 old_candidates = list(library_by_identity.get(identity, []))
                 if not old_candidates and target_rel in library_by_rel:
                     old_candidates = [library_by_rel[target_rel]]
+                new_rank = _wash_priority_rank(wash, metadata)
+                new_group = _wash_group_key(metadata)
+                if wash.get("scope") == "group":
+                    old_candidates = [
+                        candidate
+                        for candidate in old_candidates
+                        if _wash_group_key(
+                            parse_media_filename(str(candidate.get("name") or ""))
+                        )
+                        == new_group
+                    ]
                 new_score, _ = _quality_score(entry["name"], wash)
                 new_size = int(entry.get("size") or 0)
                 old_entry: dict | None = None
                 if old_candidates:
                     scored = []
                     for candidate in old_candidates:
-                        score, _ = _quality_score(str(candidate.get("name") or ""), wash)
                         scored.append(
-                            (score, int(candidate.get("size") or 0), candidate)
+                            (
+                                _wash_candidate_key(
+                                    str(candidate.get("name") or ""),
+                                    int(candidate.get("size") or 0),
+                                    wash,
+                                ),
+                                candidate,
+                            )
                         )
-                    old_entry = max(scored, key=lambda value: (value[0], value[1]))[2]
+                    old_entry = max(scored, key=lambda value: value[0])[1]
                 if old_entry is not None:
-                    old_score, _ = _quality_score(str(old_entry.get("name") or ""), wash)
+                    old_name = str(old_entry.get("name") or "")
+                    old_score, _ = _quality_score(old_name, wash)
                     old_size = int(old_entry.get("size") or 0)
-                    decision = _decide_wash(new_score, old_score, new_size, old_size, wash)
+                    old_rank = _wash_priority_rank(
+                        wash, parse_media_filename(old_name)
+                    )
+                    decision = _decide_wash(
+                        new_score,
+                        old_score,
+                        new_size,
+                        old_size,
+                        wash,
+                        new_rank=new_rank,
+                        old_rank=old_rank,
+                    )
                     old_sidecars = _cloud_sidecars(old_entry, library_entries)
                     if decision == "replace":
                         counts["replaced"] += 1
@@ -3102,17 +3463,14 @@ def run_p115_organizer(
                         dest = move_group(entry, sidecars, library, library_rel)
                         library_by_rel[library_rel] = entry
                         library_by_identity.setdefault(identity, []).append(entry)
-                        add_item(entry, dest, "replace", metadata, "新版替换旧版，旧版已移入存在目录")
+                        add_item(entry, dest, "replace", metadata, "新版替换旧版，旧版已移入落选目录")
                     elif decision == "coexist":
                         counts["coexisting"] += 1
-                        dest = move_to_loser(
-                            entry,
-                            sidecars,
-                            target_rel,
-                            old=False,
-                            loser_root=loser_root,
-                        )
-                        add_item(entry, dest, "coexist", metadata, "媒体库已有同片，新增版本存入存在目录")
+                        library_rel = unique_rel(target_rel, set(library_by_rel))
+                        dest = move_group(entry, sidecars, library, library_rel)
+                        library_by_rel[library_rel] = entry
+                        library_by_identity.setdefault(identity, []).append(entry)
+                        add_item(entry, dest, "coexist", metadata, "保留多版本共存")
                     else:
                         counts["kept_existing"] += 1
                         dest = move_to_loser(
@@ -3122,7 +3480,7 @@ def run_p115_organizer(
                             old=False,
                             loser_root=loser_root,
                         )
-                        add_item(entry, dest, "skip", metadata, "媒体库已有更合适的版本，本次版本存入存在目录")
+                        add_item(entry, dest, "skip", metadata, "媒体库已有更合适的版本，本次版本移入落选目录")
                     continue
                 counts["moved"] += 1
                 library_rel = unique_rel(target_rel, set(library_by_rel))

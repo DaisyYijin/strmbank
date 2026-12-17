@@ -1829,6 +1829,23 @@ class AppService:
                         sync_row = conn.execute(
                             "SELECT source_path FROM media_sync_config WHERE id = 1"
                         ).fetchone()
+                        sha_rows = conn.execute(
+                            "SELECT sha1 FROM media_sync_entries "
+                            "WHERE kind = 'video' AND sha1 <> ''"
+                        ).fetchall()
+                        output_rows = conn.execute(
+                            "SELECT output_rel FROM media_sync_entries "
+                            "WHERE kind = 'video'"
+                        ).fetchall()
+                    synced_sha1 = {
+                        str(row["sha1"]).strip().lower()
+                        for row in sha_rows
+                        if str(row["sha1"]).strip()
+                    }
+                    synced_output_rels = {
+                        str(row["output_rel"]) for row in output_rows
+                        if str(row["output_rel"]).strip()
+                    }
                     library_root = str(sync_row["source_path"] or "") if sync_row else ""
                     last_run = organizer.run_p115_organizer(
                         config,
@@ -1837,6 +1854,8 @@ class AppService:
                         library_root=library_root,
                         dry_run=bool(dry_run),
                         proxy=str(settings.get("project_proxy") or ""),
+                        synced_sha1=synced_sha1,
+                        synced_output_rels=synced_output_rels,
                     )
                 else:
                     last_run = organizer.run_organizer(
@@ -1865,6 +1884,7 @@ class AppService:
                 "replace": "已替换旧版",
                 "skip": "保留旧版",
                 "coexist": "并存",
+                "existing": "已存在（SHA1）",
                 "unrecognized": "移到冗余目录",
                 "error": "失败",
                 "would_move": "待移动",
@@ -1903,6 +1923,8 @@ class AppService:
                 f"入库 {last_run.get('moved', 0)}，替换 {last_run.get('replaced', 0)}，"
                 f"并存 {last_run.get('coexisting', 0)}，"
                 f"保留旧版 {last_run.get('kept_existing', 0)}，"
+                f"SHA1 已存在 {last_run.get('existing_sha1', 0)}，"
+                f"同步记录已存在 {last_run.get('existing_synced', 0)}，"
                 f"冗余 {last_run.get('unrecognized', 0)}，失败 {failed}"
             )
             self.add_log(
