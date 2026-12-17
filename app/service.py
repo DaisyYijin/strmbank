@@ -22,6 +22,7 @@ from . import emby, notifications, organizer, p115_auth, p115_store, p115_sync, 
 from .cloud import (
     SourceError,
     browse_p115_directories as browse_p115_directories_in_cloud,
+    list_p115_entries,
     list_source_entries,
     normalize_source_path,
     validate_source_settings,
@@ -123,7 +124,16 @@ def _empty_sync_state() -> dict:
 
 def _summarize_sync_result(result: dict, full: bool) -> str:
     if not result.get("events"):
+        if result.get("scan_mode"):
+            return "115 来源目录中未扫描到可同步文件"
         return "未读取到 115 生活日志事件；请确认已在 115 中开启最近记录"
+    if result.get("scan_mode"):
+        return (
+            f"扫描当前目录 {result.get('events', 0)} 个文件，"
+            f"新增 {result.get('created', 0)}，更新 {result.get('updated', 0)}，"
+            f"跳过 {result.get('skipped', 0)}，删除 {result.get('deleted', 0)}，"
+            f"失败 {result.get('failed', 0)}"
+        )
     text = (
         f"处理 {result.get('events', 0)} 条事件，"
         f"新增 {result.get('created', 0)}，更新 {result.get('updated', 0)}，"
@@ -3134,16 +3144,47 @@ class AppService:
                 "info",
                 "sync",
             )
-            self.add_log(
-                "正在读取 115 生活日志："
-                + (
-                    "全量模式，从最早记录开始"
-                    if full
-                    else f"增量模式，从检查点时间 {checkpoint_time} 开始"
-                ),
-                "info",
-                "sync",
-            )
+            scan_entries: list[dict] | None = None
+            if full:
+                self.add_log(
+                    f"正在扫描 115 当前目录：{config['source_path']}",
+                    "info",
+                    "sync",
+                )
+                try:
+                    files = list_p115_entries(
+                        {
+                            "source_password": cookies,
+                            "source_path": config["source_path"],
+                        }
+                    )
+                except SourceError as exc:
+                    raise ServiceError(str(exc), 502, "sync_scan_failed") from exc
+                scan_time = int(time.time())
+                scan_entries = [
+                    {
+                        "id": index,
+                        "file_id": str(item.get("file_id") or f"scan:{item['path']}"),
+                        "type": 2,
+                        "file_name": str(item["path"]).rsplit("/", 1)[-1],
+                        "update_time": scan_time,
+                        "sha1": str(item.get("sha1") or ""),
+                        "_rel_path": str(item["path"]),
+                        "_pickcode": str(item.get("pickcode") or ""),
+                    }
+                    for index, item in enumerate(files, start=1)
+                ]
+                self.add_log(
+                    f"全量同步扫描完成：发现 {len(scan_entries)} 个文件，开始生成并核对 STRM 与媒体文件",
+                    "info",
+                    "sync",
+                )
+            else:
+                self.add_log(
+                    f"正在读取 115 生活日志：增量模式，从检查点时间 {checkpoint_time} 开始",
+                    "info",
+                    "sync",
+                )
             last_progress_log = [0.0]
 
             def report_sync_progress(info: dict) -> None:
@@ -3153,7 +3194,12 @@ class AppService:
                     return
                 last_progress_log[0] = now
                 message = (
-                    f"同步进度：已读取 {info.get('events', 0)} 条生活日志，"
+                    (
+                        f"全量扫描进度：已处理 {info.get('events', 0)} 个文件，"
+                        if full
+                        else f"同步进度：已读取 {info.get('events', 0)} 条生活日志，"
+                    )
+                    +
                     f"新增 {info.get('created', 0)}，更新 {info.get('updated', 0)}，"
                     f"跳过 {info.get('skipped', 0)}，删除 {info.get('deleted', 0)}，"
                     f"失败 {info.get('failed', 0)}"
@@ -3178,6 +3224,7 @@ class AppService:
                 strm_keep_ext=strm_keep_ext,
                 strm_exist=strm_exist,
                 progress=report_sync_progress,
+                scan_entries=scan_entries,
             )
             status = "success"
             if result.get("failed", 0) > 0:

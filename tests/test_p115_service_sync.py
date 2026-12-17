@@ -102,34 +102,27 @@ class P115ServiceSyncTests(unittest.TestCase):
         self.assertEqual(context.exception.code, "sync_full_required")
 
         full_source = FakeLifeSource(
-            [
-                {
-                    "id": 11,
-                    "type": 2,
-                    "file_id": "v1",
-                    "parent_id": "d1",
-                    "file_name": "movie.mp4",
-                    "sha1": "sv",
-                    "update_time": 1000,
-                },
-                {
-                    "id": 12,
-                    "type": 1,
-                    "file_id": "i1",
-                    "parent_id": "d1",
-                    "file_name": "poster.jpg",
-                    "sha1": "si",
-                    "update_time": 999,
-                },
-            ],
-            paths={
-                "v1": "/电影/movie.mp4",
-                "i1": "/电影/poster.jpg",
-            },
-            pickcodes={"v1": "pv", "i1": "pi"},
+            [],
             downloads={"pi": b"poster"},
         )
-        with patch("app.p115_sync.open_source", return_value=full_source):
+        full_entries = [
+            {
+                "path": "movie.mp4",
+                "pickcode": "pv",
+                "file_id": "v1",
+                "sha1": "sv",
+            },
+            {
+                "path": "poster.jpg",
+                "pickcode": "pi",
+                "file_id": "i1",
+                "sha1": "si",
+            },
+        ]
+        with (
+            patch("app.p115_sync.open_source", return_value=full_source),
+            patch("app.service.list_p115_entries", return_value=full_entries),
+        ):
             run_id = self.service.start_sync("full")
             run = self.wait_run(run_id)
         self.assertEqual(run["status"], "success", run["message"])
@@ -144,7 +137,8 @@ class P115ServiceSyncTests(unittest.TestCase):
         overview = self.service.sync_overview()
         self.assertTrue(overview["config"]["saved"])
         self.assertIsNotNone(overview["state"]["full_ok_at"])
-        self.assertEqual(overview["state"]["last_event_time"], 1000)
+        self.assertGreater(overview["state"]["last_event_time"], 0)
+        full_checkpoint = overview["state"]["last_event_time"]
         self.assertEqual(overview["state"]["entries"], {"video": 1, "image": 1, "data": 0, "total": 2})
 
         incremental_source = FakeLifeSource(
@@ -155,7 +149,7 @@ class P115ServiceSyncTests(unittest.TestCase):
                     "file_id": "v1",
                     "parent_id": "d1",
                     "file_name": "movie.mp4",
-                    "update_time": 2000,
+                    "update_time": overview["state"]["last_event_time"] + 100,
                 }
             ]
         )
@@ -164,11 +158,11 @@ class P115ServiceSyncTests(unittest.TestCase):
             run = self.wait_run(run_id)
         self.assertEqual(run["status"], "success", run["message"])
         self.assertEqual(run["mode"], "sync_incremental")
-        self.assertEqual(incremental_source.checkpoint_time, 1000)
+        self.assertEqual(incremental_source.checkpoint_time, full_checkpoint)
         self.assertFalse((output / "movie.strm").exists())
         self.assertTrue((output / "poster.jpg").exists())
         overview = self.service.sync_overview()
-        self.assertEqual(overview["state"]["last_event_time"], 2000)
+        self.assertGreater(overview["state"]["last_event_time"], full_checkpoint)
         self.assertEqual(overview["state"]["entries"]["video"], 0)
         self.assertEqual(overview["state"]["entries"]["total"], 1)
 

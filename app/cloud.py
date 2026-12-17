@@ -701,7 +701,15 @@ def list_p115_entries(library: dict) -> list[dict]:
             if not pickcode:
                 continue
             seen_paths.add(rel_path)
-            entries.append({"path": rel_path, "pickcode": pickcode})
+            entries.append(
+                {
+                    "path": rel_path,
+                    "pickcode": pickcode,
+                    "file_id": str(attr.get("id") or attr.get("fid") or ""),
+                    "sha1": str(attr.get("sha1") or ""),
+                    "size": attr.get("size") or 0,
+                }
+            )
     except SourceError:
         raise
     except Exception as exc:  # noqa: BLE001

@@ -319,6 +319,7 @@ def sync_media(
     strm_keep_ext: bool = True,
     strm_exist: str = "overwrite",
     progress: Callable[[dict], None] | None = None,
+    scan_entries: list[dict] | None = None,
 ) -> dict:
     """Apply 115 life-log events to one media library.
 
@@ -369,6 +370,7 @@ def sync_media(
         "entries_removed": [],
         "checkpoint_id": 0,
         "checkpoint_time": 0,
+        "scan_mode": bool(scan_entries is not None),
     }
     issues = result["issues"]
     handled_file_ids: set[str] = set()
@@ -449,6 +451,12 @@ def sync_media(
             remove_entry(entry, count_deleted=True)
 
     def resolve_relpath(event: Mapping, file_id: str) -> str | None:
+        hinted = str(event.get("_rel_path") or "").strip()
+        if hinted:
+            rel_path = hinted.lstrip("/")
+            if _has_hidden_part(rel_path) or _is_excluded(rel_path, patterns):
+                return ""
+            return rel_path
         try:
             full_path = _resolve_event_path(
                 source, event, file_id, prefer_file_id=full
@@ -467,7 +475,11 @@ def sync_media(
     iterator = None
     try:
         emit_progress("started", force=True)
-        iterator = source.iter_events(full=full, checkpoint_time=checkpoint_time)
+        iterator = (
+            iter(scan_entries)
+            if full and scan_entries is not None
+            else source.iter_events(full=full, checkpoint_time=checkpoint_time)
+        )
         for event in iterator:
             if not isinstance(event, Mapping):
                 continue
@@ -577,7 +589,9 @@ def sync_media(
             old_entry = existing
             old_output_rel = str(old_entry.get("output_rel") or "") if old_entry else ""
             try:
-                pickcode = source.pickcode(file_id)
+                pickcode = str(event.get("_pickcode") or "").strip()
+                if not pickcode:
+                    pickcode = source.pickcode(file_id)
                 if not pickcode:
                     raise GenerationError("未获取到提取码")
                 target = _safe_target(output_root, output_rel)
@@ -662,6 +676,16 @@ def sync_media(
                 iterator.close()
             except Exception:
                 pass
+
+    if full and scan_entries is not None:
+        scanned_ids = {
+            str(item.get("file_id") or "")
+            for item in scan_entries
+            if isinstance(item, Mapping) and str(item.get("file_id") or "")
+        }
+        for file_id, entry in list(current.items()):
+            if file_id not in scanned_ids:
+                remove_entry(entry, count_deleted=True)
 
     # Entries that were removed aren't upserted. Relocations keep the same
     # file_id and are represented by a single upsert.

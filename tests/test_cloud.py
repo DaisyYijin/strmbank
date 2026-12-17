@@ -231,9 +231,9 @@ class P115SourceTests(unittest.TestCase):
         self.assertEqual(
             entries,
             [
-                {"path": ".hidden.mp4", "pickcode": "pc-hidden"},
-                {"path": "子目录/第二部.mkv", "pickcode": "pc-two"},
-                {"path": "电影 一号.mp4", "pickcode": "pc-one"},
+                {"path": ".hidden.mp4", "pickcode": "pc-hidden", "file_id": "", "sha1": "", "size": 0},
+                {"path": "子目录/第二部.mkv", "pickcode": "pc-two", "file_id": "", "sha1": "", "size": 0},
+                {"path": "电影 一号.mp4", "pickcode": "pc-one", "file_id": "", "sha1": "", "size": 0},
             ],
         )
 
