@@ -865,14 +865,15 @@
       <div class="card-title-row">
         <div class="card-title">
           <span class="card-title-icon">${icon("sliders", 19)}</span>
-          <div><h2>订阅设置</h2><p>配置影视订阅使用的资源来源。每个来源可以单独启用并保存地址、令牌和 Cookie。</p></div>
+          <div><h2>订阅设置</h2><p>配置观影、不太灵影视、RE0、颠影和盘搜的资源来源。各站点按自身登录方式填写对应字段，敏感信息保存后不再回显。</p></div>
         </div>
       </div>
       <form id="subscription-settings-form" class="form-stack" novalidate>
         <div class="subscription-provider-grid">
           ${providers
-            .map(
-              (provider, index) => `<section class="subscription-provider-card" data-provider-name="${esc(provider.name || "")}">
+            .map((provider, index) => {
+              const fields = Array.isArray(provider.fields) ? provider.fields : [];
+              return `<section class="subscription-provider-card" data-provider-name="${esc(provider.name || "")}">
                 <div class="subscription-provider-head">
                   <div>
                     <span class="eyebrow">SOURCE ${String(index + 1).padStart(2, "0")}</span>
@@ -884,22 +885,32 @@
                     <span class="switch" aria-hidden="true"></span>
                   </label>
                 </div>
-                <div class="field">
-                  <label>网站地址 / API 地址</label>
-                  <input class="subscription-provider-base" type="text" value="${esc(provider.base_url || "")}" placeholder="https://example.com 或资源搜索 API 地址" spellcheck="false" autocomplete="off">
+                ${provider.description ? `<p class="subscription-provider-description">${esc(provider.description)}</p>` : ""}
+                <div class="subscription-provider-fields">
+                  ${fields
+                    .map((field) => {
+                      const key = field.key || "";
+                      if (field.type === "checkbox") {
+                        return `<label class="subscription-provider-check">
+                          <input class="subscription-provider-input" data-key="${esc(key)}" type="checkbox" ${field.value ? "checked" : ""}>
+                          <span>${esc(field.label || key)}</span>
+                          ${field.help ? `<small>${esc(field.help)}</small>` : ""}
+                        </label>`;
+                      }
+                      const isSecret = Boolean(field.secret);
+                      const value = isSecret ? "" : String(field.value ?? "");
+                      const placeholder = isSecret && field.saved ? "已保存，留空保持不变" : field.placeholder || "";
+                      const type = ["url", "password", "text", "email"].includes(field.type) ? field.type : "text";
+                      return `<div class="field">
+                        <label>${esc(field.label || key)}</label>
+                        <input class="subscription-provider-input" data-key="${esc(key)}" type="${type}" value="${esc(value)}" placeholder="${esc(placeholder)}" autocomplete="off" spellcheck="false">
+                        ${field.help ? `<span class="help">${esc(field.help)}</span>` : ""}
+                      </div>`;
+                    })
+                    .join("")}
                 </div>
-                <div class="subscription-provider-field-grid">
-                  <div class="field">
-                    <label>API Key / Token</label>
-                    <input class="subscription-provider-key" type="password" value="" placeholder="${provider.api_key_set ? "已保存，留空保持不变" : "填写访问令牌"}" autocomplete="off" spellcheck="false">
-                  </div>
-                  <div class="field">
-                    <label>Cookie</label>
-                    <input class="subscription-provider-cookie" type="password" value="" placeholder="${provider.cookie_set ? "已保存，留空保持不变" : "填写登录 Cookie"}" autocomplete="off" spellcheck="false">
-                  </div>
-                </div>
-              </section>`
-            )
+              </section>`;
+            })
             .join("")}
         </div>
         <div class="form-error" id="subscription-settings-error" role="alert" hidden></div>
@@ -1065,12 +1076,15 @@
     form.querySelectorAll(".subscription-provider-card").forEach((card) => {
       const name = card.dataset.providerName || "";
       if (!name) return;
-      providers[name] = {
+      const provider = {
         enabled: Boolean(card.querySelector(".subscription-provider-enabled")?.checked),
-        base_url: card.querySelector(".subscription-provider-base")?.value.trim() || "",
-        api_key: card.querySelector(".subscription-provider-key")?.value.trim() || "",
-        cookie: card.querySelector(".subscription-provider-cookie")?.value.trim() || "",
       };
+      card.querySelectorAll(".subscription-provider-input").forEach((input) => {
+        const key = input.dataset.key || "";
+        if (!key) return;
+        provider[key] = input.type === "checkbox" ? Boolean(input.checked) : input.value.trim();
+      });
+      providers[name] = provider;
     });
     const button = form.querySelector('button[type="submit"]');
     if (button) setButtonBusy(button, true, "保存中…");

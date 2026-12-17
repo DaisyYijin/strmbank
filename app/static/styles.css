@@ -6170,3 +6170,10 @@ html[data-theme="light"] .tag-chip {
   .p115-checkin-spacer { display: none; }
   .p115-checkin-form .btn { flex: 1 1 auto; }
 }
+/* metadata-driven subscription provider settings */
+.subscription-provider-description { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.subscription-provider-fields { display: flex; flex-direction: column; gap: 12px; }
+.subscription-provider-card .field { gap: 6px; }
+.subscription-provider-check { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; color: var(--text-soft); font-size: 13px; cursor: pointer; }
+.subscription-provider-check input { width: 16px; height: 16px; accent-color: var(--accent); }
+.subscription-provider-check small { flex-basis: 100%; color: var(--muted); font-size: 11px; line-height: 1.5; }

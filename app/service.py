@@ -2124,22 +2124,64 @@ class AppService:
         }
 
     @staticmethod
+    def _subscription_provider_definitions() -> dict:
+        return {
+            "观影": {
+                "description": "观影站内账号登录；站点更换域名后更新站点地址并重新登录。",
+                "fields": [
+                    {"key": "base_url", "label": "站点地址", "type": "url", "default": "", "placeholder": "观影站点地址", "help": "观影经常更换域名，搜索失败时到站点首页查看最新地址。"},
+                    {"key": "username", "label": "账号 / 邮箱", "type": "text", "default": "", "placeholder": "用户名 / 邮箱", "help": "观影站内账号，搜索和详情需要登录态。"},
+                    {"key": "password", "label": "密码", "type": "password", "secret": True, "default": "", "placeholder": "密码", "help": "观影站内账号密码。"},
+                ],
+            },
+            "不太灵影视": {
+                "description": "不太灵影视（bt0 系）镜像站点；资源通常需要 VIP 访问令牌。",
+                "fields": [
+                    {"key": "base_url", "label": "站点地址", "type": "url", "default": "https://web5.mukaku.com", "placeholder": "https://web5.mukaku.com", "help": "默认地址 web5.mukaku.com；域名失效时可换成 web1-web4 等镜像地址。"},
+                    {"key": "token", "label": "访问令牌 / VIP Token", "type": "password", "secret": True, "default": "", "placeholder": "粘贴浏览器 localStorage 里的 token", "help": "资源仅 VIP 可见；可粘贴浏览器 Local Storage 中的 token，或填写账号密码后续登录使用。"},
+                    {"key": "username", "label": "账号 / 邮箱", "type": "text", "default": "", "placeholder": "用户名 / 邮箱", "help": "可选，配合密码用于获取登录令牌。"},
+                    {"key": "password", "label": "密码", "type": "password", "secret": True, "default": "", "placeholder": "密码", "help": "可选，配合账号用于获取登录令牌。"},
+                ],
+            },
+            "RE0": {
+                "description": "RE0 资源站点；当前以网页登录账号密码为主，已申请 OpenAPI 的老用户可填写 Client ID / Secret。",
+                "fields": [
+                    {"key": "base_url", "label": "站点地址", "type": "url", "default": "https://re0.me", "placeholder": "https://re0.me", "help": "RE0 站点地址。"},
+                    {"key": "username", "label": "账号 / 邮箱", "type": "text", "default": "", "placeholder": "账号 / 邮箱", "help": "RE0 网页登录账号。"},
+                    {"key": "password", "label": "密码", "type": "password", "secret": True, "default": "", "placeholder": "密码", "help": "RE0 网页登录密码。"},
+                    {"key": "client_id", "label": "Client ID（OpenAPI，可选）", "type": "text", "default": "", "placeholder": "client_id", "help": "已授权 OpenAPI 的旧用户填写。"},
+                    {"key": "client_secret", "label": "Client Secret（OpenAPI，可选）", "type": "password", "secret": True, "default": "", "placeholder": "client_secret", "help": "已授权 OpenAPI 的旧用户填写。"},
+                    {"key": "use_proxy", "label": "通过项目代理访问", "type": "checkbox", "default": False, "help": "开启后使用核心设置中的项目代理访问 RE0。"},
+                ],
+            },
+            "颠影": {
+                "description": "癫影（m.dian115.com）使用邮箱和密码网页登录；资源列表和解锁依赖登录状态。",
+                "fields": [
+                    {"key": "email", "label": "邮箱", "type": "text", "default": "", "placeholder": "癫影登录邮箱", "help": "癫影站内账号邮箱。"},
+                    {"key": "password", "label": "密码", "type": "password", "secret": True, "default": "", "placeholder": "癫影登录密码", "help": "癫影站内登录密码。"},
+                ],
+            },
+            "盘搜": {
+                "description": "盘搜（开源项目 PanSou）聚合搜索实例地址；公开实例可能限流，推荐填写自建实例地址。",
+                "fields": [
+                    {"key": "base_url", "label": "PanSou 实例地址", "type": "url", "default": "https://pansou.app", "placeholder": "https://pansou.app", "help": "公开实例常限流，自建实例可改成自己的地址。"},
+                ],
+            },
+        }
+
+    @staticmethod
     def _subscription_provider_names() -> tuple[str, ...]:
         return ("观影", "不太灵影视", "RE0", "颠影", "盘搜")
 
     @classmethod
     def _subscription_settings_defaults(cls) -> dict:
-        return {
-            "providers": {
-                name: {
-                    "enabled": False,
-                    "base_url": "",
-                    "api_key": "",
-                    "cookie": "",
-                }
-                for name in cls._subscription_provider_names()
-            }
-        }
+        definitions = cls._subscription_provider_definitions()
+        providers = {}
+        for name in cls._subscription_provider_names():
+            providers[name] = {"enabled": False}
+            for field in definitions[name]["fields"]:
+                providers[name][field["key"]] = field.get("default", "")
+        return {"providers": providers}
 
     @classmethod
     def _load_subscription_settings(cls, raw: str) -> dict:
@@ -2153,32 +2195,57 @@ class AppService:
         providers = stored.get("providers") if isinstance(stored, dict) else None
         if not isinstance(providers, dict):
             return config
+        definitions = cls._subscription_provider_definitions()
         for name in cls._subscription_provider_names():
             item = providers.get(name)
             if not isinstance(item, dict):
                 continue
-            config["providers"][name] = {
-                "enabled": bool(item.get("enabled")),
-                "base_url": str(item.get("base_url") or "").strip(),
-                "api_key": str(item.get("api_key") or "").strip(),
-                "cookie": str(item.get("cookie") or "").strip(),
-            }
+            current = config["providers"][name]
+            current["enabled"] = bool(item.get("enabled"))
+            for field in definitions[name]["fields"]:
+                key = field["key"]
+                value = item.get(key)
+                if value in (None, "") and key == "token":
+                    value = item.get("api_key")
+                if value is None:
+                    continue
+                if field["type"] == "checkbox":
+                    current[key] = bool(value)
+                else:
+                    current[key] = str(value).strip()
         return config
 
     def get_subscription_settings(self) -> dict:
         with self.db() as conn:
             raw = _meta(conn).get("subscription_provider_settings", "")
         config = self._load_subscription_settings(raw)
+        definitions = self._subscription_provider_definitions()
         providers = []
         for name in self._subscription_provider_names():
             item = config["providers"][name]
+            fields = []
+            for field in definitions[name]["fields"]:
+                key = field["key"]
+                secret = bool(field.get("secret"))
+                value = item.get(key, field.get("default", ""))
+                fields.append(
+                    {
+                        "key": key,
+                        "label": field.get("label", key),
+                        "type": field.get("type", "text"),
+                        "placeholder": field.get("placeholder", ""),
+                        "help": field.get("help", ""),
+                        "secret": secret,
+                        "value": "" if secret else value,
+                        "saved": bool(value) if secret else False,
+                    }
+                )
             providers.append(
                 {
                     "name": name,
                     "enabled": bool(item.get("enabled")),
-                    "base_url": str(item.get("base_url") or ""),
-                    "api_key_set": bool(item.get("api_key")),
-                    "cookie_set": bool(item.get("cookie")),
+                    "description": definitions[name]["description"],
+                    "fields": fields,
                 }
             )
         return {"providers": providers}
@@ -2189,6 +2256,7 @@ class AppService:
         incoming = payload.get("providers")
         if not isinstance(incoming, dict):
             raise ServiceError("订阅设置缺少影视来源配置", 400, "invalid_subscription_settings")
+        definitions = self._subscription_provider_definitions()
         with self.db() as conn:
             config = self._load_subscription_settings(
                 _meta(conn).get("subscription_provider_settings", "")
@@ -2197,19 +2265,26 @@ class AppService:
                 item = incoming.get(name)
                 if not isinstance(item, dict):
                     continue
+                if isinstance(item.get("fields"), dict):
+                    item = {**item, **item["fields"]}
                 current = config["providers"][name]
                 if "enabled" in item:
                     current["enabled"] = bool(item.get("enabled"))
-                if "base_url" in item:
-                    current["base_url"] = str(item.get("base_url") or "").strip()
-                if item.get("clear_api_key"):
-                    current["api_key"] = ""
-                elif str(item.get("api_key") or "").strip():
-                    current["api_key"] = str(item.get("api_key")).strip()
-                if item.get("clear_cookie"):
-                    current["cookie"] = ""
-                elif str(item.get("cookie") or "").strip():
-                    current["cookie"] = str(item.get("cookie")).strip()
+                for field in definitions[name]["fields"]:
+                    key = field["key"]
+                    if field["type"] == "checkbox":
+                        if key in item:
+                            current[key] = bool(item.get(key))
+                        continue
+                    if key not in item and f"clear_{key}" not in item:
+                        continue
+                    if field.get("secret"):
+                        if item.get(f"clear_{key}"):
+                            current[key] = ""
+                        elif str(item.get(key) or "").strip():
+                            current[key] = str(item.get(key)).strip()
+                    else:
+                        current[key] = str(item.get(key) or "").strip()
             _set_meta(
                 conn,
                 "subscription_provider_settings",

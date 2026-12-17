@@ -264,29 +264,66 @@ class TransferServiceTests(unittest.TestCase):
             ["观影", "不太灵影视", "RE0", "颠影", "盘搜"],
         )
         self.assertTrue(all(not item["enabled"] for item in initial["providers"]))
+        fields_by_name = {
+            item["name"]: {field["key"]: field for field in item["fields"]}
+            for item in initial["providers"]
+        }
+        self.assertEqual(
+            list(fields_by_name["观影"]),
+            ["base_url", "username", "password"],
+        )
+        self.assertEqual(
+            list(fields_by_name["不太灵影视"]),
+            ["base_url", "token", "username", "password"],
+        )
+        self.assertEqual(
+            fields_by_name["不太灵影视"]["base_url"]["value"],
+            "https://web5.mukaku.com",
+        )
+        self.assertEqual(
+            list(fields_by_name["RE0"]),
+            ["base_url", "username", "password", "client_id", "client_secret", "use_proxy"],
+        )
+        self.assertEqual(
+            list(fields_by_name["颠影"]), ["email", "password"]
+        )
+        self.assertEqual(list(fields_by_name["盘搜"]), ["base_url"])
         updated = self.service.update_subscription_settings(
             {
                 "providers": {
                     "观影": {
                         "enabled": True,
                         "base_url": "https://example.com",
-                        "api_key": "secret-key",
-                        "cookie": "secret-cookie",
+                        "username": "tester",
+                        "password": "secret-password",
                     }
                 }
             }
         )
         movie = updated["providers"][0]
         self.assertTrue(movie["enabled"])
-        self.assertEqual(movie["base_url"], "https://example.com")
-        self.assertTrue(movie["api_key_set"])
-        self.assertTrue(movie["cookie_set"])
-        self.assertNotIn("secret-key", json.dumps(updated, ensure_ascii=False))
+        movie_fields = {field["key"]: field for field in movie["fields"]}
+        self.assertEqual(movie_fields["base_url"]["value"], "https://example.com")
+        self.assertEqual(movie_fields["username"]["value"], "tester")
+        self.assertTrue(movie_fields["password"]["saved"])
+        self.assertEqual(movie_fields["password"]["value"], "")
+        self.assertNotIn("secret-password", json.dumps(updated, ensure_ascii=False))
         again = self.service.update_subscription_settings(
             {"providers": {"观影": {"base_url": "https://new.example.com"}}}
         )
-        self.assertTrue(again["providers"][0]["api_key_set"])
-        self.assertEqual(again["providers"][0]["base_url"], "https://new.example.com")
+        again_fields = {
+            field["key"]: field for field in again["providers"][0]["fields"]
+        }
+        self.assertTrue(again_fields["password"]["saved"])
+        self.assertEqual(again_fields["base_url"]["value"], "https://new.example.com")
+        re0 = self.service.update_subscription_settings(
+            {"providers": {"RE0": {"use_proxy": True, "username": "re0-user"}}}
+        )
+        re0_fields = {
+            field["key"]: field for field in re0["providers"][2]["fields"]
+        }
+        self.assertTrue(re0_fields["use_proxy"]["value"])
+        self.assertEqual(re0_fields["username"]["value"], "re0-user")
 
     def test_discover_subscriptions_builds_tmdb_filters(self) -> None:
         class FakeSettings(dict):
