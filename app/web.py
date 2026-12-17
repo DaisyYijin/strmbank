@@ -595,6 +595,8 @@ class WebHandler(BaseHTTPRequestHandler):
             return allow({"GET": WebHandler._api_subscriptions_get})
         if path == "/api/subscriptions/search":
             return allow({"POST": WebHandler._api_subscriptions_search})
+        if path == "/api/subscriptions/trending":
+            return allow({"GET": WebHandler._api_subscriptions_trending})
         if path == "/api/subscriptions/add":
             return allow({"POST": WebHandler._api_subscriptions_add})
         if path == "/api/subscriptions/remove":
@@ -606,6 +608,10 @@ class WebHandler(BaseHTTPRequestHandler):
                     "POST": WebHandler._api_aliyun_config_update,
                 }
             )
+        if path == "/api/aliyun/qrcode":
+            return allow({"POST": WebHandler._api_aliyun_qrcode_create})
+        if re.fullmatch(r"/api/aliyun/qrcode/[a-f0-9]{32}", path):
+            return allow({"GET": WebHandler._api_aliyun_qrcode_poll})
         if path == "/api/organizer/directories/create":
             return allow({"POST": WebHandler._api_organizer_create_dirs})
         if path == "/api/organizer/run":
@@ -944,6 +950,11 @@ class WebHandler(BaseHTTPRequestHandler):
     ) -> None:
         self._send_json(200, service._tmdb_subscription_search(self._read_json()))
 
+    def _api_subscriptions_trending(
+        self, service, session, token, method, path, query
+    ) -> None:
+        self._send_json(200, service.get_subscription_trending())
+
     def _api_subscriptions_add(
         self, service, session, token, method, path, query
     ) -> None:
@@ -963,6 +974,23 @@ class WebHandler(BaseHTTPRequestHandler):
         self, service, session, token, method, path, query
     ) -> None:
         self._send_json(200, service.update_aliyun_config(self._read_json()))
+
+    def _api_aliyun_qrcode_create(
+        self, service, session, token, method, path, query
+    ) -> None:
+        self._send_json(201, {"qr": service.start_aliyun_qr_login()})
+
+    def _api_aliyun_qrcode_poll(
+        self, service, session, token, method, path, query
+    ) -> None:
+        match = re.fullmatch(r"/api/aliyun/qrcode/([a-f0-9]{32})", path)
+        if not match:
+            raise ServiceError(
+                "阿里云盘二维码会话无效，请重新生成",
+                404,
+                "aliyun_qr_not_found",
+            )
+        self._send_json(200, service.poll_aliyun_qr_login(match.group(1)))
 
     def _api_organizer_run(
         self, service, session, token, method, path, query

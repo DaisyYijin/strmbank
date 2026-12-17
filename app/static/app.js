@@ -112,11 +112,17 @@
     accountTab: "p115",
     aliyun: null,
     subscriptions: null,
-    subscriptionMediaType: "movie",
+    subscriptionMediaType: "all",
     subscriptionQuery: "",
     subscriptionResults: [],
     subscriptionSearched: false,
     subscriptionSearching: false,
+    subscriptionTrending: null,
+    subscriptionHeroIndex: 0,
+    subscriptionHeroTimer: null,
+    aliyunQr: null,
+    aliyunQrTimer: null,
+    aliyunQrPolling: false,
     modal: null,
     lastFocus: null,
     watchedRuns: new Set(),
@@ -820,97 +826,182 @@
 
   // ------------------------------------------------------------------ subscriptions
 
+  function subscriptionPosterHtml(item, className = "subscription-poster") {
+    return item.poster_url
+      ? `<img class="${className}" src="${esc(item.poster_url)}" alt="${esc(item.title || "")}" loading="lazy">`
+      : `<div class="${className} subscription-poster-empty">${icon("film", 26)}</div>`;
+  }
+
+  function subscriptionResultCardHtml(item, index, source, added) {
+    return `<article class="subscription-card cinema-result-card">
+      ${subscriptionPosterHtml(item)}
+      <div class="subscription-card-main">
+        <span class="eyebrow">${item.media_type === "tv" ? "剧集" : "电影"}${item.year ? ` · ${esc(item.year)}` : ""}${item.rating ? ` · ★ ${esc(Number(item.rating).toFixed(1))}` : ""}</span>
+        <h3>${esc(item.title || "")}</h3>
+        ${item.original_title && item.original_title !== item.title ? `<p class="subscription-original">${esc(item.original_title)}</p>` : ""}
+        <p class="subscription-overview">${esc(item.overview || "TMDB 暂无简介")}</p>
+        <div class="subscription-card-actions">
+          <span class="badge badge-muted">TMDB ${esc(item.tmdb_id)}</span>
+          <button class="btn ${added ? "btn-secondary" : "btn-primary"} btn-sm" type="button" data-action="add-subscription" data-index="${index}" data-source="${source}" ${added ? "disabled" : ""}>${added ? "已订阅" : "订阅"}</button>
+        </div>
+      </div>
+    </article>`;
+  }
+
   function subscriptionsViewHtml() {
     const data = state.subscriptions;
     if (!data) return loadingPanelHtml("正在读取影视订阅…");
     const items = Array.isArray(data.items) ? data.items : [];
     const subscribedKeys = new Set(items.map((item) => `${item.media_type}-${item.tmdb_id}`));
-    const searchType = state.subscriptionMediaType === "tv" ? "tv" : "movie";
+    const trendingData = state.subscriptionTrending || {};
+    const trending = Array.isArray(trendingData.items) ? trendingData.items : [];
+    const heroItems = trending.slice(0, 6);
+    const heroIndex = heroItems.length
+      ? ((Number(state.subscriptionHeroIndex) || 0) % heroItems.length + heroItems.length) % heroItems.length
+      : 0;
+    const hero = heroItems[heroIndex] || null;
+    const filter = ["all", "movie", "tv"].includes(state.subscriptionMediaType)
+      ? state.subscriptionMediaType
+      : "all";
+    const targetPath = state.aliyun?.config?.target_path || trendingData.target_path || "/影视整理/等待整理";
     const results = Array.isArray(state.subscriptionResults) ? state.subscriptionResults : [];
-    const resultsHtml = results.length
-      ? `<div class="subscription-result-head"><strong>TMDB 搜索结果</strong><span>${results.length} 条</span></div>
-        <div class="subscription-grid">${results
-          .map((item, index) => {
-            const added = subscribedKeys.has(`${item.media_type}-${item.tmdb_id}`);
-            return `<article class="subscription-card">
-              ${item.poster_url ? `<img class="subscription-poster" src="${esc(item.poster_url)}" alt="${esc(item.title)}" loading="lazy">` : `<div class="subscription-poster subscription-poster-empty">${icon("film", 26)}</div>`}
-              <div class="subscription-card-main">
-                <span class="eyebrow">${item.media_type === "tv" ? "剧集" : "电影"}${item.year ? ` · ${esc(item.year)}` : ""}</span>
-                <h3>${esc(item.title || "")}</h3>
-                ${item.original_title && item.original_title !== item.title ? `<p class="subscription-original">${esc(item.original_title)}</p>` : ""}
-                <p class="subscription-overview">${esc(item.overview || "TMDB 暂无简介")}</p>
-                <div class="subscription-card-actions">
-                  <span class="badge badge-muted">TMDB ${esc(item.tmdb_id)}</span>
-                  <button class="btn ${added ? "btn-secondary" : "btn-primary"} btn-sm" type="button" data-action="add-subscription" data-index="${index}" ${added ? "disabled" : ""}>${added ? "已订阅" : "订阅"}</button>
+    const searchMode = Boolean(state.subscriptionSearched);
+    const heroAdded = hero ? subscribedKeys.has(`${hero.media_type}-${hero.tmdb_id}`) : false;
+    const filterLabels = [["all", "全部"], ["movie", "电影"], ["tv", "剧集"]];
+    const filterHtml = filterLabels
+      .map(
+        ([key, label]) =>
+          `<button type="button" class="cinema-filter ${filter === key ? "active" : ""}" data-action="subscription-filter" data-filter="${key}">${label}</button>`
+      )
+      .join("");
+    const heroHtml = hero
+      ? `<img class="cinema-hero-backdrop" src="${esc(hero.backdrop_url || hero.poster_url || "")}" alt="${esc(hero.title || "")}">
+        <div class="cinema-hero-shade"></div>
+        <div class="cinema-hero-content">
+          <span class="cinema-eyebrow"><i></i> 今日趋势 · No.${heroIndex + 1}</span>
+          <h2>${esc(hero.title || "")}</h2>
+          <div class="cinema-meta">
+            <span class="cinema-type">${hero.media_type === "tv" ? "剧集" : "电影"}</span>
+            ${hero.year ? `<span>${esc(hero.year)}</span>` : ""}
+            <span class="cinema-rating">★ ${esc(Number(hero.rating || 0).toFixed(1))}</span>
+          </div>
+          <p class="cinema-overview">${esc(hero.overview || "TMDB 暂无简介")}</p>
+          <div class="cinema-actions">
+            <button class="btn cinema-btn-primary" type="button" data-action="open-aliyun-transfer">${icon("search", 16)}找资源</button>
+            <button class="btn cinema-btn-secondary" type="button" data-action="add-subscription" data-index="${heroIndex}" data-source="trending" ${heroAdded ? "disabled" : ""}>${icon("bell", 16)}${heroAdded ? "已订阅" : "订阅"}</button>
+          </div>
+          <div class="cinema-hero-controls">
+            <div class="cinema-dots">${heroItems
+              .map(
+                (_, index) =>
+                  `<button type="button" class="cinema-dot ${index === heroIndex ? "active" : ""}" data-action="subscription-hero-index" data-index="${index}" aria-label="第 ${index + 1} 部趋势影视"></button>`
+              )
+              .join("")}</div>
+            <div class="cinema-arrows">
+              <button type="button" class="cinema-arrow" data-action="subscription-hero-prev" aria-label="上一部">‹</button>
+              <button type="button" class="cinema-arrow" data-action="subscription-hero-next" aria-label="下一部">›</button>
+            </div>
+          </div>
+        </div>
+        <div class="cinema-hero-poster">${subscriptionPosterHtml(hero, "cinema-hero-poster-img")}</div>`
+      : `<div class="cinema-hero-empty">
+          <span class="eyebrow">TMDB TRENDING</span>
+          <h2>通过 TMDB 发现想看的影视</h2>
+          <p>${data.tmdb_configured === false ? "还没有配置 TMDB API Key，请先到「核心设置 → TMDB」填写。" : trendingData.error || "搜索电影或剧集，找到喜欢的作品后加入订阅。"}</p>
+        </div>`;
+    const searchResultsHtml = searchMode
+      ? `<section class="panel settings-card settings-card-wide subscription-search-results">
+          <div class="subscription-result-head">
+            <div><strong>搜索结果</strong><span>${results.length} 条${state.subscriptionQuery ? ` · “${esc(state.subscriptionQuery)}”` : ""}</span></div>
+            <button class="btn btn-secondary btn-sm" type="button" data-action="clear-subscription-search">返回本周趋势</button>
+          </div>
+          ${results.length
+            ? `<div class="subscription-grid">${results
+                .map((item, index) =>
+                  subscriptionResultCardHtml(
+                    item,
+                    index,
+                    "results",
+                    subscribedKeys.has(`${item.media_type}-${item.tmdb_id}`)
+                  )
+                )
+                .join("")}</div>`
+            : `<div class="empty-state compact"><span class="empty-icon">${icon("search", 22)}</span><h3>没有找到匹配的影视</h3><p>可以换一个片名、输入 TMDB ID，或切换全部、电影、剧集后再搜索。</p></div>`}
+        </section>`
+      : "";
+    const trendHtml = !searchMode && trending.length
+      ? `<section class="cinema-trend-section">
+          <div class="cinema-trend-head">
+            <div><span class="cinema-section-mark"></span><h2>本周趋势</h2><span>${trending.length} 部</span></div>
+            <div class="cinema-trend-arrows">
+              <button type="button" class="cinema-arrow" data-action="scroll-trending" data-dir="-1" aria-label="向左滚动">‹</button>
+              <button type="button" class="cinema-arrow" data-action="scroll-trending" data-dir="1" aria-label="向右滚动">›</button>
+            </div>
+          </div>
+          <div class="cinema-trend-row">${trending
+            .map((item, index) => {
+              const added = subscribedKeys.has(`${item.media_type}-${item.tmdb_id}`);
+              return `<article class="cinema-trend-card">
+                <div class="cinema-poster-wrap">
+                  ${subscriptionPosterHtml(item, "cinema-trend-poster")}
+                  <span class="cinema-score">★ ${esc(Number(item.rating || 0).toFixed(1))}</span>
+                  <button type="button" class="cinema-subscribe-chip ${added ? "is-added" : ""}" data-action="add-subscription" data-index="${index}" data-source="trending" ${added ? "disabled" : ""}>${added ? "已订阅" : "+ 订阅"}</button>
                 </div>
-              </div>
-            </article>`;
-          })
-          .join("")}</div>`
-      : state.subscriptionSearched
-        ? `<div class="empty-state compact"><span class="empty-icon">${icon("search", 22)}</span><h3>没有找到匹配的影视</h3><p>可以换一个片名或切换电影、剧集后再搜索。</p></div>`
-        : "";
-    return `<section class="panel settings-card settings-card-wide subscription-search-panel">
-      <div class="card-title-row">
-        <div class="card-title">
-          <span class="card-title-icon">${icon("sparkles", 19)}</span>
-          <div><h2>通过 TMDB 搜索订阅</h2><p>搜索电影或剧集并加入订阅列表，后续可统一跟踪想看的影视。</p></div>
+                <div class="cinema-trend-title" title="${esc(item.title || "")}">${esc(item.title || "")}</div>
+                <div class="cinema-trend-meta">${item.media_type === "tv" ? "剧集" : "电影"}${item.year ? ` · ${esc(item.year)}` : ""}</div>
+              </article>`;
+            })
+            .join("")}</div>
+        </section>`
+      : "";
+    return `<div class="cinema-subscriptions">
+      <section class="cinema-hero">
+        ${heroHtml}
+        <div class="cinema-topbar">
+          <form id="subscription-search-form" class="cinema-search-form" novalidate>
+            <span class="cinema-search-icon">${icon("search", 18)}</span>
+            <input id="subscription-query" name="query" type="search" value="${esc(state.subscriptionQuery || "")}" placeholder="搜索电影、剧集（中英文均可）或 TMDB ID" autocomplete="off">
+            <button type="submit" class="cinema-search-button">搜索</button>
+          </form>
+          <div class="cinema-filter-row">${filterHtml}</div>
+          <div class="cinema-target">${icon("download", 15)}<span>转存到 ${esc(targetPath)}</span></div>
+          <div class="form-error" id="subscription-search-error" role="alert" hidden></div>
         </div>
-      </div>
-      <form id="subscription-search-form" class="form-stack" novalidate>
-        <div class="subscription-search-row">
-          <div class="field subscription-query-field">
-            <label for="subscription-query">影视名称</label>
-            <input id="subscription-query" name="query" type="search" value="${esc(state.subscriptionQuery || "")}" placeholder="输入电影或剧集名称" autocomplete="off">
+      </section>
+      ${searchResultsHtml}
+      ${trendHtml}
+      ${!searchMode && trendingData.error ? `<div class="inline-note">${icon("info", 15)}<span>${esc(trendingData.error)}</span></div>` : ""}
+      <section class="panel settings-card settings-card-wide subscription-list-panel">
+        <div class="card-title-row">
+          <div class="card-title">
+            <span class="card-title-icon">${icon("film", 19)}</span>
+            <div><h2>我的订阅</h2><p>共 ${items.length} 部影视</p></div>
           </div>
-          <div class="field subscription-type-field">
-            <label for="subscription-media-type">类型</label>
-            <select id="subscription-media-type" name="media_type">
-              <option value="movie" ${searchType === "movie" ? "selected" : ""}>电影</option>
-              <option value="tv" ${searchType === "tv" ? "selected" : ""}>剧集</option>
-            </select>
-          </div>
-          <button class="btn btn-primary subscription-search-button" type="submit">${icon("search", 16)}搜索</button>
         </div>
-        <div class="form-error" id="subscription-search-error" role="alert" hidden></div>
-      </form>
-      ${data.tmdb_configured === false ? `<div class="inline-note">${icon("info", 15)}<span>还没有配置 TMDB API Key，请先到「核心设置 → TMDB」填写。</span></div>` : ""}
-      ${resultsHtml}
-    </section>
-    <section class="panel settings-card settings-card-wide subscription-list-panel">
-      <div class="card-title-row">
-        <div class="card-title">
-          <span class="card-title-icon">${icon("film", 19)}</span>
-          <div><h2>我的订阅</h2><p>共 ${items.length} 部影视</p></div>
-        </div>
-      </div>
-      ${items.length
-        ? `<div class="subscription-grid">${items
-            .map(
-              (item) => `<article class="subscription-card subscription-card-subscribed">
-                ${item.poster_url ? `<img class="subscription-poster" src="${esc(item.poster_url)}" alt="${esc(item.title)}" loading="lazy">` : `<div class="subscription-poster subscription-poster-empty">${icon("film", 26)}</div>`}
-                <div class="subscription-card-main">
-                  <span class="eyebrow">${item.media_type === "tv" ? "剧集" : "电影"}${item.year ? ` · ${esc(item.year)}` : ""}</span>
-                  <h3>${esc(item.title || "")}</h3>
-                  ${item.original_title && item.original_title !== item.title ? `<p class="subscription-original">${esc(item.original_title)}</p>` : ""}
-                  <p class="subscription-overview">${esc(item.overview || "TMDB 暂无简介")}</p>
-                  <div class="subscription-card-actions">
-                    <span class="badge badge-muted">TMDB ${esc(item.tmdb_id)}</span>
-                    <button class="btn btn-ghost btn-danger-ghost btn-sm" type="button" data-action="remove-subscription" data-id="${esc(item.id)}">${icon("trash", 14)}取消订阅</button>
+        ${items.length
+          ? `<div class="subscription-grid">${items
+              .map(
+                (item) => `<article class="subscription-card subscription-card-subscribed">
+                  ${subscriptionPosterHtml(item)}
+                  <div class="subscription-card-main">
+                    <span class="eyebrow">${item.media_type === "tv" ? "剧集" : "电影"}${item.year ? ` · ${esc(item.year)}` : ""}</span>
+                    <h3>${esc(item.title || "")}</h3>
+                    ${item.original_title && item.original_title !== item.title ? `<p class="subscription-original">${esc(item.original_title)}</p>` : ""}
+                    <p class="subscription-overview">${esc(item.overview || "TMDB 暂无简介")}</p>
+                    <div class="subscription-card-actions">
+                      <span class="badge badge-muted">TMDB ${esc(item.tmdb_id)}</span>
+                      <button class="btn btn-ghost btn-danger-ghost btn-sm" type="button" data-action="remove-subscription" data-id="${esc(item.id)}">${icon("trash", 14)}取消订阅</button>
+                    </div>
                   </div>
-                </div>
-              </article>`
-            )
-            .join("")}</div>`
-        : `<div class="empty-state compact"><span class="empty-icon">${icon("film", 22)}</span><h3>还没有订阅任何影视</h3><p>在上方搜索 TMDB，找到想看的电影或剧集后点击「订阅」。</p></div>`}
-    </section>`;
+                </article>`
+              )
+              .join("")}</div>`
+          : `<div class="empty-state compact"><span class="empty-icon">${icon("film", 22)}</span><h3>还没有订阅任何影视</h3><p>在上方搜索 TMDB，找到想看的电影或剧集后点击「订阅」。</p></div>`}
+      </section>
+    </div>`;
   }
 
-  async function searchSubscriptions(form) {
-    const queryInput = form.querySelector("#subscription-query");
-    const typeSelect = form.querySelector("#subscription-media-type");
-    const query = queryInput ? queryInput.value.trim() : "";
-    const mediaType = typeSelect && typeSelect.value === "tv" ? "tv" : "movie";
+  async function runSubscriptionSearch(query, mediaType, button = null) {
     const errorEl = document.getElementById("subscription-search-error");
     if (errorEl) {
       errorEl.textContent = "";
@@ -918,14 +1009,13 @@
     }
     if (!query) {
       if (errorEl) {
-        errorEl.textContent = "请输入要搜索的影视名称";
+        errorEl.textContent = "请输入要搜索的影视名称或 TMDB ID";
         errorEl.hidden = false;
       }
       return;
     }
     state.subscriptionQuery = query;
     state.subscriptionMediaType = mediaType;
-    const button = form.querySelector('button[type="submit"]');
     if (button) setButtonBusy(button, true, "搜索中…");
     try {
       const data = await api("/api/subscriptions/search", {
@@ -934,6 +1024,7 @@
       });
       state.subscriptionResults = Array.isArray(data.results) ? data.results : [];
       state.subscriptionSearched = true;
+      state.subscriptionHeroIndex = 0;
       render();
     } catch (error) {
       if (error.status !== 401) {
@@ -948,9 +1039,25 @@
     }
   }
 
+  async function searchSubscriptions(form) {
+    const queryInput = form.querySelector("#subscription-query");
+    const query = queryInput ? queryInput.value.trim() : "";
+    const mediaType = ["all", "movie", "tv"].includes(state.subscriptionMediaType)
+      ? state.subscriptionMediaType
+      : "all";
+    const button = form.querySelector('button[type="submit"]');
+    await runSubscriptionSearch(query, mediaType, button);
+  }
+
   async function addSubscription(button) {
     const index = Number(button.dataset.index);
-    const item = Array.isArray(state.subscriptionResults) ? state.subscriptionResults[index] : null;
+    const source = button.dataset.source === "trending" ? "trending" : "results";
+    const pool = source === "trending"
+      ? state.subscriptionTrending?.items || []
+      : Array.isArray(state.subscriptionResults)
+        ? state.subscriptionResults
+        : [];
+    const item = pool[index];
     if (!item) return;
     setButtonBusy(button, true, "订阅中…");
     try {
@@ -965,6 +1072,27 @@
       if (error.status !== 401) showToast(error.message || "订阅失败", "error");
       if (document.body.contains(button)) setButtonBusy(button, false);
     }
+  }
+
+  function stopSubscriptionHero() {
+    if (state.subscriptionHeroTimer) {
+      window.clearTimeout(state.subscriptionHeroTimer);
+      state.subscriptionHeroTimer = null;
+    }
+  }
+
+  function scheduleSubscriptionHero() {
+    stopSubscriptionHero();
+    if (state.view !== "subscriptions" || state.subscriptionSearched) return;
+    const count = Array.isArray(state.subscriptionTrending?.items)
+      ? Math.min(6, state.subscriptionTrending.items.length)
+      : 0;
+    if (count <= 1) return;
+    state.subscriptionHeroTimer = window.setTimeout(() => {
+      if (state.view !== "subscriptions" || state.subscriptionSearched) return;
+      state.subscriptionHeroIndex = ((Number(state.subscriptionHeroIndex) || 0) + 1) % count;
+      render();
+    }, 7000);
   }
 
   async function removeSubscription(button) {
@@ -3590,12 +3718,44 @@ adult:
     const data = state.aliyun;
     if (!data) return loadingPanelHtml("正在读取阿里云盘配置…");
     const config = data.config || {};
-    return `<div class="aliyun-grid">
+    const qr = state.aliyunQr;
+    const qrActive = qr && ["waiting", "scanned"].includes(qr.status);
+    const qrImage = qr
+      ? qr.qr_image ||
+        (qr.qr_link
+          ? `<img src="https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(qr.qr_link)}" alt="阿里云盘登录二维码">`
+          : "")
+      : "";
+    const qrBody = qrActive
+      ? `<div class="p115-qr-image aliyun-qr-image">${qrImage}</div>
+        <p class="aliyun-qr-status">${esc(qr.message || "请使用阿里云盘 App 扫码登录")}</p>
+        <div class="aliyun-qr-actions">
+          <button class="btn btn-secondary btn-sm" type="button" data-action="start-aliyun-qr">重新生成二维码</button>
+          <button class="btn btn-ghost btn-sm" type="button" data-action="cancel-aliyun-qr">取消</button>
+        </div>`
+      : `<div class="aliyun-qr-placeholder">${icon("qrCode", 56)}</div>
+        ${qr && qr.message ? `<p class="form-error aliyun-qr-error">${esc(qr.message)}</p>` : ""}
+        <p class="aliyun-qr-status">${config.refresh_token_set ? "已保存阿里云盘登录凭据，可重新扫码更换账号。" : "使用阿里云盘 App 扫描二维码登录，登录成功后自动保存 Refresh Token。"}</p>
+        <div class="aliyun-qr-actions">
+          <button class="btn btn-primary" type="button" data-action="start-aliyun-qr">${icon("qrCode", 16)}生成登录二维码</button>
+        </div>`;
+    return `<div class="aliyun-account-layout">
+      <div class="aliyun-grid">
+      <section class="panel settings-card aliyun-qr-card">
+        <div class="card-title-row">
+          <div class="card-title">
+            <span class="card-title-icon">${icon("qrCode", 19)}</span>
+            <div><h2>阿里云盘扫码登录</h2><p>扫码确认后自动获取并保存 Refresh Token</p></div>
+          </div>
+          <span class="badge ${config.refresh_token_set ? "badge-success" : "badge-muted"}">${config.refresh_token_set ? "已配置" : "未配置"}</span>
+        </div>
+        <div class="aliyun-qr-body">${qrBody}</div>
+      </section>
       <section class="panel settings-card settings-card-wide">
         <div class="card-title-row">
           <div class="card-title">
             <span class="card-title-icon">${icon("download", 19)}</span>
-            <div><h2>阿里云盘转存下载</h2><p>配置阿里云盘访问凭据与 115 转存目标，为后续云盘转存下载做准备。</p></div>
+            <div><h2>转存下载配置</h2><p>配置 115 转存目标与自动整理选项，也可以手动填写 Refresh Token。</p></div>
           </div>
         </div>
         <form id="aliyun-config-form" class="form-stack" novalidate>
@@ -3628,7 +3788,7 @@ adult:
           </div>
           <div class="toggle-group">
             <label class="toggle-row">
-              <span class="toggle-copy"><strong>转存后自动进入等待整理</strong><small>转入 115 后自动把文件放入等待整理目录。</small></span>
+              <span class="toggle-copy"><strong>转存后自动整理</strong><small>转入 115 后自动触发媒体整理，识别并归档到媒体库。</small></span>
               <input id="aliyun-auto-transfer" name="auto_transfer" type="checkbox" ${config.auto_transfer ? "checked" : ""}>
               <span class="switch" aria-hidden="true"></span>
             </label>
@@ -3639,6 +3799,7 @@ adult:
           </div>
         </form>
       </section>
+      </div>
       <section class="panel settings-card">
         <div class="card-title-row">
           <div class="card-title">
@@ -3683,7 +3844,7 @@ adult:
         content = `<div class="p115-grid">${p115ProfileCardsHtml(account)}</div>`;
       }
     }
-    return `<div class="account-page"><div class="settings-tabs account-tabs">${tabsHtml}</div>${content}</div>`;
+    return `<div class="account-page"><div class="settings-tabbar account-tabs">${tabsHtml}</div>${content}</div>`;
   }
 
   function p115DevicesModalHtml(modal) {
@@ -3884,6 +4045,92 @@ adult:
     });
   }
 
+  function stopAliyunPolling() {
+    if (state.aliyunQrTimer) {
+      window.clearTimeout(state.aliyunQrTimer);
+      state.aliyunQrTimer = null;
+    }
+    state.aliyunQrPolling = false;
+  }
+
+  function scheduleAliyunPolling(delay = 1600) {
+    if (
+      !state.user ||
+      state.view !== "p115" ||
+      state.accountTab !== "aliyun" ||
+      !state.aliyunQr ||
+      !["waiting", "scanned"].includes(state.aliyunQr.status)
+    ) {
+      return;
+    }
+    window.clearTimeout(state.aliyunQrTimer);
+    state.aliyunQrTimer = window.setTimeout(pollAliyunQr, delay);
+  }
+
+  async function pollAliyunQr() {
+    state.aliyunQrTimer = null;
+    const qr = state.aliyunQr;
+    if (
+      !qr ||
+      state.aliyunQrPolling ||
+      state.view !== "p115" ||
+      state.accountTab !== "aliyun" ||
+      !state.user
+    ) {
+      return;
+    }
+    state.aliyunQrPolling = true;
+    try {
+      const result = await api(`/api/aliyun/qrcode/${qr.session_id}`);
+      if (state.aliyunQr !== qr) return;
+      if (result.status === "logged_in") {
+        stopAliyunPolling();
+        state.aliyunQr = null;
+        state.aliyun = result.config || state.aliyun;
+        showToast(result.message || "阿里云盘登录成功", "success");
+        render();
+        return;
+      }
+      const nextStatus = result.status || "error";
+      const nextQr = { ...qr, status: nextStatus, message: result.message || qr.message || "" };
+      state.aliyunQr = nextQr;
+      if (["waiting", "scanned"].includes(nextStatus)) {
+        if (nextStatus !== qr.status) render();
+        scheduleAliyunPolling(1600);
+        return;
+      }
+      render();
+    } catch (error) {
+      if (error.status === 401) return;
+      if (state.aliyunQr === qr) {
+        state.aliyunQr = { ...qr, status: "error", message: error.message || "阿里云盘登录状态查询失败" };
+        render();
+      }
+    } finally {
+      state.aliyunQrPolling = false;
+    }
+  }
+
+  async function startAliyunQr(button) {
+    if (button) setButtonBusy(button, true, "生成中…");
+    try {
+      const result = await api("/api/aliyun/qrcode", { method: "POST", body: {} });
+      stopAliyunPolling();
+      state.aliyunQr = {
+        ...(result.qr || {}),
+        status: "waiting",
+        message: result.qr?.message || "请使用阿里云盘 App 扫码登录",
+      };
+      render();
+      scheduleAliyunPolling(1500);
+    } catch (error) {
+      if (error.status !== 401) {
+        showToast(error.message || "阿里云盘二维码生成失败", "error");
+        if (button && document.body.contains(button)) setButtonBusy(button, false);
+      }
+    }
+  }
+
   async function saveAliyunConfig(form) {
     const enabled = Boolean(form.querySelector("#aliyun-enabled")?.checked);
     const autoTransfer = Boolean(form.querySelector("#aliyun-auto-transfer")?.checked);
@@ -3969,6 +4216,32 @@ adult:
       }
     } else if (view === "subscriptions") {
       state.subscriptions = await api("/api/subscriptions");
+      state.subscriptionSearched = false;
+      state.subscriptionResults = [];
+      state.subscriptionQuery = "";
+      state.subscriptionHeroIndex = 0;
+      try {
+        state.aliyun = await api("/api/aliyun/config");
+      } catch (error) {
+        if (error.status === 401) throw error;
+      }
+      if (state.subscriptions.tmdb_configured) {
+        try {
+          state.subscriptionTrending = await api("/api/subscriptions/trending");
+        } catch (error) {
+          if (error.status === 401) throw error;
+          state.subscriptionTrending = {
+            items: [],
+            target_path: state.aliyun?.config?.target_path || "/影视整理/等待整理",
+            error: error.message || "TMDB 趋势加载失败",
+          };
+        }
+      } else {
+        state.subscriptionTrending = {
+          items: [],
+          target_path: state.aliyun?.config?.target_path || "/影视整理/等待整理",
+        };
+      }
     } else if (view === "settings") {
       const settingsData = await api("/api/settings");
       setSettings(settingsData.settings);
@@ -3994,15 +4267,20 @@ adult:
   }
 
   async function loadAndRender(view, showLoader = true) {
-    if (!VIEW_META[view]) view = "dashboard";
-    if (view !== "logs") stopLogsPolling();
-    const token = ++state.loadToken;
+      if (!VIEW_META[view]) view = "dashboard";
+      if (view !== "logs") stopLogsPolling();
+      if (view !== "subscriptions") stopSubscriptionHero();
+      const token = ++state.loadToken;
     state.view = view;
     state.loadError = null;
-    if (view !== "p115" && state.p115Qr) {
-      stopP115Polling();
-      state.p115Qr = null;
-    }
+      if (view !== "p115" && state.p115Qr) {
+        stopP115Polling();
+        state.p115Qr = null;
+      }
+      if (view !== "p115") {
+        stopAliyunPolling();
+        state.aliyunQr = null;
+      }
     if (showLoader) {
       state.loadingView = true;
       render();
@@ -5116,6 +5394,10 @@ adult:
         break;
       case "switch-account-tab":
         state.accountTab = actionEl.dataset.tab === "aliyun" ? "aliyun" : "p115";
+        if (state.accountTab !== "aliyun") {
+          stopAliyunPolling();
+          state.aliyunQr = null;
+        }
         render();
         break;
       case "add-subscription":
@@ -5123,6 +5405,63 @@ adult:
         break;
       case "remove-subscription":
         await removeSubscription(actionEl);
+        break;
+      case "subscription-filter": {
+        const nextFilter = ["all", "movie", "tv"].includes(actionEl.dataset.filter)
+          ? actionEl.dataset.filter
+          : "all";
+        if (nextFilter !== state.subscriptionMediaType) {
+          state.subscriptionMediaType = nextFilter;
+          if (state.subscriptionSearched && state.subscriptionQuery) {
+            await runSubscriptionSearch(state.subscriptionQuery, nextFilter);
+          } else {
+            render();
+          }
+        }
+        break;
+      }
+      case "subscription-hero-prev":
+      case "subscription-hero-next": {
+        const count = Math.min(6, state.subscriptionTrending?.items?.length || 0);
+        if (count > 0) {
+          const step = actionEl.dataset.action === "subscription-hero-prev" ? -1 : 1;
+          state.subscriptionHeroIndex = ((Number(state.subscriptionHeroIndex) || 0) + step + count) % count;
+          render();
+        }
+        break;
+      }
+      case "subscription-hero-index": {
+        const count = Math.min(6, state.subscriptionTrending?.items?.length || 0);
+        const index = Number(actionEl.dataset.index);
+        if (count > 0 && Number.isFinite(index)) {
+          state.subscriptionHeroIndex = Math.max(0, Math.min(count - 1, index));
+          render();
+        }
+        break;
+      }
+      case "clear-subscription-search":
+        state.subscriptionSearched = false;
+        state.subscriptionResults = [];
+        state.subscriptionQuery = "";
+        render();
+        break;
+      case "scroll-trending": {
+        const row = document.querySelector(".cinema-trend-row");
+        if (row) row.scrollBy({ left: Number(actionEl.dataset.dir || 1) * 520, behavior: "smooth" });
+        break;
+      }
+      case "open-aliyun-transfer":
+        state.accountTab = "aliyun";
+        if (state.view === "p115") render();
+        else location.hash = "#/p115";
+        break;
+      case "start-aliyun-qr":
+        await startAliyunQr(actionEl);
+        break;
+      case "cancel-aliyun-qr":
+        stopAliyunPolling();
+        state.aliyunQr = null;
+        render();
         break;
       case "save-sync-config":
         await saveSyncConfig();
@@ -5626,6 +5965,9 @@ adult:
     ) {
       const yamlKind = state.organizerTab;
       window.setTimeout(() => analyzeOrganizerYaml(yamlKind), 0);
+    }
+    if (state.view === "subscriptions") {
+      window.setTimeout(scheduleSubscriptionHero, 0);
     }
   }
 

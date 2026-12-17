@@ -2,3 +2,4 @@ p115client==0.0.9.8.5.1
 pycryptodome>=3.20
 PyYAML>=6.0
 pypinyin>=0.50
+qrcode>=7.4

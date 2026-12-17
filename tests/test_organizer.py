@@ -1584,6 +1584,107 @@ class OrganizerServiceTests(unittest.TestCase):
         cleared = self.service.update_aliyun_config({"clear_refresh_token": True})
         self.assertFalse(cleared["config"]["refresh_token_set"])
 
+    def test_subscription_trending_returns_backdrops_and_target(self) -> None:
+        class FakeSettings(dict):
+            def get(self, key, default=None):
+                if key == "tmdb_api_key":
+                    return "key"
+                return super().get(key, default)
+
+        fake_response = {
+            "results": [
+                {
+                    "id": 1001,
+                    "media_type": "movie",
+                    "title": "趋势电影",
+                    "release_date": "2026-01-02",
+                    "vote_average": 8.26,
+                    "poster_path": "/p.jpg",
+                    "backdrop_path": "/b.jpg",
+                    "overview": "趋势简介",
+                },
+                {
+                    "id": 1002,
+                    "media_type": "tv",
+                    "name": "趋势剧集",
+                    "first_air_date": "2026-02-03",
+                    "vote_average": 7.5,
+                    "poster_path": "/tp.jpg",
+                    "backdrop_path": "/tb.jpg",
+                },
+                {"id": 1003, "media_type": "person", "name": "人物"},
+            ]
+        }
+        with (
+            patch.object(
+                self.service,
+                "get_settings",
+                return_value=FakeSettings(
+                    tmdb_image_url="https://image.tmdb.org",
+                    tmdb_language="zh-CN",
+                ),
+            ),
+            patch.object(
+                self.service,
+                "get_aliyun_config",
+                return_value={"config": {"target_path": "/自定义/等待整理"}},
+            ),
+            patch.object(
+                organizer, "_tmdb_request", return_value=fake_response
+            ) as request,
+        ):
+            result = self.service.get_subscription_trending()
+        self.assertEqual(result["total"], 2)
+        self.assertEqual(result["target_path"], "/自定义/等待整理")
+        self.assertEqual(
+            result["items"][0]["backdrop_url"],
+            "https://image.tmdb.org/t/p/w780/b.jpg",
+        )
+        self.assertEqual(result["items"][0]["rating"], 8.3)
+        self.assertEqual(request.call_args.args[0], "/trending/all/week")
+
+    def test_aliyun_qr_login_saves_refresh_token(self) -> None:
+        import base64
+
+        generate_payload = {
+            "content": {
+                "data": {
+                    "t": "123",
+                    "ck": "abc",
+                    "codeContent": "https://www.alipan.com/oauth/qrcode/test",
+                }
+            }
+        }
+        biz = {"pds_login_result": {"refreshToken": "qr-refresh-token", "nickName": "云盘用户"}}
+        encoded_biz = base64.b64encode(
+            json.dumps(biz, ensure_ascii=False).encode("gb18030")
+        ).decode("ascii")
+        confirm_payload = {
+            "content": {
+                "data": {"qrCodeStatus": "CONFIRMED", "bizExt": encoded_biz}
+            }
+        }
+        with (
+            patch.object(
+                self.service,
+                "_aliyun_qr_request",
+                side_effect=[b"{}", json.dumps(generate_payload).encode("utf-8")],
+            ),
+            patch.object(self.service, "_aliyun_qr_svg", return_value="<svg></svg>"),
+        ):
+            qr = self.service.start_aliyun_qr_login()
+        self.assertEqual(qr["status"], "waiting")
+        self.assertEqual(len(qr["session_id"]), 32)
+        with patch.object(
+            self.service,
+            "_aliyun_qr_request",
+            return_value=json.dumps(confirm_payload).encode("utf-8"),
+        ):
+            polled = self.service.poll_aliyun_qr_login(qr["session_id"])
+        self.assertEqual(polled["status"], "logged_in")
+        self.assertTrue(polled["config"]["config"]["refresh_token_set"])
+        self.assertEqual(polled["account_name"], "云盘用户")
+
 
 class FakeP115OrganizerBackend:
     def __init__(self, roots: list[str], files: list[dict]):

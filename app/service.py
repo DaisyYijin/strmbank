@@ -3,6 +3,8 @@ from __future__ import annotations
 import base64
 import binascii
 import hmac
+import http.cookiejar
+import io
 import json
 import logging
 import os
@@ -165,6 +167,8 @@ class AppService:
         self._login_guard: dict[str, dict] = {}
         self._p115_qr_lock = threading.Lock()
         self._p115_qr_sessions: dict[str, dict] = {}
+        self._aliyun_qr_lock = threading.Lock()
+        self._aliyun_qr_sessions: dict[str, dict] = {}
         self.active_library_id: int | None = None
         self.active_run_id: int | None = None
         self.stop_event = threading.Event()
@@ -1762,18 +1766,57 @@ class AppService:
             raise ServiceError("YAML 内容过长", 413, "yaml_too_large")
         return organizer.analyze_organizer_yaml(kind, text)
 
-    def _tmdb_subscription_search(
-        self,
-        payload: object,
-    ) -> dict:
-        if not isinstance(payload, dict):
-            raise ServiceError("订阅搜索参数格式有误", 400, "invalid_subscription_search")
-        query = str(payload.get("query") or "").strip()
-        media_type = str(payload.get("media_type") or "movie").strip().lower()
-        if media_type not in {"movie", "tv"}:
-            raise ServiceError("订阅类型只支持 movie 或 tv", 400, "invalid_subscription_type")
-        if not query:
-            return {"results": [], "query": "", "media_type": media_type}
+    @staticmethod
+    def _subscription_item_payload(
+        item: dict,
+        media_type: str,
+        image_base: str,
+    ) -> dict | None:
+        if not isinstance(item, dict) or not item.get("id"):
+            return None
+        title = str(
+            item.get("title" if media_type == "movie" else "name")
+            or item.get("original_title" if media_type == "movie" else "original_name")
+            or ""
+        ).strip()
+        if not title:
+            return None
+        original_title = str(
+            item.get("original_title" if media_type == "movie" else "original_name")
+            or ""
+        ).strip()
+        date_text = str(
+            item.get("release_date" if media_type == "movie" else "first_air_date")
+            or ""
+        )
+        poster_path = str(item.get("poster_path") or "").strip()
+        backdrop_path = str(item.get("backdrop_path") or "").strip()
+        try:
+            rating = round(float(item.get("vote_average") or 0), 1)
+        except (TypeError, ValueError):
+            rating = 0.0
+        return {
+            "id": f"{media_type}-{item['id']}",
+            "tmdb_id": str(item["id"]),
+            "media_type": media_type,
+            "title": title,
+            "original_title": original_title,
+            "year": date_text[:4] if date_text[:4].isdigit() else "",
+            "overview": str(item.get("overview") or "").strip(),
+            "rating": rating,
+            "poster_url": (
+                f"{image_base}/t/p/w342{poster_path}"
+                if poster_path.startswith("/")
+                else poster_path
+            ),
+            "backdrop_url": (
+                f"{image_base}/t/p/w780{backdrop_path}"
+                if backdrop_path.startswith("/")
+                else backdrop_path
+            ),
+        }
+
+    def _subscription_tmdb_context(self) -> tuple[dict, str, str, str]:
         settings = self.get_settings()
         if not str(settings.get("tmdb_api_key") or "").strip():
             raise ServiceError(
@@ -1781,11 +1824,44 @@ class AppService:
                 400,
                 "tmdb_not_configured",
             )
-        language = str(settings.get("tmdb_language") or "zh-CN")
-        proxy = str(settings.get("project_proxy") or "")
+        return (
+            settings,
+            str(settings.get("tmdb_language") or "zh-CN"),
+            str(settings.get("project_proxy") or ""),
+            str(settings.get("tmdb_image_url") or "https://image.tmdb.org").rstrip("/"),
+        )
+
+    def _tmdb_subscription_search(self, payload: object) -> dict:
+        if not isinstance(payload, dict):
+            raise ServiceError("订阅搜索参数格式有误", 400, "invalid_subscription_search")
+        query = str(payload.get("query") or "").strip()
+        media_type = str(payload.get("media_type") or "all").strip().lower()
+        if media_type not in {"all", "movie", "tv"}:
+            raise ServiceError("订阅类型只支持 all、movie 或 tv", 400, "invalid_subscription_type")
+        if not query:
+            return {"results": [], "query": "", "media_type": media_type}
+        settings, language, proxy, image_base = self._subscription_tmdb_context()
+        results: list[dict] = []
+        if query.isdigit():
+            detail_types = ["movie", "tv"] if media_type == "all" else [media_type]
+            for detail_type in detail_types:
+                try:
+                    data = organizer._tmdb_request(
+                        f"/{detail_type}/{query}",
+                        {"language": language},
+                        settings,
+                        proxy,
+                    )
+                except organizer.OrganizerError:
+                    continue
+                item = self._subscription_item_payload(data, detail_type, image_base)
+                if item:
+                    results.append(item)
+            return {"results": results, "query": query, "media_type": media_type}
+        endpoint = "/search/multi" if media_type == "all" else f"/search/{media_type}"
         try:
             data = organizer._tmdb_request(
-                f"/search/{media_type}",
+                endpoint,
                 {
                     "query": query,
                     "language": language,
@@ -1801,44 +1877,49 @@ class AppService:
                 502,
                 "tmdb_search_failed",
             ) from exc
-        image_base = str(
-            settings.get("tmdb_image_url") or "https://image.tmdb.org"
-        ).rstrip("/")
-        results: list[dict] = []
-        for item in (data.get("results") or [])[:20]:
-            if not isinstance(item, dict) or not item.get("id"):
+        for item in (data.get("results") or [])[:24]:
+            if not isinstance(item, dict):
                 continue
-            title = str(
-                item.get("title" if media_type == "movie" else "name")
-                or item.get("original_title" if media_type == "movie" else "original_name")
-                or ""
-            ).strip()
-            original_title = str(
-                item.get("original_title" if media_type == "movie" else "original_name")
-                or ""
-            ).strip()
-            date_text = str(
-                item.get("release_date" if media_type == "movie" else "first_air_date")
-                or ""
-            )
-            poster_path = str(item.get("poster_path") or "").strip()
-            results.append(
-                {
-                    "id": f"{media_type}-{item['id']}",
-                    "tmdb_id": str(item["id"]),
-                    "media_type": media_type,
-                    "title": title,
-                    "original_title": original_title,
-                    "year": date_text[:4] if date_text[:4].isdigit() else "",
-                    "overview": str(item.get("overview") or "").strip(),
-                    "poster_url": (
-                        f"{image_base}/t/p/w342{poster_path}"
-                        if poster_path.startswith("/")
-                        else poster_path
-                    ),
-                }
-            )
+            item_type = str(item.get("media_type") or media_type)
+            if item_type not in {"movie", "tv"}:
+                continue
+            normalized = self._subscription_item_payload(item, item_type, image_base)
+            if normalized:
+                results.append(normalized)
         return {"results": results, "query": query, "media_type": media_type}
+
+    def get_subscription_trending(self) -> dict:
+        settings, language, proxy, image_base = self._subscription_tmdb_context()
+        try:
+            data = organizer._tmdb_request(
+                "/trending/all/week",
+                {"language": language},
+                settings,
+                proxy,
+            )
+        except organizer.OrganizerError as exc:
+            raise ServiceError(
+                f"TMDB 趋势读取失败：{exc}",
+                502,
+                "tmdb_trending_failed",
+            ) from exc
+        items: list[dict] = []
+        for raw in (data.get("results") or [])[:20]:
+            if not isinstance(raw, dict):
+                continue
+            item_type = str(raw.get("media_type") or "")
+            if item_type not in {"movie", "tv"}:
+                continue
+            normalized = self._subscription_item_payload(raw, item_type, image_base)
+            if normalized:
+                items.append(normalized)
+        aliyun_config = self.get_aliyun_config().get("config") or {}
+        return {
+            "items": items,
+            "total": len(items),
+            "target_path": str(aliyun_config.get("target_path") or "/影视整理/等待整理"),
+            "period": "本周趋势",
+        }
 
     def get_subscriptions(self) -> dict:
         with self.db() as conn:
@@ -2047,6 +2128,220 @@ class AppService:
                 json.dumps(config, ensure_ascii=False),
             )
         return self.get_aliyun_config()
+
+    @staticmethod
+    def _aliyun_qr_headers() -> dict[str, str]:
+        return {
+            "Referer": "https://aliyundrive.com",
+            "User-Agent": (
+                "AliApp(AYSD/5.8.0) com.alicloud.databox/37029260 "
+                "Channel/36176927979800@rimet_android_5.8.0 "
+                "language/zh-CN /Android Mobile/Xiaomi Redmi"
+            ),
+            "x-canary": "client=Android,app=adrive,version=v5.8.0",
+        }
+
+    @staticmethod
+    def _aliyun_qr_svg(content: str) -> str:
+        try:
+            import qrcode
+            import qrcode.image.svg
+        except ImportError:
+            return ""
+        qr = qrcode.QRCode(border=2, box_size=10)
+        qr.add_data(content)
+        qr.make(fit=True)
+        image = qr.make_image(image_factory=qrcode.image.svg.SvgPathImage)
+        buffer = io.BytesIO()
+        image.save(buffer)
+        return buffer.getvalue().decode("utf-8", errors="ignore")
+
+    def _aliyun_qr_request(
+        self,
+        opener: urllib.request.OpenerDirector,
+        request: urllib.request.Request,
+        timeout: int = 15,
+    ) -> bytes:
+        try:
+            with opener.open(request, timeout=timeout) as response:
+                return response.read()
+        except urllib.error.HTTPError as exc:
+            raise ServiceError(
+                f"阿里云盘登录接口返回错误：HTTP {exc.code}",
+                502,
+                "aliyun_qr_http_error",
+            ) from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise ServiceError(
+                "请求阿里云盘登录服务失败，请检查项目网络或代理设置",
+                502,
+                "aliyun_qr_network_error",
+            ) from exc
+
+    def start_aliyun_qr_login(self) -> dict:
+        jar = http.cookiejar.CookieJar()
+        opener = urllib.request.build_opener(
+            urllib.request.HTTPCookieProcessor(jar)
+        )
+        headers = self._aliyun_qr_headers()
+        authorize_url = (
+            "https://auth.aliyundrive.com/v2/oauth/authorize?"
+            + urllib.parse.urlencode(
+                {
+                    "login_type": "custom",
+                    "response_type": "code",
+                    "redirect_uri": "https://www.aliyundrive.com/sign/callback",
+                    "client_id": "25dzX3vbYqktVxyX",
+                    "state": '{"origin":"file://"}',
+                }
+            )
+        )
+        authorize_request = urllib.request.Request(
+            authorize_url,
+            headers=headers,
+            method="GET",
+        )
+        self._aliyun_qr_request(opener, authorize_request)
+        generate_url = (
+            "https://passport.aliyundrive.com/newlogin/qrcode/generate.do"
+            "?appName=aliyun_drive"
+        )
+        generate_request = urllib.request.Request(
+            generate_url,
+            headers=headers,
+            method="GET",
+        )
+        raw = self._aliyun_qr_request(opener, generate_request)
+        try:
+            payload = json.loads(raw.decode("utf-8", errors="replace"))
+        except json.JSONDecodeError as exc:
+            raise ServiceError(
+                "阿里云盘二维码接口返回内容无法解析",
+                502,
+                "aliyun_qr_invalid_response",
+            ) from exc
+        qr_data = (payload.get("content") or {}).get("data") or {}
+        code_content = str(qr_data.get("codeContent") or "").strip()
+        if not code_content or not qr_data.get("t") or not qr_data.get("ck"):
+            raise ServiceError(
+                str(payload.get("message") or "阿里云盘二维码生成失败"),
+                502,
+                "aliyun_qr_generate_failed",
+            )
+        session_id = uuid.uuid4().hex
+        with self._aliyun_qr_lock:
+            now = time.time()
+            for key in [
+                key
+                for key, item in self._aliyun_qr_sessions.items()
+                if now - float(item.get("created_at") or 0) > 600
+            ]:
+                self._aliyun_qr_sessions.pop(key, None)
+            self._aliyun_qr_sessions[session_id] = {
+                "opener": opener,
+                "data": qr_data,
+                "created_at": now,
+            }
+        return {
+            "session_id": session_id,
+            "qr_link": code_content,
+            "qr_image": self._aliyun_qr_svg(code_content),
+            "status": "waiting",
+            "message": "请使用阿里云盘 App 扫码登录",
+        }
+
+    def poll_aliyun_qr_login(self, session_id: str) -> dict:
+        with self._aliyun_qr_lock:
+            session = self._aliyun_qr_sessions.get(session_id)
+        if not session:
+            raise ServiceError(
+                "阿里云盘二维码会话已失效，请重新生成",
+                404,
+                "aliyun_qr_not_found",
+            )
+        qr_data = dict(session.get("data") or {})
+        body = urllib.parse.urlencode(
+            {
+                str(key): str(value)
+                for key, value in qr_data.items()
+                if value is not None
+                and not isinstance(value, (dict, list))
+            }
+        ).encode("utf-8")
+        query_request = urllib.request.Request(
+            "https://passport.aliyundrive.com/newlogin/qrcode/query.do"
+            "?appName=aliyun_drive",
+            data=body,
+            headers=self._aliyun_qr_headers(),
+            method="POST",
+        )
+        raw = self._aliyun_qr_request(session["opener"], query_request)
+        try:
+            payload = json.loads(raw.decode("utf-8", errors="replace"))
+        except json.JSONDecodeError as exc:
+            raise ServiceError(
+                "阿里云盘登录状态返回内容无法解析",
+                502,
+                "aliyun_qr_invalid_response",
+            ) from exc
+        result_data = (payload.get("content") or {}).get("data") or {}
+        status_code = str(result_data.get("qrCodeStatus") or "NEW").upper()
+        if status_code in {"NEW", "SCANED"}:
+            return {
+                "status": "waiting" if status_code == "NEW" else "scanned",
+                "message": (
+                    "请使用阿里云盘 App 扫码登录"
+                    if status_code == "NEW"
+                    else "已扫码，请在手机阿里云盘确认登录"
+                ),
+            }
+        if status_code != "CONFIRMED":
+            with self._aliyun_qr_lock:
+                self._aliyun_qr_sessions.pop(session_id, None)
+            expired = status_code in {"EXPIRED", "CANCELED"}
+            return {
+                "status": "expired" if expired else "error",
+                "message": (
+                    "二维码已过期或取消，请重新生成"
+                    if expired
+                    else str(payload.get("message") or "阿里云盘登录未完成")
+                ),
+            }
+        biz_ext = str(result_data.get("bizExt") or "").strip()
+        refresh_token = ""
+        account_name = ""
+        try:
+            decoded = base64.b64decode(biz_ext).decode(
+                "gb18030", errors="ignore"
+            )
+            biz = json.loads(decoded)
+            login_result = biz.get("pds_login_result") or {}
+            refresh_token = str(login_result.get("refreshToken") or "").strip()
+            account_name = str(
+                login_result.get("nickName")
+                or login_result.get("userName")
+                or login_result.get("defaultDriveName")
+                or ""
+            ).strip()
+        except Exception:  # noqa: BLE001
+            refresh_token = ""
+        if not refresh_token:
+            raise ServiceError(
+                "阿里云盘登录已确认，但未取得 Refresh Token，请重新扫码",
+                502,
+                "aliyun_qr_no_token",
+            )
+        with self._aliyun_qr_lock:
+            self._aliyun_qr_sessions.pop(session_id, None)
+        config = self.update_aliyun_config(
+            {"refresh_token": refresh_token, "enabled": True}
+        )
+        return {
+            "status": "logged_in",
+            "message": "阿里云盘登录成功，已保存 Refresh Token",
+            "account_name": account_name,
+            "config": config,
+        }
 
     def test_organizer_ai(self, payload: object) -> dict:
         if not isinstance(payload, dict):
