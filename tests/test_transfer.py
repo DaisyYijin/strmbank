@@ -217,6 +217,46 @@ class TransferServiceTests(unittest.TestCase):
             self.assertTrue(self.service._check_scheduled_p115_checkin())
         perform.assert_called_once_with("schedule")
 
+    def test_aliyun_directory_browse_uses_folder_tree(self) -> None:
+        folder_map = {
+            "root": [
+                {"type": "folder", "name": "资源库", "file_id": "f1"},
+                {"type": "file", "name": "readme.txt", "file_id": "x1"},
+            ],
+            "f1": [
+                {"type": "folder", "name": "电影", "file_id": "f2"},
+                {"type": "folder", "name": "剧集", "file_id": "f3"},
+            ],
+        }
+
+        def fake_folders(access_token, drive_id, parent_id):
+            return folder_map.get(parent_id, [])
+
+        with (
+            patch.object(
+                self.service,
+                "_aliyun_access_context",
+                return_value=("token", "drive-id"),
+            ),
+            patch.object(
+                self.service,
+                "_aliyun_folder_items",
+                side_effect=fake_folders,
+            ),
+        ):
+            root = self.service.browse_aliyun_directories("/")
+            child = self.service.browse_aliyun_directories("/资源库")
+            with self.assertRaises(ServiceError):
+                self.service.browse_aliyun_directories("/不存在")
+        self.assertEqual(root["path"], "/")
+        self.assertEqual(root["directories"][0]["path"], "/资源库")
+        self.assertEqual(child["path"], "/资源库")
+        self.assertEqual(child["parent"], "/")
+        self.assertEqual(
+            [item["path"] for item in child["directories"]],
+            ["/资源库/电影", "/资源库/剧集"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

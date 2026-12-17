@@ -8,6 +8,7 @@ import io
 import json
 import logging
 import os
+import posixpath
 import re
 import sqlite3
 import threading
@@ -2327,6 +2328,167 @@ class AppService:
                 json.dumps(config, ensure_ascii=False),
             )
         return self.get_aliyun_config()
+
+    def _aliyun_access_context(self) -> tuple[str, str]:
+        with self.db() as conn:
+            raw = _meta(conn).get("aliyun_transfer_config", "")
+        try:
+            stored = json.loads(raw) if raw else {}
+        except (TypeError, json.JSONDecodeError):
+            stored = {}
+        refresh_token = str((stored or {}).get("refresh_token") or "").strip()
+        if not refresh_token:
+            raise ServiceError(
+                "请先在上方扫码登录阿里云盘",
+                400,
+                "aliyun_not_logged_in",
+            )
+        request_body = json.dumps(
+            {"refresh_token": refresh_token, "grant_type": "refresh_token"}
+        ).encode("utf-8")
+        headers = {
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+            "Referer": "https://www.aliyundrive.com/",
+            "User-Agent": "Mozilla/5.0 Strmbank",
+        }
+        last_error = ""
+        for base in ("https://api.aliyundrive.com", "https://api.alipan.com"):
+            try:
+                request = urllib.request.Request(
+                    f"{base}/v2/account/token",
+                    data=request_body,
+                    headers=headers,
+                    method="POST",
+                )
+                with urllib.request.urlopen(request, timeout=15) as response:
+                    payload = json.loads(response.read().decode("utf-8", errors="replace"))
+            except Exception as exc:  # noqa: BLE001
+                last_error = str(exc)
+                continue
+            access_token = str(payload.get("access_token") or "").strip()
+            drive_id = str(
+                payload.get("default_drive_id")
+                or payload.get("drive_id")
+                or payload.get("defaultDriveId")
+                or ""
+            ).strip()
+            if not access_token or not drive_id:
+                last_error = str(
+                    payload.get("message")
+                    or payload.get("error_description")
+                    or payload.get("error")
+                    or "阿里云盘登录凭据响应不完整"
+                )
+                continue
+            new_refresh = str(payload.get("refresh_token") or "").strip()
+            if new_refresh and new_refresh != refresh_token:
+                self.update_aliyun_config({"refresh_token": new_refresh})
+            return access_token, drive_id
+        raise ServiceError(
+            f"读取阿里云盘登录状态失败：{last_error or '网络请求失败'}",
+            502,
+            "aliyun_token_failed",
+        )
+
+    @staticmethod
+    def _aliyun_folder_items(access_token: str, drive_id: str, parent_id: str) -> list[dict]:
+        body = json.dumps(
+            {
+                "drive_id": drive_id,
+                "parent_file_id": parent_id,
+                "limit": 100,
+                "order_by": "name",
+                "order_direction": "ASC",
+                "fields": "*",
+            }
+        ).encode("utf-8")
+        headers = {
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {access_token}",
+            "Referer": "https://www.aliyundrive.com/",
+            "User-Agent": "Mozilla/5.0 Strmbank",
+        }
+        last_error = ""
+        for base in ("https://api.aliyundrive.com", "https://api.alipan.com"):
+            try:
+                request = urllib.request.Request(
+                    f"{base}/adrive/v3/file/list",
+                    data=body,
+                    headers=headers,
+                    method="POST",
+                )
+                with urllib.request.urlopen(request, timeout=15) as response:
+                    payload = json.loads(response.read().decode("utf-8", errors="replace"))
+            except Exception as exc:  # noqa: BLE001
+                last_error = str(exc)
+                continue
+            items = payload.get("items")
+            if isinstance(items, list):
+                return [item for item in items if isinstance(item, dict)]
+            last_error = str(
+                payload.get("message")
+                or payload.get("error_description")
+                or payload.get("error")
+                or "阿里云盘目录响应格式有误"
+            )
+        raise ServiceError(
+            f"读取阿里云盘目录失败：{last_error or '网络请求失败'}",
+            502,
+            "aliyun_browse_failed",
+        )
+
+    def browse_aliyun_directories(self, path: object = "/") -> dict:
+        access_token, drive_id = self._aliyun_access_context()
+        raw_path = str(path or "/").strip()
+        parts = [part for part in raw_path.split("/") if part and part != "."]
+        current_path = "/"
+        current_id = "root"
+        current_items = self._aliyun_folder_items(access_token, drive_id, current_id)
+        for part in parts:
+            matched = next(
+                (
+                    item
+                    for item in current_items
+                    if str(item.get("type") or "") == "folder"
+                    and str(item.get("name") or "") == part
+                ),
+                None,
+            )
+            if not matched or not matched.get("file_id"):
+                raise ServiceError(
+                    f"阿里云盘目录不存在：{current_path}{part}",
+                    404,
+                    "aliyun_folder_not_found",
+                )
+            current_id = str(matched["file_id"])
+            current_path = f"{current_path.rstrip('/')}/{part}"
+            current_items = self._aliyun_folder_items(access_token, drive_id, current_id)
+        directories = []
+        for item in current_items:
+            if str(item.get("type") or "") != "folder":
+                continue
+            name = str(item.get("name") or "").strip()
+            file_id = str(item.get("file_id") or "").strip()
+            if not name or not file_id:
+                continue
+            directories.append(
+                {
+                    "name": name,
+                    "path": f"{current_path.rstrip('/')}/{name}" if current_path != "/" else f"/{name}",
+                    "cid": file_id,
+                }
+            )
+        parent_path = None
+        if current_path != "/":
+            parent_path = posixpath.dirname(current_path.rstrip("/")) or "/"
+        return {
+            "path": current_path,
+            "parent": parent_path,
+            "directories": directories,
+            "entry_counts": {"files": 0},
+        }
 
     @staticmethod
     def _aliyun_qr_headers() -> dict[str, str]:

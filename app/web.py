@@ -674,6 +674,8 @@ class WebHandler(BaseHTTPRequestHandler):
             return allow({"GET": WebHandler._api_browse_local})
         if path == "/api/browse/p115":
             return allow({"GET": WebHandler._api_browse_p115})
+        if path == "/api/browse/aliyun":
+            return allow({"GET": WebHandler._api_browse_aliyun})
         if path == "/api/runs":
             return allow({"GET": WebHandler._api_runs})
         if re.fullmatch(r"/api/runs/\d+", path):
@@ -852,6 +854,11 @@ class WebHandler(BaseHTTPRequestHandler):
                 refresh=refresh_value in {"1", "true", "yes"},
             ),
         )
+
+    def _api_browse_aliyun(self, service, session, token, method, path, query) -> None:
+        params = urllib.parse.parse_qs(query)
+        path_value = (params.get("path") or ["/"])[0]
+        self._send_json(200, service.browse_aliyun_directories(path_value))
 
     def _api_runs(self, service, session, token, method, path, query) -> None:
         params = urllib.parse.parse_qs(query)

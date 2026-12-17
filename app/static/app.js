@@ -1363,14 +1363,19 @@
 
   function directoryBrowserModalHtml(modal) {
     const isP115 = modal.kind === "p115";
+    const isAliyun = modal.kind === "aliyun";
     const loading = Boolean(modal.loading);
     const subtitle = isP115
       ? "点击文件夹进入子目录，选择当前目录作为设置值"
-      : "显示容器内全部本地目录；可浏览根目录、媒体目录和配置目录";
+      : isAliyun
+        ? "点击文件夹进入子目录，选择当前阿里云盘目录作为默认目录"
+        : "显示容器内全部本地目录；可浏览根目录、媒体目录和配置目录";
+    const browserTitle = isP115 ? "浏览 115 目录" : isAliyun ? "浏览阿里云盘目录" : "浏览本地媒体目录";
+    const browserEyebrow = isP115 ? "115 DIRECTORIES" : isAliyun ? "ALIYUN DRIVE DIRECTORIES" : "LOCAL DIRECTORIES";
     return `<div class="modal modal-lg dir-browser-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
-      ${modalHeader(isP115 ? "115 DIRECTORIES" : "LOCAL DIRECTORIES", isP115 ? "浏览 115 目录" : "浏览本地媒体目录", subtitle)}
+      ${modalHeader(browserEyebrow, browserTitle, subtitle)}
       <div class="modal-body">
-        <div class="dir-current"><span>${isP115 ? "当前目录" : "当前目录（容器内）"}</span><code>${esc(modal.path || "/")}</code></div>
+        <div class="dir-current"><span>${isP115 ? "当前目录" : isAliyun ? "当前阿里云盘目录" : "当前目录（容器内）"}</span><code>${esc(modal.path || "/")}</code></div>
         <div class="dir-toolbar">
           <input id="dir-filter" class="dir-filter" type="search" placeholder="搜索当前目录" value="${esc(modal.filter || "")}" autocomplete="off" ${loading ? "disabled" : ""}>
           <span class="dir-summary" id="dir-summary">${esc(directorySummaryText(modal))}</span>
@@ -1502,7 +1507,9 @@
   }
 
   async function openDirectoryBrowser(button) {
-    const kind = button.dataset.kind === "p115" ? "p115" : "local";
+    const kind = ["p115", "aliyun"].includes(button.dataset.kind)
+      ? button.dataset.kind
+      : "local";
     const targetField = button.dataset.target || "";
     const input = document.getElementById(targetField);
     if (!input) return;
@@ -3734,7 +3741,7 @@ adult:
         <div class="p115-actions">
           <button class="btn btn-secondary btn-sm" type="button" data-action="view-p115-devices">${icon("devices", 15)}已登录设备</button>
           <button class="btn btn-secondary btn-sm" type="button" data-action="refresh-p115-account">${icon("refresh", 15)}刷新信息</button>
-          <button class="btn btn-ghost btn-sm btn-danger-ghost" type="button" data-action="logout-p115-account">${icon("logout", 15)}退出账号</button>
+          <button class="btn btn-secondary btn-sm p115-logout-btn" type="button" data-action="logout-p115-account">${icon("logout", 15)}退出账号</button>
         </div>
       </div>
       <div class="p115-info-grid">
@@ -3812,25 +3819,14 @@ adult:
           </div>
         </div>
         <form id="aliyun-config-form" class="form-stack" novalidate>
-          <div class="toggle-group">
-            <label class="toggle-row">
-              <span class="toggle-copy"><strong>启用阿里云盘转存下载</strong><small>关闭后保留已有配置，但不会执行后续转存任务。</small></span>
-              <input id="aliyun-enabled" name="enabled" type="checkbox" ${config.enabled ? "checked" : ""}>
-              <span class="switch" aria-hidden="true"></span>
-            </label>
-          </div>
-          <div class="field">
-            <label for="aliyun-refresh-token">阿里云盘 Refresh Token</label>
-            <div class="input-wrap">
-              <input id="aliyun-refresh-token" name="refresh_token" type="password" maxlength="4096" value="" autocomplete="off" placeholder="${config.refresh_token_set ? "已保存令牌，留空则保持不变" : "粘贴阿里云盘刷新令牌"}">
-              <button class="input-affix" type="button" data-action="toggle-password" data-target="aliyun-refresh-token" aria-label="显示阿里云盘 Refresh Token">${icon("eye", 17)}</button>
-            </div>
-            <span class="help">${config.refresh_token_set ? "令牌已保存。如需更换，请填写新的 Refresh Token；留空保持不变。" : "填写用于访问阿里云盘的 Refresh Token，保存后不会在页面回显。"}</span>
-          </div>
+          ${config.refresh_token_set ? `<div class="inline-note">${icon("check", 15)}<span>阿里云盘已扫码登录，转存下载已启用。</span></div>` : `<div class="inline-note">${icon("info", 15)}<span>请先在上方扫码登录阿里云盘，扫码成功后自动启用转存下载。</span></div>`}
           <div class="form-grid two">
             <div class="field">
               <label for="aliyun-default-folder">阿里云盘默认目录</label>
-              <input id="aliyun-default-folder" name="default_folder" type="text" value="${esc(config.default_folder || "")}" placeholder="例如 /影视资源 或目录 ID" spellcheck="false" autocomplete="off">
+              <div class="path-input-row">
+                <input id="aliyun-default-folder" name="default_folder" type="text" value="${esc(config.default_folder || "")}" placeholder="/影视资源" spellcheck="false" autocomplete="off">
+                <button class="btn btn-secondary path-browse-btn" type="button" data-action="browse-directory" data-kind="aliyun" data-target="aliyun-default-folder">${icon("folder", 15)}<span>浏览</span></button>
+              </div>
               <span class="help">用于查找待转存的阿里云盘文件或目录。</span>
             </div>
             <div class="field">
@@ -3853,23 +3849,6 @@ adult:
         </form>
       </section>
       </div>
-      <section class="panel settings-card">
-        <div class="card-title-row">
-          <div class="card-title">
-            <span class="card-title-icon gold">${icon("info", 19)}</span>
-            <div><h2>转存下载说明</h2><p>阿里云盘资源转入 115 网盘</p></div>
-          </div>
-        </div>
-        <div class="form-stack">
-          <div class="inline-note">${icon("info", 15)}<span>阿里云盘保存凭据后，项目可以按配置读取阿里云盘资源；115 网盘支持阿里云盘资源秒转，转存到 115 后由媒体整理继续完成识别与归档。</span></div>
-          <div class="path-list">
-            ${pathItemHtml("key", "访问凭据", config.refresh_token_set ? "已配置 Refresh Token" : "尚未配置 Refresh Token", config.refresh_token_set ? "已保存" : "待配置")}
-            ${pathItemHtml("folder", "阿里云盘目录", config.default_folder || "尚未填写", "来源")}
-            ${pathItemHtml("download", "115 目标路径", config.target_path || "尚未填写", "目标")}
-          </div>
-          <div class="inline-note">${icon("shield", 15)}<span>Refresh Token 仅保存在本项目的配置数据库中，不会在日志里输出。</span></div>
-        </div>
-      </section>
     </div>`;
   }
 
@@ -4236,9 +4215,7 @@ adult:
   }
 
   async function saveAliyunConfig(form) {
-    const enabled = Boolean(form.querySelector("#aliyun-enabled")?.checked);
     const autoTransfer = Boolean(form.querySelector("#aliyun-auto-transfer")?.checked);
-    const refreshToken = form.querySelector("#aliyun-refresh-token")?.value.trim() || "";
     const defaultFolder = form.querySelector("#aliyun-default-folder")?.value.trim() || "";
     const targetPath = form.querySelector("#aliyun-target-path")?.value.trim() || "";
     const errorEl = document.getElementById("aliyun-config-error");
@@ -4246,22 +4223,13 @@ adult:
       errorEl.textContent = "";
       errorEl.hidden = true;
     }
-    if (enabled && !refreshToken && !state.aliyun?.config?.refresh_token_set) {
-      if (errorEl) {
-        errorEl.textContent = "启用前请填写阿里云盘 Refresh Token";
-        errorEl.hidden = false;
-      }
-      return;
-    }
     const button = form.querySelector('button[type="submit"]');
     if (button) setButtonBusy(button, true, "保存中…");
     try {
       const data = await api("/api/aliyun/config", {
         method: "POST",
         body: {
-          enabled,
           auto_transfer: autoTransfer,
-          refresh_token: refreshToken,
           default_folder: defaultFolder,
           target_path: targetPath,
         },
