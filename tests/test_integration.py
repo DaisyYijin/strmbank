@@ -214,10 +214,10 @@ class IntegrationTests(unittest.TestCase):
             with urlopen(server.base_url + "/", timeout=10) as response:
                 html = response.read().decode("utf-8")
                 cache_control = str(response.headers.get("Cache-Control") or "")
-            self.assertIn("/static/app.js?v=", html)
-            self.assertIn("/static/styles.css?v=", html)
+            self.assertRegex(html, r"/static/app\.[a-f0-9]{12}\.js")
+            self.assertRegex(html, r"/static/styles\.[a-f0-9]{12}\.css")
             self.assertIn("no-store", cache_control)
-            versioned = re.search(r"/static/app\.js\?v=([a-f0-9]+)", html)
+            versioned = re.search(r"/static/app\.[a-f0-9]{12}\.js", html)
             self.assertIsNotNone(versioned)
             with urlopen(
                 server.base_url + versioned.group(0), timeout=10

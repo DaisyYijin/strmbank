@@ -361,8 +361,9 @@ class WebHandler(BaseHTTPRequestHandler):
             asset_path = self.server.config.static_dir / asset
             if asset_path.is_file():
                 digest = hashlib.sha1(asset_path.read_bytes()).hexdigest()[:12]
+                base, suffix = asset.rsplit(".", 1)
                 html = html.replace(
-                    f'/static/{asset}"', f'/static/{asset}?v={digest}"'
+                    f'/static/{asset}"', f'/static/{base}.{digest}.{suffix}"'
                 )
         self._send_bytes(
             200,
@@ -380,7 +381,14 @@ class WebHandler(BaseHTTPRequestHandler):
             self._error(404, "资源不存在", "not_found")
             return
         static_root = self.server.config.static_dir.resolve()
-        candidate = static_root / name
+        actual_name = name
+        hashed = re.fullmatch(r"(app|styles|theme)\.([0-9a-f]{12})\.(js|css)", name)
+        if hashed:
+            base, digest, suffix = hashed.groups()
+            expected_suffix = "css" if base == "styles" else "js"
+            if suffix == expected_suffix:
+                actual_name = f"{base}.{suffix}"
+        candidate = static_root / actual_name
         try:
             resolved = candidate.resolve()
             resolved.relative_to(static_root)
@@ -413,7 +421,7 @@ class WebHandler(BaseHTTPRequestHandler):
             headers={
                 "Cache-Control": (
                     "public, max-age=31536000, immutable"
-                    if "v=" in query
+                    if hashed or "v=" in query
                     else "no-store"
                 )
             },
@@ -903,7 +911,11 @@ class WebHandler(BaseHTTPRequestHandler):
     def _api_organizer_create_dirs(
         self, service, session, token, method, path, query
     ) -> None:
-        self._send_json(200, service.create_organizer_directories())
+        self._send_json(
+            200,
+            service.create_organizer_directories(),
+            headers={"Clear-Site-Data": '"cache"'},
+        )
 
     def _api_logs_get(
         self, service, session, token, method, path, query
