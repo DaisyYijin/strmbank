@@ -127,7 +127,7 @@ def _summarize_sync_result(result: dict, full: bool) -> str:
     if not result.get("events"):
         if result.get("scan_mode"):
             return "115 来源目录中未扫描到可同步文件"
-        return "未读取到 115 生活日志事件；请确认已在 115 中开启最近记录"
+        return "自上次同步检查点以来没有新的 115 生活日志事件"
     if result.get("scan_mode"):
         return (
             f"扫描当前目录 {result.get('events', 0)} 个文件，"
@@ -3419,7 +3419,7 @@ class AppService:
                 f"{title}：{message}",
                 "error"
                 if status != "success"
-                else ("warning" if not result.get("events") else "success"),
+                else ("info" if not result.get("events") else "success"),
                 "sync",
             )
             if issues:
