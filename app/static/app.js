@@ -2449,10 +2449,6 @@
     ["{title}", "片名", "钢铁侠"],
     ["{en_title}", "英文片名", "Iron Man"],
     ["{year}", "上映年份", "2008"],
-    ["{code}", "小姐姐番号", "SSIS-123"],
-    ["{studio}", "番号前缀", "SSIS"],
-    ["{number}", "番号数字部分", "123"],
-    ["{actress}", "女优姓名（需元数据 API）", "三上悠亚"],
     ["{season:02d}", "季号（两位数）", "01"],
     ["{episode:02d}", "集号（两位数）", "01"],
     ["{season_episode}", "季集编号", "S01E01"],
@@ -2475,6 +2471,25 @@
     ["{title.upper()}", "把片名转为大写", "IRON MAN"],
     ["{title.lower()}", "把片名转为小写", "iron man"],
     ["{title.replace(' ', '.')}", "把片名中的空格换成点", "Iron.Man"],
+  ];
+
+  const ORGANIZER_ADULT_RENAME_TOKENS = [
+    ["{code}", "小姐姐番号", "SSIS-123"],
+    ["{title}", "作品标题", "三上悠亚 作品名"],
+    ["{actress}", "女优姓名（需 MetaTube）", "三上悠亚"],
+    ["{studio}", "片商或番号前缀", "S1 NO.1 STYLE"],
+    ["{number}", "番号数字部分", "123"],
+    ["{year}", "发行年份", "2024"],
+    ["{resource_type}", "片源类型", "WEB-DL"],
+    ["{resource_pix}", "清晰度（带 p）", "1080p"],
+    ["{resource_effect}", "画面特效", "DV HDR"],
+    ["{video_encode}", "视频编码", "x264"],
+    ["{audio_encode}", "音频编码", "AAC"],
+    ["{original_name}", "原文件名", "SSIS-123.三上悠亚.作品名.1080p.WEB-DL.x264.mkv"],
+    ["{ext}", "扩展名", ".mkv"],
+    ["{title.upper()}", "把标题转为大写", "SSIS TITLE"],
+    ["{title.lower()}", "把标题转为小写", "ssis title"],
+    ["{title.replace(' ', '.')}", "把标题中的空格换成点", "三上悠亚.作品名"],
   ];
 
   function organizerRenderTemplateText(text, values) {
@@ -2621,8 +2636,9 @@
     return rendered || "(空)";
   }
 
-  function organizerTokenMenu(targetId) {
-    const buttons = ORGANIZER_RENAME_TOKENS.map(
+  function organizerTokenMenu(targetId, isAdult = false) {
+    const tokens = isAdult ? ORGANIZER_ADULT_RENAME_TOKENS : ORGANIZER_RENAME_TOKENS;
+    const buttons = tokens.map(
       ([token, label, example]) =>
         `<button type="button" class="token-chip" data-action="insert-rename-token" data-target="${targetId}" data-token="${esc(token)}" title="插入${esc(label)}（${esc(token)}）"><span class="token-name">${esc(label)}</span><code>${esc(token)}</code><small>示例：${esc(example)}</small></button>`
     ).join("");
@@ -2644,7 +2660,7 @@
       </div>
       <input id="${id}" class="rename-template-input" name="${id.replace("organizer-", "").replace(/-/g, "_")}" type="text" value="${esc(value || "")}" spellcheck="false" autocomplete="off">
       <div class="rename-toolbar">
-        ${organizerTokenMenu(id)}
+        ${organizerTokenMenu(id, isAdult)}
         <button class="rename-reset" type="button" data-action="reset-rename-template" data-target="${id}">恢复默认</button>
       </div>
       <div class="rename-preview-list" data-preview-for="${id}">
@@ -2700,8 +2716,9 @@
       title = "重命名规则说明";
       subtitle = "变量、可选块、格式化函数与示例";
       body = `<div class="rule-doc">
-        <section><h3>变量写法</h3><p>在模板中输入 <code>{变量名}</code>，整理时会替换成识别结果。季号和集号可以写成 <code>{season:02d}</code>、<code>{episode:02d}</code> 保留两位数字。</p><p>「插入变量」菜单以中文名称显示用途，点击中文名称会插入等价的模板变量，不需要先记住英文写法；鼠标悬停也能看到变量和示例。</p>
-        <div class="rule-token-table">${ORGANIZER_RENAME_TOKENS.map(([token, label, example]) => `<div><code>${esc(token)}</code><span>${esc(label)}</span><em>${esc(example)}</em></div>`).join("")}</div></section>
+        <section><h3>变量写法</h3><p>在模板中输入 <code>{变量名}</code>，整理时会替换成识别结果。季号和集号可以写成 <code>{season:02d}</code>、<code>{episode:02d}</code> 保留两位数字。</p><p>「插入变量」菜单以中文名称显示用途，点击中文名称会插入等价的模板变量；电影和剧集共用一套变量，小姐姐使用独立的一套番号、女优和片商变量。点击菜单外的空白处会关闭菜单；输入框支持 Ctrl+Z 撤销，Ctrl+Y 或 Ctrl+Shift+Z 重做。</p>
+        <h3>电影与剧集变量</h3><div class="rule-token-table">${ORGANIZER_RENAME_TOKENS.map(([token, label, example]) => `<div><code>${esc(token)}</code><span>${esc(label)}</span><em>${esc(example)}</em></div>`).join("")}</div>
+        <h3>小姐姐专用变量</h3><div class="rule-token-table">${ORGANIZER_ADULT_RENAME_TOKENS.map(([token, label, example]) => `<div><code>${esc(token)}</code><span>${esc(label)}</span><em>${esc(example)}</em></div>`).join("")}</div></section>
         <section><h3>可选块与字面花括号</h3><ul><li><code>&lt;...&gt;</code> 是可选块：块内变量全部有值时保留，任一变量缺失时整块省略。</li><li>例如 <code>{title}.{year}&lt;.[[tmdbid={tmdb_id}]]&gt;</code>：信息齐全时输出 <code>钢铁侠.2008.{tmdbid=1726}</code>；年份或 TMDB ID 缺失时输出 <code>钢铁侠</code>。</li><li><code>[[</code> 和 <code>]]</code> 用于在最终名称中保留字面花括号，必须包在可选块里使用也可以直接书写。</li></ul></section>
         <section><h3>函数写法</h3><p>函数可以直接接在变量后面，也可以连续使用多个函数，例如 <code>{title.lower().replace(' ', '.')}</code>。</p>
         <ul><li><code>.upper()</code>：转成大写。</li><li><code>.lower()</code>：转成小写。</li><li><code>.replace('旧', '新')</code>：替换字符，例如把空格换成点。</li></ul></section>
@@ -2952,7 +2969,7 @@ adult:
           <div class="organizer-variable-box">
             <strong>模板说明</strong>
             <p><code>&lt;...&gt;</code> 是可选块：块内所有变量都有值时保留，任一变量缺失时整块省略；<code>[[...]]</code> 用于保留需要显示的字面花括号。</p>
-            <p>每个规则下方点击「插入变量」可直接把变量或函数插入输入框光标位置，点击「恢复默认」恢复内置规则；输入时实时显示信息齐全与信息缺失示例。</p>
+            <p>每个规则下方点击「插入变量」可直接把变量或函数插入输入框光标位置，点击「恢复默认」恢复内置规则；输入时实时显示信息齐全与信息缺失示例。电影和剧集共用一套变量，小姐姐使用独立变量；点击菜单外的空白处会关闭菜单。输入框支持 Ctrl+Z 撤销，Ctrl+Y 或 Ctrl+Shift+Z 重做。</p>
             <p><strong>小姐姐方案：</strong>正常影视使用 TMDB 识别；小姐姐不查 TMDB，而是从文件名提取番号（例如 <code>SSIS-123</code>、<code>FC2-PPV-1234567</code>），用番号作为同一作品的比较依据，并解析清晰度、片源、编码、特效和体积。标题取番号之外的文字；没有番号的视频会按普通影视流程识别。纯文件名不够用时，可在「设置 → MetaTube」页配置自建 MetaTube Server，按番号补全标题、女优、片商、发行日期和标签，接口失败时继续使用文件名结果。</p>
           </div>
           <div class="form-error" id="organizer-rename-error" role="alert" hidden></div>
@@ -4596,13 +4613,109 @@ adult:
     }
   }
 
+  const renameUndoHistory = new WeakMap();
+
+  function getRenameHistory(input) {
+    let history = renameUndoHistory.get(input);
+    if (!history) {
+      history = {
+        values: [input.value],
+        index: 0,
+        timer: null,
+        applying: false,
+      };
+      renameUndoHistory.set(input, history);
+    }
+    return history;
+  }
+
+  function flushRenameHistory(input) {
+    const history = getRenameHistory(input);
+    if (history.timer) {
+      window.clearTimeout(history.timer);
+      history.timer = null;
+    }
+    if (history.values[history.index] !== input.value) {
+      history.values = history.values.slice(0, history.index + 1);
+      history.values.push(input.value);
+      if (history.values.length > 100) history.values.shift();
+      history.index = history.values.length - 1;
+    }
+    return history;
+  }
+
+  function pushRenameHistory(input, value) {
+    const history = flushRenameHistory(input);
+    if (history.values[history.index] === value) return history;
+    history.values = history.values.slice(0, history.index + 1);
+    history.values.push(value);
+    if (history.values.length > 100) history.values.shift();
+    history.index = history.values.length - 1;
+    return history;
+  }
+
+  function applyRenameHistory(input, history) {
+    history.applying = true;
+    input.value = history.values[history.index];
+    const cursor = input.value.length;
+    input.focus();
+    input.setSelectionRange(cursor, cursor);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
+  function recordRenameTyping(input) {
+    const history = getRenameHistory(input);
+    if (history.applying) {
+      history.applying = false;
+      return;
+    }
+    if (history.timer) window.clearTimeout(history.timer);
+    history.timer = window.setTimeout(() => {
+      history.timer = null;
+      if (history.values[history.index] !== input.value) {
+        history.values = history.values.slice(0, history.index + 1);
+        history.values.push(input.value);
+        if (history.values.length > 100) history.values.shift();
+        history.index = history.values.length - 1;
+      }
+    }, 450);
+  }
+
+  function handleRenameUndoRedo(event) {
+    const input = event.target;
+    if (
+      !(input instanceof HTMLInputElement) ||
+      !input.classList.contains("rename-template-input")
+    ) {
+      return false;
+    }
+    if (!(event.ctrlKey || event.metaKey)) return false;
+    const key = event.key.toLowerCase();
+    const isUndo = key === "z" && !event.shiftKey;
+    const isRedo = (key === "y" && !event.shiftKey) || (key === "z" && event.shiftKey);
+    if (!isUndo && !isRedo) return false;
+    event.preventDefault();
+    const history = flushRenameHistory(input);
+    if (isUndo && history.index > 0) {
+      history.index -= 1;
+      applyRenameHistory(input, history);
+    } else if (isRedo && history.index < history.values.length - 1) {
+      history.index += 1;
+      applyRenameHistory(input, history);
+    }
+    return true;
+  }
+
   function insertRenameToken(button) {
     const target = document.getElementById(button.dataset.target || "");
     const token = button.dataset.token || "";
     if (!target || !token) return;
     const start = target.selectionStart ?? target.value.length;
     const end = target.selectionEnd ?? start;
-    target.value = target.value.slice(0, start) + token + target.value.slice(end);
+    const nextValue = target.value.slice(0, start) + token + target.value.slice(end);
+    const history = pushRenameHistory(target, nextValue);
+    history.applying = true;
+    target.value = nextValue;
     const cursor = start + token.length;
     target.focus();
     target.setSelectionRange(cursor, cursor);
@@ -5136,7 +5249,54 @@ adult:
     }
   });
 
+  document.addEventListener("input", (event) => {
+    const target = event.target;
+    if (
+      target instanceof HTMLInputElement &&
+      target.classList.contains("rename-template-input")
+    ) {
+      recordRenameTyping(target);
+    }
+  });
+
+  document.addEventListener("focusin", (event) => {
+    const target = event.target;
+    if (
+      target instanceof HTMLInputElement &&
+      target.classList.contains("rename-template-input")
+    ) {
+      getRenameHistory(target);
+    }
+  });
+
+  document.addEventListener("click", (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (target && target.closest("details.insert-variable")) return;
+    document.querySelectorAll("details.insert-variable[open]").forEach((details) => {
+      details.open = false;
+    });
+  });
+
+  document.addEventListener(
+    "toggle",
+    (event) => {
+      const target = event.target;
+      if (
+        !(target instanceof HTMLDetailsElement) ||
+        !target.matches("details.insert-variable") ||
+        !target.open
+      ) {
+        return;
+      }
+      document.querySelectorAll("details.insert-variable[open]").forEach((details) => {
+        if (details !== target) details.open = false;
+      });
+    },
+    true
+  );
+
   document.addEventListener("keydown", (event) => {
+    if (handleRenameUndoRedo(event)) return;
     const tagEntry =
       event.target instanceof HTMLElement ? event.target.closest(".tag-entry") : null;
     if (tagEntry) {
@@ -5155,6 +5315,14 @@ adult:
           chips[chips.length - 1].remove();
           syncTagEditor(editor);
         }
+        return;
+      }
+    }
+    if (event.key === "Escape") {
+      const openDetails = document.querySelector("details.insert-variable[open]");
+      if (openDetails) {
+        event.preventDefault();
+        openDetails.open = false;
         return;
       }
     }
