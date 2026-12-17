@@ -3819,21 +3819,18 @@ adult:
           </div>
         </div>
         <form id="aliyun-config-form" class="form-stack" novalidate>
-          ${config.refresh_token_set ? `<div class="inline-note">${icon("check", 15)}<span>阿里云盘已扫码登录，转存下载已启用。</span></div>` : `<div class="inline-note">${icon("info", 15)}<span>请先在上方扫码登录阿里云盘，扫码成功后自动启用转存下载。</span></div>`}
-          <div class="form-grid two">
-            <div class="field">
-              <label for="aliyun-default-folder">阿里云盘默认目录</label>
-              <div class="path-input-row">
-                <input id="aliyun-default-folder" name="default_folder" type="text" value="${esc(config.default_folder || "")}" placeholder="/影视资源" spellcheck="false" autocomplete="off">
-                <button class="btn btn-secondary path-browse-btn" type="button" data-action="browse-directory" data-kind="aliyun" data-target="aliyun-default-folder">${icon("folder", 15)}<span>浏览</span></button>
-              </div>
-              <span class="help">用于查找待转存的阿里云盘文件或目录。</span>
+          <div class="field">
+            <label for="aliyun-default-folder">阿里云盘默认目录</label>
+            <div class="path-input-row">
+              <input id="aliyun-default-folder" name="default_folder" type="text" value="${esc(config.default_folder || "")}" placeholder="/影视资源" spellcheck="false" autocomplete="off">
+              <button class="btn btn-secondary path-browse-btn" type="button" data-action="browse-directory" data-kind="aliyun" data-target="aliyun-default-folder">${icon("folder", 15)}<span>浏览</span></button>
             </div>
-            <div class="field">
-              <label for="aliyun-target-path">115 转存目标路径</label>
-              <input id="aliyun-target-path" name="target_path" type="text" value="${esc(config.target_path || "")}" placeholder="/影视整理/等待整理" spellcheck="false" autocomplete="off">
-              <span class="help">阿里云盘内容转存到 115 后再由媒体整理识别。</span>
-            </div>
+            <span class="help">用于查找待转存的阿里云盘文件或目录。</span>
+          </div>
+          <div class="field">
+            <label for="aliyun-target-path">115 转存目标路径</label>
+            <input id="aliyun-target-path" name="target_path" type="text" value="${esc(config.target_path || "")}" placeholder="/影视整理/等待整理" spellcheck="false" autocomplete="off">
+            <span class="help">阿里云盘内容转存到 115 后再由媒体整理识别。</span>
           </div>
           <div class="toggle-group">
             <label class="toggle-row">

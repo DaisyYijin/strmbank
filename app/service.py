@@ -2544,51 +2544,60 @@ class AppService:
         opener = urllib.request.build_opener(
             urllib.request.HTTPCookieProcessor(jar)
         )
-        headers = self._aliyun_qr_headers()
-        authorize_url = (
-            "https://auth.aliyundrive.com/v2/oauth/authorize?"
-            + urllib.parse.urlencode(
-                {
-                    "login_type": "custom",
-                    "response_type": "code",
-                    "redirect_uri": "https://www.aliyundrive.com/sign/callback",
-                    "client_id": "25dzX3vbYqktVxyX",
-                    "state": '{"origin":"file://"}',
-                }
-            )
+        headers = {
+            "Accept": "application/json",
+            "User-Agent": "Mozilla/5.0 Strmbank",
+        }
+        query = urllib.parse.urlencode(
+            {
+                "driver": "alicloud",
+                "server_use": "true",
+                "client_uid": "",
+                "client_key": "",
+                "driver_txt": "alicloud_qr",
+                "server_set": "true",
+            }
         )
-        authorize_request = urllib.request.Request(
-            authorize_url,
-            headers=headers,
-            method="GET",
-        )
-        self._aliyun_qr_request(opener, authorize_request)
-        generate_url = (
-            "https://passport.aliyundrive.com/newlogin/qrcode/generate.do"
-            "?appName=aliyun_drive"
-        )
-        generate_request = urllib.request.Request(
-            generate_url,
-            headers=headers,
-            method="GET",
-        )
-        raw = self._aliyun_qr_request(opener, generate_request)
-        try:
-            payload = json.loads(raw.decode("utf-8", errors="replace"))
-        except json.JSONDecodeError as exc:
+        payload: dict = {}
+        last_error = ""
+        for base in ("https://api.oplist.org", "https://api.oplist.org.cn"):
+            try:
+                request = urllib.request.Request(
+                    f"{base}/alicloud/requests?{query}",
+                    headers=headers,
+                    method="GET",
+                )
+                raw = self._aliyun_qr_request(opener, request)
+                payload = json.loads(raw.decode("utf-8", errors="replace"))
+                if payload.get("sid") and payload.get("text"):
+                    break
+                last_error = str(payload.get("text") or payload.get("message") or "")
+            except Exception as exc:  # noqa: BLE001
+                last_error = str(exc)
+        sid = str(payload.get("sid") or "").strip()
+        qr_url = str(payload.get("text") or "").strip()
+        if not sid or not qr_url:
             raise ServiceError(
-                "阿里云盘二维码接口返回内容无法解析",
-                502,
-                "aliyun_qr_invalid_response",
-            ) from exc
-        qr_data = (payload.get("content") or {}).get("data") or {}
-        code_content = str(qr_data.get("codeContent") or "").strip()
-        if not code_content or not qr_data.get("t") or not qr_data.get("ck"):
-            raise ServiceError(
-                str(payload.get("message") or "阿里云盘二维码生成失败"),
+                f"阿里云盘二维码生成失败：{last_error or '登录服务未返回二维码'}",
                 502,
                 "aliyun_qr_generate_failed",
             )
+        qr_image = ""
+        try:
+            image_request = urllib.request.Request(
+                qr_url,
+                headers={"User-Agent": "Mozilla/5.0 Strmbank", "Accept": "image/*"},
+                method="GET",
+            )
+            image_bytes = self._aliyun_qr_request(opener, image_request)
+            if image_bytes:
+                qr_image = (
+                    '<img src="data:image/jpeg;base64,'
+                    + base64.b64encode(image_bytes).decode("ascii")
+                    + '" alt="阿里云盘登录二维码">'
+                )
+        except Exception:  # noqa: BLE001
+            qr_image = ""
         session_id = uuid.uuid4().hex
         with self._aliyun_qr_lock:
             now = time.time()
@@ -2600,16 +2609,85 @@ class AppService:
                 self._aliyun_qr_sessions.pop(key, None)
             self._aliyun_qr_sessions[session_id] = {
                 "opener": opener,
-                "data": qr_data,
+                "jar": jar,
+                "data": {"sid": sid, "qr_url": qr_url, "base": base},
                 "created_at": now,
             }
         return {
             "session_id": session_id,
-            "qr_link": code_content,
-            "qr_image": self._aliyun_qr_svg(code_content),
+            "qr_link": qr_url,
+            "qr_image": qr_image,
             "status": "waiting",
             "message": "请使用阿里云盘 App 扫码登录",
         }
+
+    def _aliyun_exchange_auth_code(self, session: dict, auth_code: str) -> dict:
+        class NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                return None
+
+        data = session.get("data") or {}
+        base = str(data.get("base") or "https://api.oplist.org")
+        query = urllib.parse.urlencode(
+            {
+                "driver": "alicloud",
+                "server_use": "true",
+                "client_uid": "",
+                "client_key": "",
+                "driver_txt": "alicloud_qr",
+                "grant_type": "authorization_code",
+                "code": auth_code,
+            }
+        )
+        opener = urllib.request.build_opener(
+            urllib.request.HTTPCookieProcessor(
+                session.get("jar") or http.cookiejar.CookieJar()
+            ),
+            NoRedirect,
+        )
+        request = urllib.request.Request(
+            f"{base}/alicloud/callback?{query}",
+            headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0 Strmbank"},
+            method="GET",
+        )
+        location = ""
+        body = b""
+        try:
+            with opener.open(request, timeout=15) as response:
+                body = response.read()
+                location = str(response.geturl() or "")
+        except urllib.error.HTTPError as exc:
+            if exc.code not in {301, 302, 303, 307, 308}:
+                raise ServiceError(
+                    f"阿里云盘授权换取令牌失败：HTTP {exc.code}",
+                    502,
+                    "aliyun_qr_exchange_failed",
+                ) from exc
+            location = str(exc.headers.get("Location") or "")
+        token_data: dict = {}
+        if location and "#" in location:
+            encoded = location.split("#", 1)[1].strip()
+            try:
+                decoded = base64.b64decode(encoded + "=" * (-len(encoded) % 4)).decode("utf-8")
+                parsed = json.loads(decoded)
+                if isinstance(parsed, dict):
+                    token_data = parsed
+            except Exception:  # noqa: BLE001
+                token_data = {}
+        if not token_data and body:
+            try:
+                parsed = json.loads(body.decode("utf-8", errors="replace"))
+                if isinstance(parsed, dict):
+                    token_data = parsed
+            except Exception:  # noqa: BLE001
+                token_data = {}
+        if not token_data:
+            raise ServiceError(
+                "阿里云盘登录已确认，但授权令牌返回内容无法解析",
+                502,
+                "aliyun_qr_exchange_invalid",
+            )
+        return token_data
 
     def poll_aliyun_qr_login(self, session_id: str) -> dict:
         with self._aliyun_qr_lock:
@@ -2620,75 +2698,63 @@ class AppService:
                 404,
                 "aliyun_qr_not_found",
             )
-        qr_data = dict(session.get("data") or {})
-        body = urllib.parse.urlencode(
-            {
-                str(key): str(value)
-                for key, value in qr_data.items()
-                if value is not None
-                and not isinstance(value, (dict, list))
-            }
-        ).encode("utf-8")
-        query_request = urllib.request.Request(
-            "https://passport.aliyundrive.com/newlogin/qrcode/query.do"
-            "?appName=aliyun_drive",
-            data=body,
-            headers=self._aliyun_qr_headers(),
-            method="POST",
-        )
-        raw = self._aliyun_qr_request(session["opener"], query_request)
-        try:
-            payload = json.loads(raw.decode("utf-8", errors="replace"))
-        except json.JSONDecodeError as exc:
-            raise ServiceError(
-                "阿里云盘登录状态返回内容无法解析",
-                502,
-                "aliyun_qr_invalid_response",
-            ) from exc
-        result_data = (payload.get("content") or {}).get("data") or {}
-        status_code = str(result_data.get("qrCodeStatus") or "NEW").upper()
-        if status_code in {"NEW", "SCANED"}:
-            return {
-                "status": "waiting" if status_code == "NEW" else "scanned",
-                "message": (
-                    "请使用阿里云盘 App 扫码登录"
-                    if status_code == "NEW"
-                    else "已扫码，请在手机阿里云盘确认登录"
-                ),
-            }
-        if status_code != "CONFIRMED":
+        sid = str((session.get("data") or {}).get("sid") or "").strip()
+        if not sid:
+            raise ServiceError("阿里云盘二维码会话缺少会话标识", 400, "aliyun_qr_invalid_session")
+        opener = session["opener"]
+        status_payload: dict = {}
+        for base in (
+            "https://openapi.aliyundrive.com",
+            "https://openapi.alipan.com",
+        ):
+            try:
+                request = urllib.request.Request(
+                    f"{base}/oauth/qrcode/{sid}/status",
+                    headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0 Strmbank"},
+                    method="GET",
+                )
+                raw = self._aliyun_qr_request(opener, request)
+                parsed = json.loads(raw.decode("utf-8", errors="replace"))
+                if isinstance(parsed, dict):
+                    status_payload = parsed
+                    break
+            except Exception as exc:  # noqa: BLE001
+                last_error = str(exc)
+        if not status_payload:
+            raise ServiceError("阿里云盘登录状态查询失败，请稍后重试", 502, "aliyun_qr_status_failed")
+        status_code = str(status_payload.get("status") or "WaitLogin")
+        lowered = status_code.lower()
+        if lowered in {"waitlogin", "new", "waiting"}:
+            return {"status": "waiting", "message": "请使用阿里云盘 App 扫码登录"}
+        if lowered in {"scansuccess", "scaned", "scanned"}:
+            return {"status": "scanned", "message": "已扫码，请在手机阿里云盘确认登录"}
+        if lowered not in {"loginsuccess", "confirmed", "success"}:
             with self._aliyun_qr_lock:
                 self._aliyun_qr_sessions.pop(session_id, None)
-            expired = status_code in {"EXPIRED", "CANCELED"}
+            expired = any(
+                marker in lowered
+                for marker in ("expired", "cancel", "timeout", "fail")
+            )
             return {
                 "status": "expired" if expired else "error",
-                "message": (
-                    "二维码已过期或取消，请重新生成"
-                    if expired
-                    else str(payload.get("message") or "阿里云盘登录未完成")
-                ),
+                "message": "二维码已过期或取消，请重新生成" if expired else f"阿里云盘登录未完成：{status_code}",
             }
-        biz_ext = str(result_data.get("bizExt") or "").strip()
-        refresh_token = ""
-        account_name = ""
-        try:
-            decoded = base64.b64decode(biz_ext).decode(
-                "gb18030", errors="ignore"
-            )
-            biz = json.loads(decoded)
-            login_result = biz.get("pds_login_result") or {}
-            refresh_token = str(login_result.get("refreshToken") or "").strip()
-            account_name = str(
-                login_result.get("nickName")
-                or login_result.get("userName")
-                or login_result.get("defaultDriveName")
-                or ""
-            ).strip()
-        except Exception:  # noqa: BLE001
-            refresh_token = ""
+        auth_code = str(status_payload.get("authCode") or "").strip()
+        if not auth_code:
+            raise ServiceError("阿里云盘登录已确认，但未取得授权码", 502, "aliyun_qr_no_auth_code")
+        token_data = self._aliyun_exchange_auth_code(session, auth_code)
+        refresh_token = str(
+            token_data.get("refresh_token") or token_data.get("refreshToken") or ""
+        ).strip()
         if not refresh_token:
+            message = str(
+                token_data.get("message_err")
+                or token_data.get("message")
+                or token_data.get("text")
+                or "授权响应中缺少 Refresh Token"
+            )
             raise ServiceError(
-                "阿里云盘登录已确认，但未取得 Refresh Token，请重新扫码",
+                f"阿里云盘登录已确认，但换取 Refresh Token 失败：{message}",
                 502,
                 "aliyun_qr_no_token",
             )
@@ -2700,7 +2766,7 @@ class AppService:
         return {
             "status": "logged_in",
             "message": "阿里云盘登录成功，已保存 Refresh Token",
-            "account_name": account_name,
+            "account_name": "",
             "config": config,
         }
 

@@ -1752,46 +1752,50 @@ class OrganizerServiceTests(unittest.TestCase):
         self.assertEqual(request.call_args.args[0], "/trending/all/week")
 
     def test_aliyun_qr_login_saves_refresh_token(self) -> None:
-        import base64
-
         generate_payload = {
-            "content": {
-                "data": {
-                    "t": "123",
-                    "ck": "abc",
-                    "codeContent": "https://www.alipan.com/oauth/qrcode/test",
-                }
-            }
+            "text": "https://openapi.alipan.com/oauth/qrcode/test-sid",
+            "sid": "test-sid",
         }
-        biz = {"pds_login_result": {"refreshToken": "qr-refresh-token", "nickName": "云盘用户"}}
-        encoded_biz = base64.b64encode(
-            json.dumps(biz, ensure_ascii=False).encode("gb18030")
-        ).decode("ascii")
-        confirm_payload = {
-            "content": {
-                "data": {"qrCodeStatus": "CONFIRMED", "bizExt": encoded_biz}
-            }
-        }
-        with (
-            patch.object(
-                self.service,
-                "_aliyun_qr_request",
-                side_effect=[b"{}", json.dumps(generate_payload).encode("utf-8")],
-            ),
-            patch.object(self.service, "_aliyun_qr_svg", return_value="<svg></svg>"),
+        with patch.object(
+            self.service,
+            "_aliyun_qr_request",
+            side_effect=[
+                json.dumps(generate_payload).encode("utf-8"),
+                b"\xff\xd8\xff\xd9",
+            ],
         ):
             qr = self.service.start_aliyun_qr_login()
         self.assertEqual(qr["status"], "waiting")
         self.assertEqual(len(qr["session_id"]), 32)
+        self.assertIn("data:image/jpeg;base64", qr["qr_image"])
+
         with patch.object(
             self.service,
             "_aliyun_qr_request",
-            return_value=json.dumps(confirm_payload).encode("utf-8"),
+            return_value=json.dumps({"status": "WaitLogin"}).encode("utf-8"),
+        ):
+            waiting = self.service.poll_aliyun_qr_login(qr["session_id"])
+        self.assertEqual(waiting["status"], "waiting")
+
+        with (
+            patch.object(
+                self.service,
+                "_aliyun_qr_request",
+                return_value=json.dumps(
+                    {"status": "LoginSuccess", "authCode": "auth-code"}
+                ).encode("utf-8"),
+            ),
+            patch.object(
+                self.service,
+                "_aliyun_exchange_auth_code",
+                return_value={"refresh_token": "qr-refresh-token"},
+            ) as exchange,
         ):
             polled = self.service.poll_aliyun_qr_login(qr["session_id"])
+        exchange.assert_called_once()
+        self.assertEqual(exchange.call_args.args[1], "auth-code")
         self.assertEqual(polled["status"], "logged_in")
         self.assertTrue(polled["config"]["config"]["refresh_token_set"])
-        self.assertEqual(polled["account_name"], "云盘用户")
 
 
 class FakeP115OrganizerBackend:
