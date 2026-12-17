@@ -192,6 +192,8 @@ def wait_for_run(client: ApiClient, run_id: int, timeout: float = 20.0) -> dict:
             raise AssertionError(f"读取任务失败：HTTP {status} {payload}")
         run = payload["run"]
         if run["status"] != "running":
+            # The worker updates the run row just before releasing run_lock.
+            time.sleep(0.15)
             return run
         time.sleep(0.08)
     raise AssertionError(f"任务 #{run_id} 超时未完成")
