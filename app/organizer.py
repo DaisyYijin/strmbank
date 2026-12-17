@@ -15,7 +15,13 @@ import urllib.parse
 import urllib.request
 
 from . import notifications
-from .cloud import SourceError, _p115_error, _p115_get_id, normalize_source_path
+from .cloud import (
+    SourceError,
+    _list_p115_child_dirs,
+    _p115_error,
+    _p115_get_id,
+    normalize_source_path,
+)
 from .generator import GenerationError, normalize_http_url
 
 
@@ -2400,29 +2406,101 @@ def ensure_p115_organizer_directories(cookies: str) -> dict:
     if not cookies:
         raise OrganizerError("请先在左侧「账号登陆」中登录 115 账号")
     try:
-        from .cloud import _load_p115client, _new_p115_client
+        from .cloud import _new_p115_client
 
         client = _new_p115_client(cookies)
-        _, get_id, _ = _load_p115client()
     except Exception as exc:  # noqa: BLE001
         raise OrganizerError(str(exc)) from exc
-    backend = P115OrganizerBackend(client, lambda *args, **kwargs: iter(()), get_id)
-    paths: list[str] = []
-    for name in ORGANIZER_DIRECTORY_NAMES:
-        path = f"{ORGANIZER_DIRECTORY_BASE}/{name}"
+    base = ORGANIZER_DIRECTORY_BASE
+    base_name = base.strip("/")
+    base_created = False
+    base_reused = False
+    try:
+        root_children = _list_p115_child_dirs(client, 0, "/")
+    except Exception as exc:  # noqa: BLE001
+        raise OrganizerError(f"读取 115 根目录失败：{_p115_error(exc)}") from exc
+    base_entry = next((item for item in root_children if item.get("name") == base_name), None)
+    if not base_entry or not base_entry.get("cid"):
+        mkdir_ok = False
+        mkdir_error: Exception | None = None
         try:
-            backend._cid(path, create=True)
-        except OrganizerError:
-            raise
+            client.fs_mkdir(base_name, pid=0)
+            mkdir_ok = True
         except Exception as exc:  # noqa: BLE001
-            raise OrganizerError(f"创建 115 目录失败：{path}（{_p115_error(exc)}）") from exc
-        paths.append(path)
+            mkdir_error = exc
+        for attempt in range(3):
+            try:
+                root_children = _list_p115_child_dirs(client, 0, "/")
+                base_entry = next((item for item in root_children if item.get("name") == base_name), None)
+            except Exception as exc:  # noqa: BLE001
+                if attempt == 2:
+                    raise OrganizerError(f"创建后读取 115 根目录失败：{_p115_error(exc)}") from exc
+                base_entry = None
+            if base_entry and base_entry.get("cid"):
+                break
+            if attempt < 2:
+                time.sleep(0.15)
+        if not base_entry or not base_entry.get("cid"):
+            detail = _p115_error(mkdir_error) if mkdir_error else "目录未出现在目录列表中"
+            raise OrganizerError(f"创建 115 目录失败：{base}（{detail}）")
+        base_created = mkdir_ok
+        base_reused = not mkdir_ok
+    else:
+        base_reused = True
+    try:
+        base_cid = int(base_entry["cid"])
+        base_children = _list_p115_child_dirs(client, base_cid, base)
+    except Exception as exc:  # noqa: BLE001
+        raise OrganizerError(f"读取 115 目录失败：{base}（{_p115_error(exc)}）") from exc
+    existing_names = {str(item.get("name") or "") for item in base_children}
+    pending = [name for name in ORGANIZER_DIRECTORY_NAMES if name not in existing_names]
+    mkdir_ok_names: set[str] = set()
+    mkdir_errors: dict[str, str] = {}
+    for name in pending:
+        try:
+            client.fs_mkdir(name, pid=base_cid)
+            mkdir_ok_names.add(name)
+        except Exception as exc:  # noqa: BLE001
+            mkdir_errors[name] = _p115_error(exc)
+    if pending:
+        after_children = None
+        for attempt in range(3):
+            try:
+                after_children = _list_p115_child_dirs(client, base_cid, base)
+                names_after = {str(item.get("name") or "") for item in after_children}
+                if all(name in names_after for name in pending):
+                    break
+            except Exception as exc:  # noqa: BLE001
+                if attempt == 2:
+                    raise OrganizerError(f"创建后核对 115 目录失败：{base}（{_p115_error(exc)}）") from exc
+                after_children = None
+            if attempt < 2:
+                time.sleep(0.15)
+        names_after = {
+            str(item.get("name") or "") for item in (after_children or [])
+        }
+        missing = [name for name in pending if name not in names_after]
+        if missing:
+            name = missing[0]
+            detail = mkdir_errors.get(name) or "目录未出现在目录列表中"
+            raise OrganizerError(f"创建 115 目录失败：{base}/{name}（{detail}）")
+    created: list[str] = [base] if base_created else []
+    reused: list[str] = [base] if base_reused else []
+    for name in ORGANIZER_DIRECTORY_NAMES:
+        path = f"{base}/{name}"
+        if name in mkdir_ok_names:
+            created.append(path)
+        else:
+            reused.append(path)
+    paths = [f"{base}/{name}" for name in ORGANIZER_DIRECTORY_NAMES]
     return {
-        "base": ORGANIZER_DIRECTORY_BASE,
+        "base": base,
         "source_dirs": [paths[0]],
         "existing_dir": paths[1],
         "redundant_dir": paths[2],
         "directories": paths,
+        "created": created,
+        "reused": reused,
     }
 
 

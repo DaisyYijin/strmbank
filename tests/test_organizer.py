@@ -320,25 +320,56 @@ class OrganizerModuleTests(unittest.TestCase):
         self.assertEqual(saved["directories"]["strm_output_dir"], "")
 
     def test_one_click_creates_three_organizer_directories(self) -> None:
-        calls = []
+        class FakeClient:
+            def __init__(self, base_exists: bool, existing_subdirs: tuple[str, ...]):
+                self.children = {"100": {}}
+                self.mkdir_calls = []
+                self.next_id = 200
+                if base_exists:
+                    self.children["100"] = {
+                        name: str(self.next_id + index)
+                        for index, name in enumerate(existing_subdirs)
+                    }
+                    self.next_id += len(existing_subdirs)
+                self.base_exists = base_exists
 
-        class FakeBackend:
-            def __init__(self, client, iter_files, get_id):
-                self.client = client
+            def fs_mkdir(self, name, pid=0):
+                self.mkdir_calls.append((name, int(pid)))
+                if int(pid) == 0:
+                    if self.base_exists:
+                        raise RuntimeError("目录已存在")
+                    self.base_exists = True
+                    return {"state": True}
+                children = self.children.setdefault(str(pid), {})
+                if name in children:
+                    raise RuntimeError("目录已存在")
+                children[name] = str(self.next_id)
+                self.next_id += 1
+                return {"state": True}
 
-            def _cid(self, path, *, create=False):
-                calls.append((path, create))
-                return len(calls)
+        def run_case(base_exists: bool, existing_subdirs: tuple[str, ...]):
+            client = FakeClient(base_exists, existing_subdirs)
 
-        with (
-            patch.object(organizer, "P115OrganizerBackend", FakeBackend),
-            patch("app.cloud._new_p115_client", return_value=object()),
-            patch(
-                "app.cloud._load_p115client",
-                return_value=(object(), object(), object()),
-            ),
-        ):
-            result = organizer.ensure_p115_organizer_directories("fake-cookie")
+            def fake_list(_client, cid, base_path):
+                if int(cid) == 0:
+                    return (
+                        [{"name": "影视整理", "path": "/影视整理", "cid": "100"}]
+                        if client.base_exists
+                        else []
+                    )
+                return [
+                    {"name": name, "path": f"{base_path}/{name}", "cid": cid_value}
+                    for name, cid_value in client.children.get(str(cid), {}).items()
+                ]
+
+            with (
+                patch("app.cloud._new_p115_client", return_value=client),
+                patch.object(organizer, "_list_p115_child_dirs", side_effect=fake_list),
+            ):
+                result = organizer.ensure_p115_organizer_directories("fake-cookie")
+            return result, client
+
+        result, client = run_case(False, ())
         self.assertEqual(
             result["directories"],
             [
@@ -347,16 +378,32 @@ class OrganizerModuleTests(unittest.TestCase):
                 "/影视整理/冗余目录",
             ],
         )
-        self.assertEqual(result["source_dirs"], ["/影视整理/等待整理"])
-        self.assertEqual(result["existing_dir"], "/影视整理/存在目录")
-        self.assertEqual(result["redundant_dir"], "/影视整理/冗余目录")
+        self.assertEqual(result["created"], ["/影视整理"] + result["directories"])
+        self.assertEqual(result["reused"], [])
         self.assertEqual(
-            calls,
+            client.mkdir_calls,
             [
-                ("/影视整理/等待整理", True),
-                ("/影视整理/存在目录", True),
-                ("/影视整理/冗余目录", True),
+                ("影视整理", 0),
+                ("等待整理", 100),
+                ("存在目录", 100),
+                ("冗余目录", 100),
             ],
+        )
+
+        result, client = run_case(True, ("等待整理", "存在目录", "冗余目录"))
+        self.assertEqual(result["created"], [])
+        self.assertEqual(result["reused"], ["/影视整理"] + result["directories"])
+        self.assertEqual(client.mkdir_calls, [])
+
+        result, client = run_case(True, ("等待整理",))
+        self.assertEqual(
+            result["created"],
+            ["/影视整理/存在目录", "/影视整理/冗余目录"],
+        )
+        self.assertIn("/影视整理/等待整理", result["reused"])
+        self.assertEqual(
+            client.mkdir_calls,
+            [("存在目录", 100), ("冗余目录", 100)],
         )
 
     def test_adult_filename_scheme_category_and_wash(self) -> None:

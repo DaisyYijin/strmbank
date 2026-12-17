@@ -1682,10 +1682,16 @@ class AppService:
             raise ServiceError(
                 "请先在左侧「账号登陆」中登录 115 账号", 409, "p115_not_logged_in"
             )
+        self.add_log("开始一键创建整理目录", "info", "organizer")
         try:
-            return organizer.ensure_p115_organizer_directories(cookies)
+            result = organizer.ensure_p115_organizer_directories(cookies)
         except organizer.OrganizerError as exc:
+            self.add_log(f"创建整理目录失败：{exc}", "error", "organizer")
             raise ServiceError(str(exc), 502, "organizer_create_dirs_failed") from exc
+        created = len(result.get("created") or [])
+        reused = len(result.get("reused") or [])
+        self.add_log(f"整理目录已准备完成：新建 {created} 个，复用 {reused} 个", "info", "organizer")
+        return result
 
     def run_organizer(self, dry_run: bool = False) -> dict:
         if not self.organizer_lock.acquire(blocking=False):
