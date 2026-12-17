@@ -2944,6 +2944,17 @@ class P115OrganizerBackend:
             ) from exc
 
 
+    def list_tree(self, root_path: str) -> list[dict]:
+        from .cloud import list_p115_tree_with_client
+
+        try:
+            return list_p115_tree_with_client(self.client, root_path)
+        except Exception as exc:  # noqa: BLE001
+            raise OrganizerError(
+                f"115 残留目录读取失败：{root_path}（{_p115_error(exc)}）"
+            ) from exc
+
+
 def _create_p115_organizer_backend(cookies: str) -> P115OrganizerBackend:
     cookies = str(cookies or "").strip()
     if not cookies:
@@ -3231,6 +3242,7 @@ def run_p115_organizer(
         "unrecognized": 0,
         "existing_sha1": 0,
         "existing_synced": 0,
+        "redundant_leftovers": 0,
         "failed": 0,
     }
     items: list[dict] = []
@@ -3588,6 +3600,42 @@ def run_p115_organizer(
                     {},
                     str(exc).strip() or exc.__class__.__name__,
                 )
+    if not dry_run:
+        list_tree = getattr(backend, "list_tree", None) or backend.list_files
+        for root in source_dirs:
+            try:
+                leftovers = list_tree(root)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("读取整理后残留目录失败：%s（%s）", root, exc)
+                continue
+            top_level = [
+                entry
+                for entry in leftovers
+                if str(entry.get("rel_path") or "").strip().strip("/")
+                and "/" not in str(entry.get("rel_path") or "").strip().strip("/")
+            ]
+            for entry in sorted(top_level, key=lambda item: str(item.get("rel_path") or "").lower()):
+                try:
+                    rel = unique_rel(str(entry.get("rel_path") or ""), redundant_used)
+                    dest = move_group(entry, [], redundant_root, rel)
+                    redundant_used.add(rel)
+                    counts["redundant_leftovers"] += 1
+                    add_item(
+                        entry,
+                        dest,
+                        "unrecognized",
+                        {},
+                        "整理后残留文件夹或文件移入冗余目录",
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    counts["failed"] += 1
+                    add_item(
+                        entry,
+                        "",
+                        "error",
+                        {},
+                        str(exc).strip() or exc.__class__.__name__,
+                    )
     finished_at = datetime.now(timezone.utc).isoformat()
     logger.info("115 整理结束：%s", counts)
     return {

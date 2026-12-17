@@ -2249,7 +2249,8 @@ class AppService:
                 f"保留旧版 {last_run.get('kept_existing', 0)}，"
                 f"SHA1 已存在 {last_run.get('existing_sha1', 0)}，"
                 f"同步记录已存在 {last_run.get('existing_synced', 0)}，"
-                f"冗余 {last_run.get('unrecognized', 0)}，失败 {failed}"
+                f"冗余 {last_run.get('unrecognized', 0)}，"
+                f"残留目录 {last_run.get('redundant_leftovers', 0)}，失败 {failed}"
             )
             self.add_log(
                 summary,
@@ -2262,9 +2263,68 @@ class AppService:
                     and item.get("message")
                 )[:1000],
             )
-            return {"config": config, "last_run": last_run}
+            result = {"config": config, "last_run": last_run}
         finally:
             self.organizer_lock.release()
+        self._trigger_incremental_sync_after_organizer(last_run)
+        return result
+
+    def _trigger_incremental_sync_after_organizer(self, last_run: dict) -> None:
+        changed = sum(
+            int(last_run.get(key) or 0)
+            for key in (
+                "moved",
+                "replaced",
+                "coexisting",
+                "existing_sha1",
+                "existing_synced",
+                "redundant_leftovers",
+            )
+        )
+        if changed <= 0:
+            return
+        if not self.run_lock.locked():
+            self._start_incremental_sync_after_organizer()
+            return
+
+        def wait_and_start() -> None:
+            deadline = time.time() + 120
+            while time.time() < deadline:
+                if self.run_lock.acquire(blocking=False):
+                    self.run_lock.release()
+                    self._start_incremental_sync_after_organizer()
+                    return
+                time.sleep(0.1)
+            self.add_log(
+                "整理后的增量同步等待超时，请稍后手动执行增量同步",
+                "warning",
+                "sync",
+            )
+
+        threading.Thread(
+            target=wait_and_start,
+            name="strmbank-post-organizer-sync",
+            daemon=True,
+        ).start()
+
+    def _start_incremental_sync_after_organizer(self) -> None:
+        try:
+            run_id = self.start_sync("incremental", trigger="manual")
+        except ServiceError as exc:
+            if exc.code in {"run_busy", "sync_full_required"}:
+                logger.info("整理后增量同步未启动：%s", exc)
+            else:
+                self.add_log(
+                    f"整理后启动增量同步失败：{exc}",
+                    "warning",
+                    "sync",
+                )
+            return
+        self.add_log(
+            f"整理完成，已启动增量同步生成 STRM（任务 #{run_id}）",
+            "info",
+            "sync",
+        )
 
     def upload_logo(self, data_url: object) -> dict:
         if not isinstance(data_url, str):

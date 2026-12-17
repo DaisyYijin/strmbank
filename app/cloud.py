@@ -817,6 +817,79 @@ def list_p115_entries_webapi(cookies: str, source_path: str) -> list[dict]:
     return sorted(entries, key=lambda item: item["path"])
 
 
+def list_p115_tree_with_client(client, source_path: str) -> list[dict]:
+    root_path = normalize_source_path(source_path)
+    root_cid = _p115_resolve_cid_web(client, root_path)
+    entries: list[dict] = []
+    stack: list[tuple[int, str]] = [(root_cid, "")]
+    visited: set[int] = set()
+    while stack:
+        cid, relative_dir = stack.pop()
+        if cid in visited:
+            continue
+        visited.add(cid)
+        offset = 0
+        for _page in range(100):
+            payload = {
+                "cid": str(cid),
+                "cur": 1,
+                "show_dir": 1,
+                "limit": 1150,
+                "offset": offset,
+                "asc": 1,
+                "fc_mix": 1,
+                "o": "user_ptime",
+            }
+            response = _p115_fetch_dir_page(client, payload)
+            data = response.get("data") or []
+            for attr in data:
+                if not isinstance(attr, dict):
+                    continue
+                name = _p115_web_name(attr)
+                if not name:
+                    continue
+                child_rel = posixpath.join(relative_dir, name) if relative_dir else name
+                is_dir = _p115_web_is_dir(attr)
+                raw_id = (
+                    attr.get("cid") or attr.get("id") or attr.get("file_id")
+                    if is_dir
+                    else attr.get("fid") or attr.get("id") or attr.get("file_id")
+                )
+                entry_id = str(raw_id or "")
+                if not entry_id:
+                    continue
+                entry = {
+                    "id": entry_id,
+                    "name": name,
+                    "rel_path": child_rel,
+                    "path": (
+                        "/" + child_rel
+                        if root_path == "/"
+                        else root_path.rstrip("/") + "/" + child_rel
+                    ),
+                    "is_dir": is_dir,
+                    "size": int(attr.get("s") or attr.get("fs") or 0),
+                    "pickcode": str(
+                        attr.get("pc") or attr.get("pickcode") or attr.get("pick_code") or ""
+                    ),
+                    "sha1": str(attr.get("sha") or attr.get("sha1") or ""),
+                }
+                entries.append(entry)
+                if is_dir:
+                    try:
+                        stack.append((int(entry_id), child_rel))
+                    except (TypeError, ValueError):
+                        continue
+            try:
+                count = int(response.get("count") or 0)
+            except (TypeError, ValueError):
+                count = 0
+            offset += len(data)
+            if not data or (count > 0 and offset >= count):
+                break
+    return sorted(entries, key=lambda item: item["rel_path"])
+
+
 def resolve_p115_download_url(library: dict, pickcode: str, user_agent: str = "") -> str:
     cookies = str(library.get("source_password") or "").strip()
     if not cookies:

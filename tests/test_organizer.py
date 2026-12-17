@@ -1605,6 +1605,54 @@ class P115OrganizerTests(unittest.TestCase):
             "/existing/某剧.S01E01.1080p.WEB-DL.mkv",
         )
 
+    def test_cloud_moves_leftover_folders_to_redundant(self) -> None:
+        class LeftoverBackend(FakeP115OrganizerBackend):
+            def __init__(self):
+                super().__init__(
+                    ["/waiting", "/library", "/existing", "/redundant"], []
+                )
+                self.dir_moves = []
+
+            def list_tree(self, root_path):
+                if str(root_path).rstrip("/") == "/waiting":
+                    return [
+                        {
+                            "id": "d1",
+                            "name": "残留电影目录",
+                            "rel_path": "残留电影目录",
+                            "path": "/waiting/残留电影目录",
+                            "is_dir": True,
+                        }
+                    ]
+                return []
+
+            def move_file(self, entry, target_dir, new_name=None):
+                self.dir_moves.append((entry["id"], target_dir, new_name))
+
+        backend = LeftoverBackend()
+        config = organizer.load_organizer_config(None)
+        apply_legacy_movie_rename(config)
+        config["category"]["yaml"] = "movie:\n  未分类:\n"
+        config["directories"].update(
+            {
+                "storage": "p115",
+                "source_dirs": ["/waiting"],
+                "existing_dir": "/existing",
+                "redundant_dir": "/redundant",
+                "strm_enabled": False,
+            }
+        )
+        result = organizer.run_p115_organizer(
+            config,
+            settings={"tmdb_api_key": ""},
+            cookies="fake-cookie",
+            library_root="/library",
+            dry_run=False,
+            backend=backend,
+        )
+        self.assertEqual(result["redundant_leftovers"], 1)
+        self.assertEqual(backend.dir_moves, [("d1", "/redundant", "残留电影目录")])
+
     def test_cloud_replace_moves_old_version_to_existing_dir(self) -> None:
         backend = FakeP115OrganizerBackend(
             ["/waiting", "/library", "/existing", "/redundant"],
