@@ -680,7 +680,7 @@
           <div class="page-head"><h1>${esc(meta.title)}</h1><p>${esc(meta.subtitle)}</p></div>
           <div class="topbar-actions">${topbarActionsHtml()}</div>
         </header>
-        <main id="view" class="view">${viewHtml()}</main>
+        <main id="view" class="view${state.view === "logs" ? " view-wide" : ""}">${viewHtml()}</main>
       </div>
     </div>`;
   }

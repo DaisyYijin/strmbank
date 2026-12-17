@@ -1398,6 +1398,12 @@ code.inline {
   margin: 0 auto;
 }
 
+.view.view-wide {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+}
+
 .view > * {
 }
 
@@ -2905,6 +2911,8 @@ code.inline {
 }
 
 .log-text {
+  width: 100%;
+  box-sizing: border-box;
   margin: 0;
   padding: 16px 18px;
   max-height: calc(100vh - 260px);
@@ -2919,6 +2927,11 @@ code.inline {
   background: rgba(0, 0, 0, 0.16);
   border: 1px solid var(--line);
   border-radius: 11px;
+}
+
+.logs-page {
+  width: 100%;
+  max-width: none;
 }
 
 .log-line {
