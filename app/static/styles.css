@@ -6221,3 +6221,4 @@ html[data-theme="light"] .tag-chip {
 .subscription-source-test-result.error { color: #b91c1c; background: rgba(239, 68, 68, .10); }
 html[data-theme="dark"] .subscription-source-test-result.success { color: #86efac; }
 html[data-theme="dark"] .subscription-source-test-result.error { color: #fca5a5; }
+.subscription-source-test-result.info { color: var(--text-soft); background: rgba(148, 163, 184, .12); }

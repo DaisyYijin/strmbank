@@ -2423,7 +2423,19 @@ class AppService:
             return ""
         if not re.match(r"^https?://", url, flags=re.I):
             url = "https://" + url
-        return url.rstrip("/")
+        try:
+            parsed = urllib.parse.urlsplit(url)
+            hostname = (parsed.hostname or "").encode("idna").decode("ascii")
+            if not hostname:
+                return ""
+            netloc = hostname + (f":{parsed.port}" if parsed.port else "")
+            path = urllib.parse.quote(parsed.path or "/", safe="/%:@")
+            query = urllib.parse.quote(parsed.query, safe="=&%:@/?+")
+            return urllib.parse.urlunsplit(
+                (parsed.scheme.lower(), netloc, path, query, "")
+            ).rstrip("/")
+        except Exception:  # noqa: BLE001
+            return ""
 
     def test_subscription_provider(self, payload: object) -> dict:
         if not isinstance(payload, dict):
@@ -2509,16 +2521,16 @@ class AppService:
                     "message": f"{label}需要浏览器模拟，请先下载内置浏览器或填写浏览器程序路径 / CDP 地址",
                 }
 
-        request = urllib.request.Request(
-            url,
-            headers={
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-                "Accept": "text/html,application/json,*/*",
-            },
-            method="GET",
-        )
         try:
-            with urllib.request.urlopen(request, timeout=15) as response:
+            request = urllib.request.Request(
+                url,
+                headers={
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                    "Accept": "text/html,application/json,*/*",
+                },
+                method="GET",
+            )
+            with urllib.request.urlopen(request, timeout=8) as response:
                 status = int(getattr(response, "status", 200) or 200)
                 response.read(4096)
         except urllib.error.HTTPError as exc:

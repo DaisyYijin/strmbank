@@ -1025,14 +1025,14 @@
               </div>
               ${selected.description ? `<p class="subscription-provider-description">${esc(selected.description)}</p>` : ""}
               <div class="subscription-provider-fields">${fieldsHtml}</div>
-              ${selected.browser_mode ? subscriptionBrowserFieldsHtml(browser, browserStatus) : ""}
+            ${selected.browser_mode ? subscriptionBrowserFieldsHtml(browser, browserStatus) : ""}
             </section>` : `<div class="subscription-source-empty">暂无可配置的资源来源</div>`}
             <div class="form-error" id="subscription-settings-error" role="alert" hidden></div>
+            <div class="subscription-source-test-result" id="subscription-source-test-result" role="status" hidden></div>
             <div class="form-actions">
               <button class="btn btn-secondary" type="button" data-action="test-subscription-source">${icon("pulse", 16)}测试连接</button>
               <button class="btn btn-primary" type="submit">${icon("save", 16)}保存当前来源设置</button>
             </div>
-            <div class="subscription-source-test-result" id="subscription-source-test-result" role="status" hidden></div>
           </div>
         </div>
       </form>
@@ -1261,6 +1261,11 @@
       browser[key] = input.type === "checkbox" ? Boolean(input.checked) : input.value.trim();
     });
     const resultEl = document.getElementById("subscription-source-test-result");
+    if (resultEl) {
+      resultEl.textContent = `正在测试 ${subscriptionSourceLabel(name)} 连接…`;
+      resultEl.className = "subscription-source-test-result info";
+      resultEl.hidden = false;
+    }
     if (button) setButtonBusy(button, true, "测试中…");
     try {
       const data = await api("/api/subscriptions/providers/test", {

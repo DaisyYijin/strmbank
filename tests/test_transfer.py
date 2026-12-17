@@ -389,6 +389,11 @@ class TransferServiceTests(unittest.TestCase):
         self.assertTrue(re0["ok"])
         self.assertTrue(dian["ok"])
         self.assertFalse(missing["ok"])
+        self.assertTrue(
+            self.service._subscription_test_url("https://教父.com").startswith(
+                "https://xn--"
+            )
+        )
         requested_urls = [call.args[0].full_url for call in urlopen.call_args_list]
         self.assertIn("https://movie.example.com", requested_urls)
         self.assertIn("https://t.me/s/demo_channel", requested_urls)
