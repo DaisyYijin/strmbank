@@ -6177,3 +6177,9 @@ html[data-theme="light"] .tag-chip {
 .subscription-provider-check { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; color: var(--text-soft); font-size: 13px; cursor: pointer; }
 .subscription-provider-check input { width: 16px; height: 16px; accent-color: var(--accent); }
 .subscription-provider-check small { flex-basis: 100%; color: var(--muted); font-size: 11px; line-height: 1.5; }
+/* shared browser automation settings for subscription sources */
+.subscription-browser-card { display: flex; flex-direction: column; gap: 12px; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel-2); }
+.subscription-browser-card .subscription-provider-head h3 { margin-top: 3px; }
+.subscription-browser-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; }
+.subscription-browser-status { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.subscription-provider-mode { display: inline-flex; margin-top: 5px; font-size: 11px; }

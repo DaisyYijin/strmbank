@@ -127,6 +127,7 @@
     subscriptionYear: "",
     subscriptionSort: "popularity",
     subscriptionSettings: null,
+    subscriptionBrowserStatus: null,
     aliyunQr: null,
     aliyunQrTimer: null,
     aliyunQrPolling: false,
@@ -861,6 +862,8 @@
     const data = state.subscriptionSettings;
     if (!data) return loadingPanelHtml("正在读取订阅设置…");
     const providers = Array.isArray(data.providers) ? data.providers : [];
+    const browser = data.browser || {};
+    const browserStatus = state.subscriptionBrowserStatus;
     return `<section class="panel settings-card settings-card-wide subscription-settings-panel">
       <div class="card-title-row">
         <div class="card-title">
@@ -869,6 +872,46 @@
         </div>
       </div>
       <form id="subscription-settings-form" class="form-stack" novalidate>
+        <section class="subscription-browser-card">
+          <div class="subscription-provider-head">
+            <div>
+              <span class="eyebrow">BROWSER AUTOMATION</span>
+              <h3>浏览器模拟</h3>
+            </div>
+            <span class="badge badge-muted">RE0 / 颠影等站点</span>
+          </div>
+          <p class="subscription-provider-description">没有公开 API 或无法申请 API 的站点通过浏览器模拟登录与操作。可填写本地浏览器程序路径，或连接已开启远程调试的浏览器 CDP 地址。</p>
+          <div class="form-grid two">
+            <div class="field">
+              <label>浏览器程序路径</label>
+              <input class="subscription-browser-input" data-browser-key="executable_path" type="text" value="${esc(browser.executable_path || "")}" placeholder="留空自动检测 Chrome / Chromium / Edge" spellcheck="false" autocomplete="off">
+              <span class="help">浏览器可执行文件路径，例如 Chromium 或 Chrome 的完整路径。</span>
+            </div>
+            <div class="field">
+              <label>浏览器 CDP 调试地址</label>
+              <input class="subscription-browser-input" data-browser-key="cdp_url" type="text" value="${esc(browser.cdp_url || "")}" placeholder="http://127.0.0.1:9222" spellcheck="false" autocomplete="off">
+              <span class="help">填写正在运行浏览器的远程调试地址，留空则按程序路径启动。</span>
+            </div>
+            <div class="field">
+              <label>浏览器用户数据目录</label>
+              <input class="subscription-browser-input" data-browser-key="user_data_dir" type="text" value="${esc(browser.user_data_dir || "")}" placeholder="留空使用项目数据目录" spellcheck="false" autocomplete="off">
+              <span class="help">保存登录态和 Cookie，便于 RE0、颠影等站点复用会话。</span>
+            </div>
+            <div class="field">
+              <label>浏览器超时时间（秒）</label>
+              <input class="subscription-browser-input" data-browser-key="timeout" type="number" min="5" max="300" value="${esc(browser.timeout ?? 60)}" autocomplete="off">
+              <span class="help">单次打开页面和等待登录的操作超时时间。</span>
+            </div>
+          </div>
+          <div class="subscription-browser-actions">
+            <label class="subscription-provider-check">
+              <input class="subscription-browser-input" data-browser-key="headless" type="checkbox" ${browser.headless !== false ? "checked" : ""}>
+              <span>无头模式运行</span>
+            </label>
+            <button class="btn btn-secondary btn-sm" type="button" data-action="check-subscription-browser">${icon("pulse", 15)}检测浏览器</button>
+            <span class="subscription-browser-status">${esc(browserStatus?.message || "")}</span>
+          </div>
+        </section>
         <div class="subscription-provider-grid">
           ${providers
             .map((provider, index) => {
@@ -878,6 +921,7 @@
                   <div>
                     <span class="eyebrow">SOURCE ${String(index + 1).padStart(2, "0")}</span>
                     <h3>${esc(provider.name || "")}</h3>
+                    <span class="badge badge-muted subscription-provider-mode">${provider.browser_mode ? "浏览器模拟 / 账号登录" : "站点配置"}</span>
                   </div>
                   <label class="subscription-provider-toggle">
                     <span>${provider.enabled ? "已启用" : "未启用"}</span>
@@ -1086,10 +1130,16 @@
       });
       providers[name] = provider;
     });
+    const browser = {};
+    form.querySelectorAll(".subscription-browser-input").forEach((input) => {
+      const key = input.dataset.browserKey || "";
+      if (!key) return;
+      browser[key] = input.type === "checkbox" ? Boolean(input.checked) : input.value.trim();
+    });
     const button = form.querySelector('button[type="submit"]');
     if (button) setButtonBusy(button, true, "保存中…");
     try {
-      const data = await api("/api/subscriptions/settings", { method: "POST", body: { providers } });
+      const data = await api("/api/subscriptions/settings", { method: "POST", body: { providers, browser } });
       state.subscriptionSettings = data;
       showToast("订阅设置已保存", "success");
       render();
@@ -1102,6 +1152,19 @@
       } else {
         showToast(message, "error");
       }
+      if (button && document.body.contains(button)) setButtonBusy(button, false);
+    }
+  }
+
+  async function checkSubscriptionBrowser(button) {
+    if (button) setButtonBusy(button, true, "检测中…");
+    try {
+      const data = await api("/api/subscriptions/browser/check", { method: "POST", body: {} });
+      state.subscriptionBrowserStatus = data;
+      showToast(data.message || (data.available ? "检测到可用浏览器" : "未检测到浏览器"), data.available ? "success" : "warning");
+      render();
+    } catch (error) {
+      if (error.status !== 401) showToast(error.message || "浏览器检测失败", "error");
       if (button && document.body.contains(button)) setButtonBusy(button, false);
     }
   }
@@ -5697,6 +5760,9 @@ adult:
         render();
         break;
       }
+      case "check-subscription-browser":
+        await checkSubscriptionBrowser(actionEl);
+        break;
       case "subscription-hero-prev":
       case "subscription-hero-next": {
         const count = Math.min(6, state.subscriptionTrending?.items?.length || 0);

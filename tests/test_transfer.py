@@ -324,6 +324,27 @@ class TransferServiceTests(unittest.TestCase):
         }
         self.assertTrue(re0_fields["use_proxy"]["value"])
         self.assertEqual(re0_fields["username"]["value"], "re0-user")
+        self.assertTrue(re0["providers"][2]["browser_mode"])
+        self.assertTrue(re0["providers"][3]["browser_mode"])
+        self.assertFalse(re0["providers"][0]["browser_mode"])
+        browser = self.service.update_subscription_settings(
+            {
+                "providers": {},
+                "browser": {
+                    "executable_path": "/opt/chrome",
+                    "cdp_url": "",
+                    "headless": False,
+                    "timeout": 90,
+                },
+            }
+        )
+        self.assertEqual(browser["browser"]["executable_path"], "/opt/chrome")
+        self.assertFalse(browser["browser"]["headless"])
+        self.assertEqual(browser["browser"]["timeout"], 90)
+        with patch("app.service.shutil.which", return_value=None):
+            checked = self.service.check_subscription_browser()
+        self.assertTrue(checked["available"])
+        self.assertEqual(checked["executable"], "/opt/chrome")
 
     def test_discover_subscriptions_builds_tmdb_filters(self) -> None:
         class FakeSettings(dict):

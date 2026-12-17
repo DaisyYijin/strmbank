@@ -10,6 +10,7 @@ import logging
 import os
 import posixpath
 import re
+import shutil
 import sqlite3
 import threading
 import time
@@ -2128,6 +2129,7 @@ class AppService:
         return {
             "观影": {
                 "description": "观影站内账号登录；站点更换域名后更新站点地址并重新登录。",
+                "browser_mode": False,
                 "fields": [
                     {"key": "base_url", "label": "站点地址", "type": "url", "default": "", "placeholder": "观影站点地址", "help": "观影经常更换域名，搜索失败时到站点首页查看最新地址。"},
                     {"key": "username", "label": "账号 / 邮箱", "type": "text", "default": "", "placeholder": "用户名 / 邮箱", "help": "观影站内账号，搜索和详情需要登录态。"},
@@ -2136,6 +2138,7 @@ class AppService:
             },
             "不太灵影视": {
                 "description": "不太灵影视（bt0 系）镜像站点；资源通常需要 VIP 访问令牌。",
+                "browser_mode": False,
                 "fields": [
                     {"key": "base_url", "label": "站点地址", "type": "url", "default": "https://web5.mukaku.com", "placeholder": "https://web5.mukaku.com", "help": "默认地址 web5.mukaku.com；域名失效时可换成 web1-web4 等镜像地址。"},
                     {"key": "token", "label": "访问令牌 / VIP Token", "type": "password", "secret": True, "default": "", "placeholder": "粘贴浏览器 localStorage 里的 token", "help": "资源仅 VIP 可见；可粘贴浏览器 Local Storage 中的 token，或填写账号密码后续登录使用。"},
@@ -2145,6 +2148,7 @@ class AppService:
             },
             "RE0": {
                 "description": "RE0 资源站点；当前以网页登录账号密码为主，已申请 OpenAPI 的老用户可填写 Client ID / Secret。",
+                "browser_mode": True,
                 "fields": [
                     {"key": "base_url", "label": "站点地址", "type": "url", "default": "https://re0.me", "placeholder": "https://re0.me", "help": "RE0 站点地址。"},
                     {"key": "username", "label": "账号 / 邮箱", "type": "text", "default": "", "placeholder": "账号 / 邮箱", "help": "RE0 网页登录账号。"},
@@ -2156,6 +2160,7 @@ class AppService:
             },
             "颠影": {
                 "description": "癫影（m.dian115.com）使用邮箱和密码网页登录；资源列表和解锁依赖登录状态。",
+                "browser_mode": True,
                 "fields": [
                     {"key": "email", "label": "邮箱", "type": "text", "default": "", "placeholder": "癫影登录邮箱", "help": "癫影站内账号邮箱。"},
                     {"key": "password", "label": "密码", "type": "password", "secret": True, "default": "", "placeholder": "癫影登录密码", "help": "癫影站内登录密码。"},
@@ -2163,6 +2168,7 @@ class AppService:
             },
             "盘搜": {
                 "description": "盘搜（开源项目 PanSou）聚合搜索实例地址；公开实例可能限流，推荐填写自建实例地址。",
+                "browser_mode": False,
                 "fields": [
                     {"key": "base_url", "label": "PanSou 实例地址", "type": "url", "default": "https://pansou.app", "placeholder": "https://pansou.app", "help": "公开实例常限流，自建实例可改成自己的地址。"},
                 ],
@@ -2181,7 +2187,16 @@ class AppService:
             providers[name] = {"enabled": False}
             for field in definitions[name]["fields"]:
                 providers[name][field["key"]] = field.get("default", "")
-        return {"providers": providers}
+        return {
+            "providers": providers,
+            "browser": {
+                "executable_path": "",
+                "cdp_url": "",
+                "user_data_dir": "",
+                "headless": True,
+                "timeout": 60,
+            },
+        }
 
     @classmethod
     def _load_subscription_settings(cls, raw: str) -> dict:
@@ -2195,6 +2210,18 @@ class AppService:
         providers = stored.get("providers") if isinstance(stored, dict) else None
         if not isinstance(providers, dict):
             return config
+        stored_browser = stored.get("browser")
+        if isinstance(stored_browser, dict):
+            for key in ("executable_path", "cdp_url", "user_data_dir"):
+                if key in stored_browser:
+                    config["browser"][key] = str(stored_browser.get(key) or "").strip()
+            if "headless" in stored_browser:
+                config["browser"]["headless"] = bool(stored_browser.get("headless"))
+            try:
+                timeout = int(stored_browser.get("timeout") or 60)
+            except (TypeError, ValueError):
+                timeout = 60
+            config["browser"]["timeout"] = max(5, min(300, timeout))
         definitions = cls._subscription_provider_definitions()
         for name in cls._subscription_provider_names():
             item = providers.get(name)
@@ -2245,10 +2272,11 @@ class AppService:
                     "name": name,
                     "enabled": bool(item.get("enabled")),
                     "description": definitions[name]["description"],
+                    "browser_mode": bool(definitions[name].get("browser_mode")),
                     "fields": fields,
                 }
             )
-        return {"providers": providers}
+        return {"providers": providers, "browser": config["browser"]}
 
     def update_subscription_settings(self, payload: object) -> dict:
         if not isinstance(payload, dict):
@@ -2261,6 +2289,21 @@ class AppService:
             config = self._load_subscription_settings(
                 _meta(conn).get("subscription_provider_settings", "")
             )
+            incoming_browser = payload.get("browser")
+            if isinstance(incoming_browser, dict):
+                for key in ("executable_path", "cdp_url", "user_data_dir"):
+                    if key in incoming_browser:
+                        config["browser"][key] = str(incoming_browser.get(key) or "").strip()
+                if "headless" in incoming_browser:
+                    config["browser"]["headless"] = bool(incoming_browser.get("headless"))
+                if "timeout" in incoming_browser:
+                    try:
+                        timeout = int(incoming_browser.get("timeout") or 60)
+                    except (TypeError, ValueError) as exc:
+                        raise ServiceError(
+                            "浏览器超时时间需填写数字", 400, "invalid_browser_timeout"
+                        ) from exc
+                    config["browser"]["timeout"] = max(5, min(300, timeout))
             for name in self._subscription_provider_names():
                 item = incoming.get(name)
                 if not isinstance(item, dict):
@@ -2291,6 +2334,45 @@ class AppService:
                 json.dumps(config, ensure_ascii=False),
             )
         return self.get_subscription_settings()
+
+    def check_subscription_browser(self) -> dict:
+        with self.db() as conn:
+            config = self._load_subscription_settings(
+                _meta(conn).get("subscription_provider_settings", "")
+            )
+        browser = config.get("browser") or {}
+        executable = str(browser.get("executable_path") or "").strip()
+        cdp_url = str(browser.get("cdp_url") or "").strip()
+        candidates = []
+        if executable:
+            candidates.append(executable)
+        for name in (
+            "chrome",
+            "google-chrome",
+            "chromium",
+            "chromium-browser",
+            "msedge",
+            "microsoft-edge",
+        ):
+            found = shutil.which(name)
+            if found:
+                candidates.append(found)
+        detected = candidates[0] if candidates else ""
+        available = bool(cdp_url or detected)
+        if cdp_url:
+            message = f"已配置浏览器调试地址：{cdp_url}"
+        elif detected:
+            message = f"检测到浏览器：{detected}"
+        else:
+            message = "未检测到可用浏览器，请填写浏览器程序路径或 CDP 地址"
+        return {
+            "available": available,
+            "executable": detected,
+            "cdp_url": cdp_url,
+            "headless": bool(browser.get("headless", True)),
+            "timeout": int(browser.get("timeout") or 60),
+            "message": message,
+        }
 
     def discover_subscriptions(self, payload: object) -> dict:
         if not isinstance(payload, dict):
