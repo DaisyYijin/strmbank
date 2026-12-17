@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from app.p115_sync import P115LifeSource, sync_media
+from app.p115_sync import P115LifeSource, reconcile_missing_entries, sync_media
 
 
 class FakeSource:
@@ -365,6 +365,48 @@ class P115LifeSyncTests(unittest.TestCase):
         self.assertFalse((self.output / "科幻" / "a.jpg").exists())
         self.assertFalse((self.output / "科幻" / "a.nfo").exists())
         self.assertGreaterEqual(result["deleted"], 3)
+
+    def test_deleted_directory_falls_back_to_name_when_parent_path_missing(self) -> None:
+        first, _ = self.run_full()
+        source = FakeSource(
+            [
+                {
+                    "id": 61,
+                    "type": 22,
+                    "file_id": "dir-deleted",
+                    "parent_id": "unknown-parent",
+                    "file_name": "科幻",
+                    "update_time": 6000,
+                }
+            ],
+            parent_paths={},
+        )
+        result = sync_media(
+            source,
+            self.sync_config,
+            first["entries_upserted"],
+            full=False,
+            checkpoint_time=1000,
+            gateway_public_url="http://127.0.0.1:6086",
+            output_root=self.output,
+            video_extensions={".mp4", ".mkv"},
+            image_extensions={".jpg", ".png"},
+            data_extensions={".nfo", ".srt"},
+        )
+        self.assertEqual(result["delete_events"], 1)
+        self.assertEqual(set(result["entries_removed"]), {"v1", "i1", "n1"})
+        self.assertFalse((self.output / "科幻" / "a.strm").exists())
+
+    def test_reconcile_missing_entries_removes_stale_local_files(self) -> None:
+        first, _ = self.run_full()
+        result = reconcile_missing_entries(
+            self.output,
+            first["entries_upserted"],
+            {"科幻/other.mp4"},
+        )
+        self.assertEqual(set(result["entries_removed"]), {"v1", "i1", "n1"})
+        self.assertGreaterEqual(result["deleted"], 3)
+        self.assertFalse((self.output / "科幻" / "a.strm").exists())
 
     def test_duplicate_video_stems_are_conflicts(self) -> None:
         source = FakeSource(

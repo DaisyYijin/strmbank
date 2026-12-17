@@ -4003,6 +4003,71 @@ class AppService:
                 scan_entries=scan_entries,
                 checkpoint_id=checkpoint_event_id,
             )
+            if not full and int(result.get("delete_events") or 0) > 0:
+                try:
+                    actual_files = list_p115_entries_webapi(
+                        cookies, config["source_path"]
+                    )
+                except SourceError as exc:
+                    logger.warning("增量删除后的 115 目录核对失败：%s", exc)
+                    result.setdefault("issues", []).append(
+                        f"115 删除后的目录核对失败：{exc}"
+                    )
+                else:
+                    actual_rels = {
+                        str(item.get("path") or "").strip().strip("/")
+                        for item in actual_files
+                    }
+                    tracked: dict[str, dict] = {
+                        str(entry.get("file_id") or ""): dict(entry)
+                        for entry in entries
+                        if str(entry.get("file_id") or "")
+                    }
+                    for entry in result.get("entries_upserted") or []:
+                        file_id = str(entry.get("file_id") or "")
+                        if file_id:
+                            tracked[file_id] = dict(entry)
+                    for file_id in result.get("entries_removed") or []:
+                        tracked.pop(str(file_id), None)
+                    reconciled = p115_sync.reconcile_missing_entries(
+                        output_root,
+                        list(tracked.values()),
+                        actual_rels,
+                    )
+                    removed_ids = {
+                        str(file_id)
+                        for file_id in reconciled.get("entries_removed") or []
+                    }
+                    if removed_ids:
+                        result["entries_removed"] = list(
+                            dict.fromkeys(
+                                [
+                                    *(result.get("entries_removed") or []),
+                                    *removed_ids,
+                                ]
+                            )
+                        )
+                        result["entries_upserted"] = [
+                            entry
+                            for entry in result.get("entries_upserted") or []
+                            if str(entry.get("file_id") or "") not in removed_ids
+                        ]
+                        result["deleted"] = int(result.get("deleted") or 0) + int(
+                            reconciled.get("deleted") or 0
+                        )
+                    result["failed"] = int(result.get("failed") or 0) + int(
+                        reconciled.get("failed") or 0
+                    )
+                    result.setdefault("issues", []).extend(
+                        reconciled.get("issues") or []
+                    )
+                    if removed_ids:
+                        self.add_log(
+                            f"增量删除核对完成：清理 {reconciled.get('deleted', 0)} 个本地 STRM/媒体文件，"
+                            f"移除 {len(removed_ids)} 条失效同步记录",
+                            "info",
+                            "sync",
+                        )
             status = "success"
             final_status = status
             if result.get("failed", 0) > 0:

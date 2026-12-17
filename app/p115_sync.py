@@ -371,6 +371,7 @@ def sync_media(
         "skipped": 0,
         "conflicts": 0,
         "deleted": 0,
+        "delete_events": 0,
         "failed": 0,
         "issues": [],
         "entries_upserted": [],
@@ -459,6 +460,16 @@ def sync_media(
                 continue
             remove_entry(entry, count_deleted=True)
 
+    def remove_named_directory(directory_name: str) -> None:
+        name = str(directory_name or "").strip()
+        if not name:
+            return
+        for file_id, entry in list(current.items()):
+            rel = str(entry.get("source_rel") or "")
+            parts = PurePosixPath(rel).parts[:-1]
+            if name in parts:
+                remove_entry(entry, count_deleted=True)
+
     def resolve_relpath(event: Mapping, file_id: str) -> str | None:
         hinted = str(event.get("_rel_path") or "").strip()
         if hinted:
@@ -528,6 +539,7 @@ def sync_media(
             sha1 = _event_sha1(event)
 
             if event_type == 22 or str(event.get("event_name") or "") == "delete_file":
+                result["delete_events"] += 1
                 if existing:
                     remove_entry(existing, count_deleted=True)
                 else:
@@ -535,13 +547,31 @@ def sync_media(
                     # children. Remove already-tracked descendants by path.
                     parent_id = event.get("parent_id")
                     if name:
+                        removed_by_path = False
+                        for path_key in ("file_path", "path", "full_path"):
+                            event_path = str(event.get(path_key) or "").strip()
+                            if not event_path:
+                                continue
+                            rel_dir = _relative_under_root(event_path, source_root)
+                            if rel_dir:
+                                remove_prefix(rel_dir)
+                                removed_by_path = True
+                                break
+                        if removed_by_path:
+                            continue
                         try:
-                            full_dir = _join_path(source.parent_path(parent_id), name)
+                            parent_path = source.parent_path(parent_id)
+                            if not parent_path:
+                                remove_named_directory(name)
+                                continue
+                            full_dir = _join_path(parent_path, name)
                             rel_dir = _relative_under_root(full_dir, source_root)
                             if rel_dir:
                                 remove_prefix(rel_dir)
+                            else:
+                                remove_named_directory(name)
                         except Exception:
-                            pass
+                            remove_named_directory(name)
                 continue
 
             suffix = PurePosixPath(name).suffix.lower() if name else ""
@@ -733,6 +763,59 @@ def sync_media(
                 break
             current = current.parent
     emit_progress("finished", force=True)
+    return result
+
+
+def reconcile_missing_entries(
+    output_root: Path,
+    entries: list[dict],
+    actual_rel_paths: set[str],
+) -> dict:
+    """Remove tracked local artifacts that no longer exist in the 115 scan."""
+    result = {
+        "deleted": 0,
+        "failed": 0,
+        "entries_removed": [],
+        "issues": [],
+    }
+    cleanup_dirs: set[Path] = set()
+    actual = {
+        str(path or "").strip().strip("/")
+        for path in actual_rel_paths
+        if str(path or "").strip()
+    }
+    for entry in entries:
+        file_id = str(entry.get("file_id") or "")
+        source_rel = str(entry.get("source_rel") or "").strip().strip("/")
+        if not file_id or source_rel in actual:
+            continue
+        output_rel = str(entry.get("output_rel") or "")
+        if output_rel:
+            try:
+                target = _safe_target(output_root, output_rel)
+                cleanup_dirs.add(target.parent)
+                if target.is_file():
+                    target.unlink()
+                    result["deleted"] += 1
+            except Exception as exc:  # noqa: BLE001
+                result["failed"] += 1
+                result["issues"].append(
+                    f"核对删除 {output_rel}：{_short_error(exc)}"
+                )
+                continue
+        result["entries_removed"].append(file_id)
+    for directory in sorted(
+        cleanup_dirs, key=lambda item: len(item.parts), reverse=True
+    ):
+        current = directory
+        while current != output_root:
+            try:
+                current.rmdir()
+            except OSError:
+                break
+            if current.parent == current:
+                break
+            current = current.parent
     return result
 
 
