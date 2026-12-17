@@ -598,6 +598,8 @@ class AppService:
         level: str = "info",
         source: str = "system",
         detail: object = "",
+        *,
+        console: bool = True,
     ) -> None:
         text = str(message or "").strip()[:500]
         if not text:
@@ -605,6 +607,20 @@ class AppService:
         level = level if level in {"info", "success", "warning", "error"} else "info"
         source = str(source or "system").strip()[:40] or "system"
         detail_text = str(detail or "").strip()[:1500]
+        if console:
+            level_no = {
+                "success": logging.INFO,
+                "info": logging.INFO,
+                "warning": logging.WARNING,
+                "error": logging.ERROR,
+            }[level]
+            logging.getLogger("strmbank.activity").log(
+                level_no,
+                "[%s] %s%s",
+                source,
+                text,
+                f" | {detail_text}" if detail_text else "",
+            )
         try:
             with self.db() as conn:
                 conn.execute(
@@ -1752,6 +1768,41 @@ class AppService:
                     conn,
                     "organizer_last_run",
                     json.dumps(last_run, ensure_ascii=False),
+                )
+            action_labels = {
+                "move": "已移动",
+                "replace": "已替换旧版",
+                "skip": "保留旧版",
+                "coexist": "并存",
+                "unrecognized": "移到冗余目录",
+                "error": "失败",
+                "would_move": "待移动",
+                "would_replace": "待替换",
+                "would_skip": "保留旧版",
+                "would_coexist": "待并存",
+            }
+            for item in last_run.get("items") or []:
+                action = str(item.get("action") or "")
+                name = item.get("title") or item.get("source") or "整理项目"
+                detail_parts = []
+                if item.get("source"):
+                    detail_parts.append(f"来源：{item['source']}")
+                if item.get("target"):
+                    detail_parts.append(f"目标：{item['target']}")
+                if item.get("message"):
+                    detail_parts.append(f"说明：{item['message']}")
+                level = (
+                    "error"
+                    if action == "error"
+                    else "warning"
+                    if action in {"unrecognized", "skip", "would_skip"}
+                    else "info"
+                )
+                self.add_log(
+                    f"整理项目：{name} → {action_labels.get(action, action or '处理')}",
+                    level,
+                    "organizer",
+                    "；".join(detail_parts),
                 )
             failed = int(last_run.get("failed") or 0)
             summary = (

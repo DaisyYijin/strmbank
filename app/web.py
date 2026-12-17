@@ -4,6 +4,7 @@ import hmac
 import json
 import logging
 import re
+import traceback
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -100,7 +101,9 @@ class WebHandler(BaseHTTPRequestHandler):
 
     # ------------------------------------------------------------------ plumbing
     def log_message(self, fmt: str, *args) -> None:  # noqa: A003
-        logger.debug("%s - %s", self.address_string(), fmt % args)
+        path = getattr(self, "path", "")
+        target = logger.info if path.startswith(("/api/", "/wecom/", "/onebot/")) else logger.debug
+        target("%s - %s", self.address_string(), fmt % args)
 
     def _send_bytes(
         self,
@@ -289,11 +292,40 @@ class WebHandler(BaseHTTPRequestHandler):
                 return
             self._error(404, "页面不存在", "not_found")
         except ServiceError as exc:
+            logger.warning(
+                "请求失败：%s %s -> HTTP %s [%s] %s",
+                method,
+                path,
+                exc.status,
+                exc.code,
+                exc.message,
+            )
+            if exc.status >= 500:
+                try:
+                    self.server.service.add_log(
+                        f"接口处理失败：{method} {path}：{exc.message}",
+                        "error",
+                        "web",
+                        f"HTTP {exc.status} {exc.code}",
+                        console=False,
+                    )
+                except Exception:  # noqa: BLE001
+                    logger.exception("写入接口失败日志时出现异常")
             self._error(exc.status, exc.message, exc.code)
         except (BrokenPipeError, ConnectionResetError):
             pass
         except Exception:  # noqa: BLE001
             logger.exception("处理请求时出现异常：%s %s", method, path)
+            try:
+                self.server.service.add_log(
+                    f"接口处理异常：{method} {path}",
+                    "error",
+                    "web",
+                    traceback.format_exc(),
+                    console=False,
+                )
+            except Exception:  # noqa: BLE001
+                logger.exception("写入接口异常日志时出现异常")
             try:
                 self._error(500, "服务内部异常，请稍后重试", "internal_error")
             except (BrokenPipeError, ConnectionResetError):

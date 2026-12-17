@@ -2772,31 +2772,31 @@
       subtitle = "MoviePilot 风格分类规则";
       body = `<div class="rule-doc">
         <section><h3>YAML 示例</h3><pre><code>movie:
-  动画电影:
+  /电影/动画电影:
     genre_ids: '16'
-  华语电影:
+  /电影/华语电影:
     original_language: 'zh,cn,bo,za'
-  外语电影:
+  /电影/外语电影:
 
 tv:
-  国漫:
+  /电视剧/国漫:
     genre_ids: '16'
     origin_country: 'CN,TW,HK'
-  日番:
+  /电视剧/日番:
     genre_ids: '16'
     origin_country: 'JP'
-  国产剧:
+  /电视剧/国产剧:
     origin_country: 'CN,TW,HK'
-  未分类:
+  /电视剧/未分类:
 
 adult:
-  FC2:
+  /小姐姐/FC2:
     code_prefix: 'FC2'
-  无码:
+  /小姐姐/无码:
     title_keywords: '无码,無碼,uncensored,无修正'
-  日本有码:
+  /小姐姐/日本有码:
     code_prefix: 'SSIS,SSNI,SONE,IPX,IPZZ,STARS,START,MIAA,SNIS,CAWD,MEYD,PRED,FSDSS,JUFE,JUL,ROE'
-  其他小姐姐:</code></pre><p>顶层支持 <code>movie</code>、<code>tv</code>、<code>adult</code>（小姐姐）。例如 <code>movie</code> 下的 <code>动画电影</code> 会自动创建 <code>电影</code> 和 <code>动画电影</code> 两级目录，文件进入媒体库的 <code>电影/动画电影/</code>；也可以直接写 <code>/电影/动画电影</code> 或 <code>电影/动画电影</code>，解析时会统一归一化。剧集对应 <code>电视剧/分类名</code>，小姐姐对应 <code>小姐姐/分类名</code>。从上到下匹配第一条，最后一个没有条件的分类可作为兜底。</p></section>
+  /小姐姐/其他小姐姐:</code></pre><p>顶层支持 <code>movie</code>、<code>tv</code>、<code>adult</code>（小姐姐）。例如 <code>movie</code> 下的 <code>动画电影</code> 会自动创建 <code>电影</code> 和 <code>动画电影</code> 两级目录，文件进入媒体库的 <code>电影/动画电影/</code>；也可以直接写 <code>/电影/动画电影</code> 或 <code>电影/动画电影</code>，解析时会统一归一化。剧集对应 <code>电视剧/分类名</code>，小姐姐对应 <code>小姐姐/分类名</code>。从上到下匹配第一条，最后一个没有条件的分类可作为兜底。</p></section>
         <section><h3>支持的条件</h3><ul><li><code>genre_ids</code>：TMDB 题材数字 ID，多个值用英文逗号分隔；动画是 16，纪录片是 99，儿童是 10762，综艺是 10764、10767。</li><li><code>original_language</code>：原始语言代码，例如 <code>zh</code>、<code>en</code>、<code>ja</code>、<code>ko</code>。</li><li><code>origin_country</code> / <code>production_countries</code>：出品国家或地区代码，例如 <code>CN</code>、<code>TW</code>、<code>HK</code>、<code>JP</code>、<code>US</code>。</li><li><code>release_year</code>：发行年份，支持单年份或范围，例如 <code>2020</code>、<code>2000-2010</code>。</li><li><code>genres</code>：中文题材名称，例如 <code>动画,科幻</code>，主要供 AI 识别结果使用。</li><li><code>code_prefix</code>：小姐姐番号前缀，例如 <code>FC2</code>、<code>SSIS,IPX,SNIS</code>；来自文件名番号识别。</li><li><code>title_keywords</code>：小姐姐标题或文件名关键词，例如 <code>无码,uncensored,中文字幕</code>；按包含关系匹配。</li></ul></section>
         <section><h3>匹配规则</h3><ul><li>同一分类下写多个条件时需要同时满足；一个条件写多个值时命中任意一个即可。</li><li>条件值前加 <code>!</code> 表示排除，例如 <code>original_language: '!zh'</code>。</li><li>以 <code>#</code> 开头的内容是注释，不会参与匹配。</li><li>没有对应 TMDB 或 AI 元数据时，依赖该字段的正常影视条件不会命中，文件会落到最后的兜底分类。</li><li>小姐姐不使用 TMDB；先按文件名番号识别，再按 <code>code_prefix</code> 和 <code>title_keywords</code> 分类。没有匹配时进入 <code>小姐姐/未分类</code>。</li></ul></section>
       </div>`;

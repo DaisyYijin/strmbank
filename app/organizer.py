@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import posixpath
 import re
@@ -29,47 +30,50 @@ class OrganizerError(Exception):
     """A local media organizing operation failed."""
 
 
+logger = logging.getLogger("strmbank.organizer")
+
+
 DEFAULT_ADULT_CATEGORY_YAML = """# 小姐姐方案：不查 TMDB，按文件名中的番号识别，再按番号前缀和关键词二级分类
 adult:
-  FC2:
+  /小姐姐/FC2:
     code_prefix: 'FC2'
-  无码:
+  /小姐姐/无码:
     title_keywords: '无码,無碼,uncensored,无修正'
-  日本有码:
+  /小姐姐/日本有码:
     code_prefix: 'SSIS,SSNI,SONE,IPX,IPZZ,STARS,START,MIAA,SNIS,CAWD,MEYD,PRED,FSDSS,JUFE,JUL,ROE'
-  其他小姐姐:
+  /小姐姐/其他小姐姐:
 """
 
 DEFAULT_CATEGORY_YAML = """# 正常影视使用 TMDB：movie 为电影，tv 为剧集；广告等正常影视之外的视频按文件名识别
 # 同一分类下多个条件需要同时满足；同一条件多个值用英文逗号分隔；条件值前加 ! 表示排除
 # movie 下的分类会自动创建并放到 媒体库/电影/分类名；tv 对应 媒体库/电视剧/分类名
 movie:
-  动画电影:
+  /电影/动画电影:
     genre_ids: '16'
-  华语电影:
+  /电影/华语电影:
     original_language: 'zh,cn,bo,za'
-  外语电影:
+  /电影/外语电影:
 
 tv:
-  国漫:
+  /电视剧/国漫:
     genre_ids: '16'
     origin_country: 'CN,TW,HK'
-  日番:
+  /电视剧/日番:
     genre_ids: '16'
     origin_country: 'JP'
-  纪录片:
+  /电视剧/纪录片:
     genre_ids: '99'
-  儿童:
+  /电视剧/儿童:
     genre_ids: '10762'
-  综艺:
+  /电视剧/综艺:
     genre_ids: '10764,10767'
-  国产剧:
+  /电视剧/国产剧:
     origin_country: 'CN,TW,HK'
-  欧美剧:
+  /电视剧/欧美剧:
     origin_country: 'US,FR,GB,DE,ES,IT,NL,PT,RU,UK'
-  日韩剧:
+  /电视剧/日韩剧:
     origin_country: 'JP,KP,KR,TH,IN,SG'
-  未分类:
+  /电视剧/未分类:
 
 """ + DEFAULT_ADULT_CATEGORY_YAML
 
@@ -207,6 +211,54 @@ def _legacy_wash_to_yaml(wash: dict) -> str:
     )
 
 
+_CATEGORY_DEFAULT_EXPLICIT_PATHS = {
+    "movie": {
+        "动画电影": "/电影/动画电影",
+        "华语电影": "/电影/华语电影",
+        "外语电影": "/电影/外语电影",
+    },
+    "tv": {
+        "国漫": "/电视剧/国漫",
+        "日番": "/电视剧/日番",
+        "纪录片": "/电视剧/纪录片",
+        "儿童": "/电视剧/儿童",
+        "综艺": "/电视剧/综艺",
+        "国产剧": "/电视剧/国产剧",
+        "欧美剧": "/电视剧/欧美剧",
+        "日韩剧": "/电视剧/日韩剧",
+        "未分类": "/电视剧/未分类",
+    },
+    "adult": {
+        "FC2": "/小姐姐/FC2",
+        "无码": "/小姐姐/无码",
+        "日本有码": "/小姐姐/日本有码",
+        "其他小姐姐": "/小姐姐/其他小姐姐",
+    },
+}
+
+
+def _explicit_default_category_paths(text: str) -> str:
+    lines: list[str] = []
+    section = ""
+    for line in text.splitlines():
+        stripped = line.strip()
+        if line and not line[0].isspace() and stripped.endswith(":") and not stripped.startswith("#"):
+            section = stripped[:-1].strip()
+        elif (
+            section in _CATEGORY_DEFAULT_EXPLICIT_PATHS
+            and line.startswith("  ")
+            and not line.startswith("   ")
+        ):
+            match = re.match(r"^  ([^:#]+?):(.*)$", line)
+            if match:
+                key = match.group(1).strip().strip("'\"")
+                replacement = _CATEGORY_DEFAULT_EXPLICIT_PATHS[section].get(key)
+                if replacement:
+                    line = f"  {replacement}:{match.group(2)}"
+        lines.append(line)
+    return "\n".join(lines)
+
+
 def load_organizer_config(raw: str | dict | None) -> dict:
     config = deepcopy(DEFAULT_ORGANIZER_CONFIG)
     if isinstance(raw, str) and raw.strip():
@@ -233,6 +285,9 @@ def load_organizer_config(raw: str | dict | None) -> dict:
     ):
         config["wash"]["yaml"] = _legacy_wash_to_yaml(raw_wash)
     category_yaml = str(config["category"].get("yaml") or "")
+    if category_yaml.strip():
+        category_yaml = _explicit_default_category_paths(category_yaml)
+        config["category"]["yaml"] = category_yaml
     if category_yaml.strip() and not re.search(r"(?m)^adult\s*:", category_yaml):
         config["category"]["yaml"] = (
             category_yaml.rstrip() + "\n\n" + DEFAULT_ADULT_CATEGORY_YAML
@@ -1833,6 +1888,13 @@ def run_organizer(
                 ):
                     video_files.append(path)
     video_files.sort(key=lambda item: str(item).lower())
+    logger.info(
+        "本地整理开始：扫描到 %s 个视频，目标=%s，存在目录=%s，冗余目录=%s",
+        len(video_files),
+        target_root,
+        existing_root,
+        redundant_root,
+    )
     category_config = config.get("category") or {}
     category_yaml_text = str(category_config.get("yaml") or "").strip()
     category_yaml_rules = (
@@ -2150,6 +2212,7 @@ def run_organizer(
             logger_message = str(exc).strip() or exc.__class__.__name__
             add_item(video, None, "error", {}, logger_message)
     finished_at = datetime.now(timezone.utc).isoformat()
+    logger.info("本地整理结束：%s", counts)
     return {
         "dry_run": bool(dry_run),
         "started_at": started_at,
@@ -2413,6 +2476,7 @@ def ensure_p115_organizer_directories(cookies: str) -> dict:
         raise OrganizerError(str(exc)) from exc
     base = ORGANIZER_DIRECTORY_BASE
     base_name = base.strip("/")
+    logger.info("准备 115 整理目录：%s", base)
     base_created = False
     base_reused = False
     try:
@@ -2447,6 +2511,12 @@ def ensure_p115_organizer_directories(cookies: str) -> dict:
         base_reused = not mkdir_ok
     else:
         base_reused = True
+    logger.info(
+        "115 整理根目录%s：%s（cid=%s）",
+        "新建" if base_created else "复用",
+        base,
+        base_entry.get("cid"),
+    )
     try:
         base_cid = int(base_entry["cid"])
         base_children = _list_p115_child_dirs(client, base_cid, base)
@@ -2454,14 +2524,21 @@ def ensure_p115_organizer_directories(cookies: str) -> dict:
         raise OrganizerError(f"读取 115 目录失败：{base}（{_p115_error(exc)}）") from exc
     existing_names = {str(item.get("name") or "") for item in base_children}
     pending = [name for name in ORGANIZER_DIRECTORY_NAMES if name not in existing_names]
+    logger.info(
+        "115 整理子目录检查：已存在=%s，待创建=%s",
+        [name for name in ORGANIZER_DIRECTORY_NAMES if name in existing_names],
+        pending,
+    )
     mkdir_ok_names: set[str] = set()
     mkdir_errors: dict[str, str] = {}
     for name in pending:
         try:
             client.fs_mkdir(name, pid=base_cid)
             mkdir_ok_names.add(name)
+            logger.info("已创建 115 目录：%s/%s", base, name)
         except Exception as exc:  # noqa: BLE001
             mkdir_errors[name] = _p115_error(exc)
+            logger.warning("创建 115 目录返回异常：%s/%s（%s）", base, name, mkdir_errors[name])
     if pending:
         after_children = None
         for attempt in range(3):
@@ -2493,6 +2570,7 @@ def ensure_p115_organizer_directories(cookies: str) -> dict:
         else:
             reused.append(path)
     paths = [f"{base}/{name}" for name in ORGANIZER_DIRECTORY_NAMES]
+    logger.info("115 整理目录准备完成：新建=%s，复用=%s", created, reused)
     return {
         "base": base,
         "source_dirs": [paths[0]],
@@ -2543,6 +2621,13 @@ def run_p115_organizer(
     if not extensions:
         raise OrganizerError("请填写视频扩展名")
     backend = backend or _create_p115_organizer_backend(cookies)
+    logger.info(
+        "115 整理开始：来源=%s，媒体库=%s，存在目录=%s，冗余目录=%s",
+        source_dirs,
+        library,
+        existing_root,
+        redundant_root,
+    )
 
     try:
         library_entries = [
@@ -2901,6 +2986,7 @@ def run_p115_organizer(
                     str(exc).strip() or exc.__class__.__name__,
                 )
     finished_at = datetime.now(timezone.utc).isoformat()
+    logger.info("115 整理结束：%s", counts)
     return {
         "storage": "p115",
         "dry_run": bool(dry_run),

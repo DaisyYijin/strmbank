@@ -458,6 +458,9 @@ class OrganizerModuleTests(unittest.TestCase):
         self.assertFalse(normal.get("code"))
 
     def test_existing_yaml_gets_adult_scheme(self) -> None:
+        self.assertIn("  /电影/动画电影:", organizer.DEFAULT_CATEGORY_YAML)
+        self.assertIn("  /电视剧/国漫:", organizer.DEFAULT_CATEGORY_YAML)
+        self.assertIn("  /小姐姐/FC2:", organizer.DEFAULT_CATEGORY_YAML)
         config = organizer.load_organizer_config(
             {
                 "category": {"yaml": "movie:\n  外语电影:\n"},
@@ -465,6 +468,8 @@ class OrganizerModuleTests(unittest.TestCase):
             }
         )
         self.assertIn("adult:", config["category"]["yaml"])
+        self.assertIn("  /电影/外语电影:", config["category"]["yaml"])
+        self.assertIn("  /小姐姐/FC2:", config["category"]["yaml"])
         strategies = organizer.parse_wash_yaml(config["wash"]["yaml"])
         self.assertTrue(any(item.get("media_type") == "adult" for item in strategies))
         self.assertEqual(
@@ -780,6 +785,18 @@ class OrganizerServiceTests(unittest.TestCase):
         self.assertEqual(result, payload)
         create.assert_called_once_with("fake-cookie")
 
+    def test_activity_log_is_mirrored_to_console(self) -> None:
+        with self.assertLogs("strmbank.activity", level="INFO") as captured:
+            self.service.add_log(
+                "控制台日志检查", "warning", "test", "detail-check"
+            )
+        self.assertTrue(
+            any(
+                "控制台日志检查" in line and "detail-check" in line
+                for line in captured.output
+            )
+        )
+
     def test_update_organizer_and_dry_run(self) -> None:
         source = Path(self._tmp.name) / "source"
         target = Path(self._tmp.name) / "target"
@@ -1092,7 +1109,7 @@ class P115OrganizerTests(unittest.TestCase):
 
     def test_cloud_movie_category_creates_movie_and_animation_dirs(self) -> None:
         backend = FakeP115OrganizerBackend(
-            ["/waiting", "/library", "/existing", "/redundant"],
+            ["/waiting", "/爱优腾芒", "/existing", "/redundant"],
             [
                 {
                     "id": "1",
@@ -1131,18 +1148,18 @@ class P115OrganizerTests(unittest.TestCase):
                 config,
                 settings={"tmdb_api_key": "key"},
                 cookies="fake-cookie",
-                library_root="/library",
+                library_root="/爱优腾芒",
                 dry_run=False,
                 backend=backend,
             )
         self.assertEqual(result["moved"], 1)
         self.assertTrue(
             backend.files["1"]["path"].startswith(
-                "/library/电影/动画电影/新电影.2024"
+                "/爱优腾芒/电影/动画电影/新电影.2024"
             )
         )
-        self.assertIn("/library/电影", backend.dirs)
-        self.assertIn("/library/电影/动画电影", backend.dirs)
+        self.assertIn("/爱优腾芒/电影", backend.dirs)
+        self.assertIn("/爱优腾芒/电影/动画电影", backend.dirs)
 
     def test_p115_backend_creates_nested_category_dirs(self) -> None:
         class FakeClient:
