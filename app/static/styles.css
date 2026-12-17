@@ -6096,3 +6096,19 @@ html[data-theme="light"] .tag-chip {
   .subscription-filter-selects label { flex-basis: 120px; min-width: 120px; }
   .subscription-filter-selects .btn { flex: 1 1 100%; }
 }
+/* YAML editor with analysis on the right and collapsible comprehensive guide */
+.yaml-workbench { display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(300px, .88fr); gap: 16px; align-items: start; }
+.yaml-editor-column { min-width: 0; }
+.yaml-workbench .yaml-editor { width: 100%; min-height: 480px; height: 100%; resize: vertical; }
+.yaml-workbench .yaml-analysis { margin-top: 0; grid-template-columns: 1fr; gap: 12px; }
+.yaml-workbench .yaml-analysis-card { padding: 14px 15px; }
+.yaml-guide { border: 1px solid var(--line); border-radius: 14px; padding: 0 16px; background: var(--panel-2); }
+.yaml-guide summary { padding: 13px 0; color: var(--text); font-size: 13px; font-weight: 700; cursor: pointer; user-select: none; }
+.yaml-guide[open] summary { border-bottom: 1px solid var(--line); margin-bottom: 12px; }
+.yaml-guide-body { padding-bottom: 12px; }
+.yaml-guide .rule-doc { font-size: 13px; }
+.yaml-guide .rule-doc section + section { margin-top: 16px; }
+@media (max-width: 980px) {
+  .yaml-workbench { grid-template-columns: 1fr; }
+  .yaml-workbench .yaml-editor { min-height: 340px; }
+}
