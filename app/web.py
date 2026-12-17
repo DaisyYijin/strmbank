@@ -616,6 +616,10 @@ class WebHandler(BaseHTTPRequestHandler):
             return allow({"POST": WebHandler._api_subscriptions_provider_test})
         if path == "/api/subscriptions/detail":
             return allow({"POST": WebHandler._api_subscriptions_detail})
+        if path == "/api/subscriptions/guanying/captcha":
+            return allow({"POST": WebHandler._api_subscriptions_guanying_captcha})
+        if path == "/api/subscriptions/guanying/captcha/verify":
+            return allow({"POST": WebHandler._api_subscriptions_guanying_captcha_verify})
         if path == "/api/subscriptions/add":
             return allow({"POST": WebHandler._api_subscriptions_add})
         if path == "/api/subscriptions/remove":
@@ -1044,6 +1048,16 @@ class WebHandler(BaseHTTPRequestHandler):
         self, service, session, token, method, path, query
     ) -> None:
         self._send_json(200, service.get_subscription_detail(self._read_json()))
+
+    def _api_subscriptions_guanying_captcha(
+        self, service, session, token, method, path, query
+    ) -> None:
+        self._send_json(200, service.start_guanying_captcha(self._read_json()))
+
+    def _api_subscriptions_guanying_captcha_verify(
+        self, service, session, token, method, path, query
+    ) -> None:
+        self._send_json(200, service.verify_guanying_captcha(self._read_json()))
 
     def _api_subscriptions_add(
         self, service, session, token, method, path, query

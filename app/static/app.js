@@ -130,6 +130,7 @@
     subscriptionBrowserStatus: null,
     subscriptionBrowserDownload: null,
     subscriptionSourceKey: "",
+    subscriptionCaptcha: null,
     aliyunQr: null,
     aliyunQrTimer: null,
     aliyunQrPolling: false,
@@ -359,8 +360,12 @@
       headers["X-CSRF-Token"] = state.csrf;
     }
     let response;
+    const controller = Number(options.timeoutMs) > 0 ? new AbortController() : null;
+    const timeoutTimer = controller
+      ? window.setTimeout(() => controller.abort(), Number(options.timeoutMs))
+      : null;
     try {
-      response = await fetch(path, { method, headers, body, credentials: "same-origin" });
+      response = await fetch(path, { method, headers, body, credentials: "same-origin", signal: controller?.signal });
       if (
         !response.ok &&
         ["PUT", "PATCH", "DELETE"].includes(method) &&
@@ -371,10 +376,16 @@
           headers: { ...headers, "X-HTTP-Method-Override": method },
           body,
           credentials: "same-origin",
+          signal: controller?.signal,
         });
       }
     } catch (error) {
+      if (error && (error.name === "AbortError" || error.code === 20)) {
+        throw new ApiError("请求超时，请稍后重试", 0, "timeout");
+      }
       throw new ApiError("网络连接异常，请检查服务状态后重试", 0, "network_error");
+    } finally {
+      if (timeoutTimer) window.clearTimeout(timeoutTimer);
     }
     const text = await response.text();
     let data = null;
@@ -997,6 +1008,28 @@
     </section>`;
   }
 
+  function subscriptionCaptchaHtml(captcha) {
+    if (!captcha || !captcha.image) return "";
+    const points = Array.isArray(captcha.points) ? captcha.points : [];
+    const needed = String(captcha.text || "").length;
+    return `<section class="subscription-captcha-box">
+      <div class="subscription-captcha-head">
+        <strong>观影验证码</strong>
+        <span>请按顺序点击图片中的文字：<b>${esc(captcha.text || "")}</b></span>
+        <small>已点击 ${points.length}/${needed}</small>
+      </div>
+      <div class="subscription-captcha-image-wrap">
+        <img class="subscription-captcha-image" src="${esc(captcha.image)}" data-action="guanying-captcha-click" alt="观影验证码">
+        ${points.map((point, index) => `<span class="subscription-captcha-dot" style="left:${(Number(point[0]) / 3.5).toFixed(2)}%;top:${(Number(point[1]) / 2).toFixed(2)}%">${index + 1}</span>`).join("")}
+      </div>
+      ${captcha.message ? `<p class="subscription-captcha-message">${esc(captcha.message)}</p>` : ""}
+      <div class="subscription-captcha-actions">
+        <button class="btn btn-secondary btn-sm" type="button" data-action="guanying-captcha-refresh">换一张</button>
+        <button class="btn btn-primary btn-sm" type="button" data-action="guanying-captcha-verify" ${points.length < needed || needed === 0 ? "disabled" : ""}>验证并登录</button>
+      </div>
+    </section>`;
+  }
+
   function subscriptionSettingsViewHtml() {
     const data = state.subscriptionSettings;
     if (!data) return loadingPanelHtml("正在读取订阅设置…");
@@ -1113,6 +1146,7 @@
               <div class="subscription-provider-fields">${fieldsHtml}</div>
             ${selected.browser_mode ? subscriptionBrowserFieldsHtml(browser, browserStatus) : ""}
             </section>` : `<div class="subscription-source-empty">暂无可配置的资源来源</div>`}
+            ${state.subscriptionCaptcha ? subscriptionCaptchaHtml(state.subscriptionCaptcha) : ""}
             <div class="form-error" id="subscription-settings-error" role="alert" hidden></div>
             <div class="subscription-source-test-result" id="subscription-source-test-result" role="status" hidden></div>
             <div class="form-actions">
@@ -1385,7 +1419,15 @@
       const data = await api("/api/subscriptions/providers/test", {
         method: "POST",
         body: { name, fields, browser },
+        timeoutMs: 25000,
       });
+      if (data.need_captcha && data.captcha) {
+        state.subscriptionCaptcha = { ...data.captcha, points: [], message: data.message || "" };
+        render();
+        showToast(data.message || "请输入验证码", "info");
+        return;
+      }
+      if (!data.need_captcha) state.subscriptionCaptcha = null;
       if (resultEl) {
         resultEl.textContent = data.message || (data.ok ? "连接正常" : "连接失败");
         resultEl.className = `subscription-source-test-result ${data.ok ? "success" : "error"}`;
@@ -1402,6 +1444,72 @@
         showToast(error.message || "测试失败", "error");
       }
     } finally {
+      if (button && document.body.contains(button)) setButtonBusy(button, false);
+    }
+  }
+
+  function handleGuanyingCaptchaClick(event, image) {
+    const captcha = state.subscriptionCaptcha;
+    if (!captcha || !captcha.text) return;
+    const points = Array.isArray(captcha.points) ? captcha.points : [];
+    if (points.length >= String(captcha.text).length) return;
+    const rect = image.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const x = Math.max(0, Math.min(350, Math.round(((event.clientX - rect.left) / rect.width) * 350)));
+    const y = Math.max(0, Math.min(200, Math.round(((event.clientY - rect.top) / rect.height) * 200)));
+    state.subscriptionCaptcha = { ...captcha, points: [...points, [x, y]], message: "" };
+    render();
+  }
+
+  async function verifyGuanyingCaptcha(button) {
+    const captcha = state.subscriptionCaptcha;
+    if (!captcha || !captcha.id) return;
+    if (button) setButtonBusy(button, true, "验证中…");
+    try {
+      const data = await api("/api/subscriptions/guanying/captcha/verify", {
+        method: "POST",
+        body: { captcha_id: captcha.id, points: captcha.points || [] },
+        timeoutMs: 25000,
+      });
+      if (data.ok) {
+        state.subscriptionCaptcha = null;
+        showToast(data.message || "观影账号登录通过", "success");
+        render();
+        return;
+      }
+      if (data.need_captcha) {
+        state.subscriptionCaptcha = { ...captcha, points: [], message: data.message || "验证码校验未通过" };
+      } else {
+        state.subscriptionCaptcha = null;
+      }
+      showToast(data.message || "验证码校验未通过", "error");
+      render();
+    } catch (error) {
+      if (error.status !== 401) showToast(error.message || "验证码校验失败", "error");
+      if (button && document.body.contains(button)) setButtonBusy(button, false);
+    }
+  }
+
+  async function refreshGuanyingCaptcha(button) {
+    const captcha = state.subscriptionCaptcha;
+    if (!captcha) return;
+    if (button) setButtonBusy(button, true, "获取中…");
+    try {
+      const data = await api("/api/subscriptions/guanying/captcha", {
+        method: "POST",
+        body: { captcha_id: captcha.id || "" },
+        timeoutMs: 25000,
+      });
+      if (data.need_captcha && data.captcha) {
+        state.subscriptionCaptcha = { ...data.captcha, points: [], message: data.message || "" };
+        render();
+      } else {
+        state.subscriptionCaptcha = null;
+        showToast(data.message || "获取验证码失败", "error");
+        render();
+      }
+    } catch (error) {
+      if (error.status !== 401) showToast(error.message || "获取验证码失败", "error");
       if (button && document.body.contains(button)) setButtonBusy(button, false);
     }
   }
@@ -4837,6 +4945,7 @@ adult:
       state.subscriptionBrowserDownload = browserDownload;
       state.subscriptionBrowserStatus = null;
       state.subscriptionSourceKey = "";
+      state.subscriptionCaptcha = null;
       window.setTimeout(() => scheduleSubscriptionBrowserPoll(), 0);
       state.subscriptionTab = "subscriptions";
       state.subscriptionSearched = false;
@@ -6033,10 +6142,20 @@ adult:
         break;
       case "select-subscription-source":
         state.subscriptionSourceKey = actionEl.dataset.source || "";
+        if (state.subscriptionSourceKey !== "观影") state.subscriptionCaptcha = null;
         render();
         break;
       case "test-subscription-source":
         await testSubscriptionSource(actionEl);
+        break;
+      case "guanying-captcha-click":
+        handleGuanyingCaptchaClick(event, actionEl);
+        break;
+      case "guanying-captcha-verify":
+        await verifyGuanyingCaptcha(actionEl);
+        break;
+      case "guanying-captcha-refresh":
+        await refreshGuanyingCaptcha(actionEl);
         break;
       case "view-subscription-detail":
         await openSubscriptionDetail(actionEl);

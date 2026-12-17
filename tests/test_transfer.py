@@ -416,6 +416,40 @@ class TransferServiceTests(unittest.TestCase):
         self.assertTrue(verified["ok"])
         self.assertEqual(browser_login.call_args.args[0], "RE0")
 
+    def test_guanying_captcha_flow(self) -> None:
+        self.service.update_subscription_settings(
+            {
+                "providers": {
+                    "观影": {
+                        "enabled": True,
+                        "base_url": "https://movie.example.com",
+                        "username": "user",
+                        "password": "pass",
+                    }
+                }
+            }
+        )
+        with patch(
+            "app.service._guanying_captcha_fetch",
+            return_value=(True, {"image": "data:image/jpeg;base64,abc", "text": "验证码", "width": 350, "height": 200}),
+        ):
+            started = self.service.start_guanying_captcha({"fields": {}})
+        self.assertTrue(started["need_captcha"])
+        self.assertTrue(started["captcha"]["id"])
+        self.assertEqual(started["captcha"]["text"], "验证码")
+        captcha_id = started["captcha"]["id"]
+        with (
+            patch("app.service._guanying_captcha_check", return_value=(True, "")) as check,
+            patch("app.service._guanying_login", return_value=(True, "观影账号登录通过", None)),
+        ):
+            verified = self.service.verify_guanying_captcha(
+                {"captcha_id": captcha_id, "points": [[20, 30], [40, 50], [60, 70]]}
+            )
+        self.assertTrue(verified["ok"])
+        self.assertEqual(verified["message"], "观影账号登录通过")
+        passed_info = check.call_args.args[2]
+        self.assertEqual(passed_info, "20,30-40,50-60,70;350;200")
+
     def test_discover_subscriptions_builds_tmdb_filters(self) -> None:
         class FakeSettings(dict):
             def get(self, key, default=None):

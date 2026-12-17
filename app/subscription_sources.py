@@ -11,6 +11,7 @@ import http.cookiejar
 import json
 import re
 import gzip
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -202,7 +203,10 @@ def _guanying_pow(opener: urllib.request.OpenerDirector, base: str) -> tuple[boo
             if not modulus or not value or rounds <= 0 or rounds > 10000000:
                 last_message = "观影浏览器验证挑战格式异常"
                 continue
+            solution_deadline = time.monotonic() + 6
             for _ in range(rounds):
+                if time.monotonic() > solution_deadline:
+                    raise TimeoutError("观影浏览器验证计算超时")
                 value = (value * value) % modulus
             form = urllib.parse.urlencode({"y": format(value, "x")}).encode()
             status2, raw2 = _get(
@@ -225,15 +229,22 @@ def _guanying_pow(opener: urllib.request.OpenerDirector, base: str) -> tuple[boo
     return False, last_message
 
 
-def _guanying_login(base: str, username: str, password: str) -> tuple[bool, str, urllib.request.OpenerDirector | None]:
+def _guanying_login(
+    base: str,
+    username: str,
+    password: str,
+    opener: urllib.request.OpenerDirector | None = None,
+    code: str = "",
+) -> tuple[bool, str, urllib.request.OpenerDirector | None]:
     base = _normalize_base(base)
     if not base:
         return False, "请填写观影站点地址", None
     if not username or not password:
         return False, "请填写观影账号和密码", None
-    opener = _guanying_opener(base)
+    if opener is None:
+        opener = _guanying_opener(base)
     form = urllib.parse.urlencode({
-        "code": "", "siteid": "1", "dosubmit": "1", "username": username,
+        "code": code, "siteid": "1", "dosubmit": "1", "username": username,
         "password": password, "cookietime": "10506240",
     }).encode()
     try:
@@ -331,6 +342,94 @@ def _guanying_search(base: str, username: str, password: str, query: str) -> dic
         return {"status": "ok", "message": f"找到 {len(items)} 条观影资源", "items": items}
     except Exception as exc:  # noqa: BLE001
         return {"status": "error", "message": f"观影搜索失败：{exc}", "items": []}
+
+
+def _guanying_captcha_fetch(
+    opener: urllib.request.OpenerDirector, base: str
+) -> tuple[bool, dict | str]:
+    """Fetch the image click captcha using the same cookie session as login."""
+    headers = {
+        "X-Requested-With": "XMLHttpRequest",
+        "Content-Type": "application/x-www-form-urlencoded",
+    }
+    try:
+        for attempt in range(2):
+            status, raw = _get(
+                base + "/res/captcha/2",
+                data=b"webp=",
+                opener=opener,
+                headers=headers,
+                timeout=15,
+            )
+            body = raw.decode("utf-8", errors="replace")
+            if any(marker in body for marker in ("powSolve", "pow.core", "浏览器验证已过期")) and attempt == 0:
+                solved, pow_message = _guanying_pow(opener, base)
+                if not solved:
+                    return False, pow_message
+                continue
+            try:
+                payload = json.loads(body)
+            except json.JSONDecodeError:
+                payload = {}
+            if not isinstance(payload, dict) or not payload.get("img") or not payload.get("text"):
+                return False, f"取观影验证码失败（HTTP {status}）：{body[:120]}"
+            image_type = str(payload.get("type") or "jpeg")
+            return True, {
+                "image": f"data:image/{image_type};base64,{payload['img']}",
+                "text": str(payload.get("text") or ""),
+                "width": 350,
+                "height": 200,
+            }
+        return False, "观影验证码获取失败"
+    except Exception as exc:  # noqa: BLE001
+        return False, f"取观影验证码失败：{exc}"
+
+
+def _guanying_captcha_check(
+    opener: urllib.request.OpenerDirector, base: str, info: str
+) -> tuple[bool, str]:
+    headers = {
+        "X-Requested-With": "XMLHttpRequest",
+        "Content-Type": "application/x-www-form-urlencoded",
+    }
+    form = urllib.parse.urlencode({"do": "check", "info": info}).encode()
+    try:
+        for attempt in range(2):
+            _, raw = _get(
+                base + "/res/captcha/2",
+                data=form,
+                opener=opener,
+                headers=headers,
+                timeout=15,
+            )
+            body = raw.decode("utf-8", errors="replace")
+            if any(marker in body for marker in ("powSolve", "pow.core", "浏览器验证已过期")) and attempt == 0:
+                solved, pow_message = _guanying_pow(opener, base)
+                if not solved:
+                    return False, pow_message
+                continue
+            try:
+                payload = json.loads(body)
+            except json.JSONDecodeError:
+                payload = {}
+            if isinstance(payload, dict) and str(payload.get("code")) == "200":
+                return True, ""
+            return False, "未点中正确区域，请重试"
+        return False, "观影验证码校验失败"
+    except Exception as exc:  # noqa: BLE001
+        return False, f"观影验证码校验失败：{exc}"
+
+
+def _guanying_captcha_info(points: list) -> str:
+    coords = []
+    for point in points:
+        try:
+            x = max(0, min(350, int(round(float(point[0])))))
+            y = max(0, min(200, int(round(float(point[1])))))
+        except (TypeError, ValueError, IndexError):
+            continue
+        coords.append(f"{x},{y}")
+    return "-".join(coords) + ";350;200"
 
 
 def search_mukaku(base_url: str, token: str, username: str, password: str, query: str) -> dict:

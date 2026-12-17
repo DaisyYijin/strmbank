@@ -10,6 +10,7 @@ import logging
 import os
 import posixpath
 import re
+import secrets
 import shutil
 import sqlite3
 import threading
@@ -44,7 +45,15 @@ from .cron import (
     normalize_cron_expression,
 )
 from .db import connect, init_db, parse_utc, utc_in, utc_now
-from .subscription_sources import _guanying_login, search_pansou, search_source
+from .subscription_sources import (
+    _guanying_captcha_check,
+    _guanying_captcha_fetch,
+    _guanying_captcha_info,
+    _guanying_login,
+    _guanying_opener,
+    search_pansou,
+    search_source,
+)
 from .generator import (
     DEFAULT_DATA_EXTENSIONS,
     DEFAULT_EXTENSIONS,
@@ -183,6 +192,8 @@ class AppService:
         self._post_transfer_retry_interval = 3.0
         self._post_transfer_retry_count = 20
         self._p115_checkin_lock = threading.Lock()
+        self._subscription_captcha_lock = threading.Lock()
+        self._subscription_captcha_sessions: dict[str, dict] = {}
         self.active_library_id: int | None = None
         self.active_run_id: int | None = None
         self.stop_event = threading.Event()
@@ -2485,12 +2496,23 @@ class AppService:
             base = self._subscription_test_url(str(current.get("base_url") or ""))
             if not base:
                 return {"ok": False, "message": "请先填写观影站点地址"}
-            ok, message, _ = _guanying_login(
+            ok, message, opener = _guanying_login(
                 base,
                 str(current.get("username") or ""),
                 str(current.get("password") or ""),
             )
-            return {"ok": ok, "message": message}
+            if ok:
+                return {"ok": True, "message": message}
+            captcha_result = self._create_guanying_captcha(
+                base,
+                str(current.get("username") or ""),
+                str(current.get("password") or ""),
+                opener=opener,
+            )
+            if captcha_result.get("need_captcha"):
+                captcha_result["message"] = f"{message}；请完成验证码后继续登录"
+                return captcha_result
+            return {"ok": False, "message": message}
         if name == "盘搜":
             base = str(current.get("base_url") or "https://pansou.app")
             result = search_pansou(base, "测试")
@@ -2600,6 +2622,103 @@ class AppService:
         else:
             message = f"{label}站点可访问（HTTP {status}）"
         return {"ok": True, "message": message, "url": url, "status": status}
+
+    def _create_guanying_captcha(
+        self,
+        base: str,
+        username: str,
+        password: str,
+        *,
+        opener=None,
+        captcha_id: str = "",
+    ) -> dict:
+        if opener is None:
+            opener = _guanying_opener(base)
+        ok, captcha = _guanying_captcha_fetch(opener, base)
+        if not ok:
+            return {"ok": False, "need_captcha": False, "message": str(captcha)}
+        captcha_id = captcha_id or secrets.token_urlsafe(18)
+        now = time.time()
+        with self._subscription_captcha_lock:
+            for key in list(self._subscription_captcha_sessions):
+                if now - self._subscription_captcha_sessions[key].get("created_at", 0) > 600:
+                    self._subscription_captcha_sessions.pop(key, None)
+            self._subscription_captcha_sessions[captcha_id] = {
+                "opener": opener,
+                "base": base,
+                "username": username,
+                "password": password,
+                "created_at": now,
+            }
+        captcha = dict(captcha)
+        captcha["id"] = captcha_id
+        return {
+            "ok": False,
+            "need_captcha": True,
+            "captcha": captcha,
+            "message": "请输入观影验证码",
+        }
+
+    def start_guanying_captcha(self, payload: object) -> dict:
+        if not isinstance(payload, dict):
+            payload = {}
+        incoming = payload.get("fields") if isinstance(payload.get("fields"), dict) else {}
+        with self.db() as conn:
+            config = self._load_subscription_settings(
+                _meta(conn).get("subscription_provider_settings", "")
+            )
+        current = config["providers"].get("观影") or {}
+        for key in ("base_url", "username", "password"):
+            if key in incoming and str(incoming.get(key) or "").strip():
+                if key == "password" or not str(current.get(key) or "").strip():
+                    current[key] = str(incoming.get(key)).strip()
+        base = self._subscription_test_url(str(current.get("base_url") or ""))
+        if not base:
+            return {"ok": False, "need_captcha": False, "message": "请先填写观影站点地址"}
+        existing_id = str(payload.get("captcha_id") or "").strip()
+        with self._subscription_captcha_lock:
+            existing = self._subscription_captcha_sessions.get(existing_id)
+        if existing and existing.get("base") == base:
+            return self._create_guanying_captcha(
+                base,
+                existing["username"],
+                existing["password"],
+                opener=existing["opener"],
+                captcha_id=existing_id,
+            )
+        return self._create_guanying_captcha(
+            base,
+            str(current.get("username") or ""),
+            str(current.get("password") or ""),
+        )
+
+    def verify_guanying_captcha(self, payload: object) -> dict:
+        if not isinstance(payload, dict):
+            payload = {}
+        captcha_id = str(payload.get("captcha_id") or "").strip()
+        points = payload.get("points")
+        if not isinstance(points, list) or not points:
+            return {"ok": False, "need_captcha": True, "message": "请先点击验证码文字"}
+        with self._subscription_captcha_lock:
+            session = self._subscription_captcha_sessions.get(captcha_id)
+        if not session or time.time() - session.get("created_at", 0) > 600:
+            return {"ok": False, "need_captcha": False, "message": "验证码已过期，请重新点击测试连接获取验证码"}
+        info = _guanying_captcha_info(points)
+        ok, message = _guanying_captcha_check(session["opener"], session["base"], info)
+        if not ok:
+            return {"ok": False, "need_captcha": True, "message": message}
+        login_ok, login_message, _ = _guanying_login(
+            session["base"],
+            session["username"],
+            session["password"],
+            opener=session["opener"],
+            code=info,
+        )
+        if login_ok:
+            with self._subscription_captcha_lock:
+                self._subscription_captcha_sessions.pop(captcha_id, None)
+            return {"ok": True, "message": "观影账号登录通过"}
+        return {"ok": False, "need_captcha": True, "message": login_message}
 
     def get_subscription_detail(self, payload: object) -> dict:
         if not isinstance(payload, dict):
