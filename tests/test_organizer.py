@@ -151,6 +151,64 @@ class OrganizerModuleTests(unittest.TestCase):
         self.assertEqual(metadata["original_language"], "en")
         self.assertEqual(metadata["genres"], ["动作", "科幻"])
 
+    def test_tmdb_lookup_rejects_title_mismatch_and_scores_results(self) -> None:
+        parsed = organizer.parse_media_filename("想你了.2026.WEB-DL.1080p.mkv")
+        settings = {
+            "tmdb_api_key": "key",
+            "tmdb_language": "zh-CN",
+            "tmdb_base_url": "https://api.themoviedb.org",
+        }
+
+        def fake_request(path, params, settings, proxy):
+            if path == "/search/movie":
+                return {
+                    "results": [
+                        {
+                            "id": 1684320,
+                            "title": "My Left Hand is a Part of Me",
+                            "original_title": "My Left Hand is a Part of Me",
+                            "release_date": "2026-04-11",
+                            "original_language": "pt",
+                            "popularity": 99,
+                        },
+                        {
+                            "id": 1713529,
+                            "title": "想你了",
+                            "original_title": "想你了",
+                            "release_date": "2026-07-17",
+                            "original_language": "zh",
+                            "popularity": 5,
+                        },
+                    ]
+                }
+            if path == "/genre/movie/list":
+                return {"genres": []}
+            raise AssertionError(path)
+
+        with patch.object(organizer, "_tmdb_request", side_effect=fake_request):
+            result = organizer._tmdb_lookup(parsed, settings, "", {})
+        self.assertEqual(result["tmdb_id"], "1713529")
+        self.assertEqual(result["title"], "想你了")
+
+        def wrong_only(path, params, settings, proxy):
+            if path == "/search/movie":
+                return {
+                    "results": [
+                        {
+                            "id": 1684320,
+                            "title": "My Left Hand is a Part of Me",
+                            "original_title": "My Left Hand is a Part of Me",
+                            "release_date": "2026-04-11",
+                        }
+                    ]
+                }
+            if path == "/genre/movie/list":
+                return {"genres": []}
+            raise AssertionError(path)
+
+        with patch.object(organizer, "_tmdb_request", side_effect=wrong_only):
+            self.assertIsNone(organizer._tmdb_lookup(parsed, settings, "", {}))
+
     def test_optional_rename_blocks_and_default_templates(self) -> None:
         parsed = organizer.parse_media_filename(
             "钢铁侠.2008.BluRay.DV.HDR.2160p.H265.10bit.TrueHD.7.1.mkv"

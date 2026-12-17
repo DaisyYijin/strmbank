@@ -4527,6 +4527,7 @@ adult:
       const data = await api("/api/logs?limit=300");
       updateLogsDom(data);
       if (state.view === "logs" && !document.getElementById("logs-text")) render();
+      showToast("日志已刷新", "success");
     } catch (error) {
       if (error.status !== 401) showToast(error.message, "error");
     }

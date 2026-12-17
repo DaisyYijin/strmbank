@@ -1751,6 +1751,72 @@ def _tmdb_genres(
     return mapping
 
 
+def _normalize_title_key(value: object) -> str:
+    return re.sub(
+        r"[^0-9a-z\u4e00-\u9fff]+",
+        "",
+        str(value or "").casefold(),
+    )
+
+
+def _tmdb_result_score(
+    query: str,
+    parsed_year: object,
+    result: dict,
+    media_type: str,
+) -> float | None:
+    query_key = _normalize_title_key(query)
+    if not query_key:
+        return None
+    titles = (
+        result.get("title"),
+        result.get("original_title"),
+    ) if media_type == "movie" else (
+        result.get("name"),
+        result.get("original_name"),
+    )
+    title_score = 0.0
+    for title in titles:
+        title_key = _normalize_title_key(title)
+        if not title_key:
+            continue
+        if title_key == query_key:
+            title_score = max(title_score, 100.0)
+        elif title_key in query_key or query_key in title_key:
+            title_score = max(title_score, 65.0)
+    if title_score <= 0:
+        return None
+    score = title_score
+    date_key = "release_date" if media_type == "movie" else "first_air_date"
+    result_year_text = str(result.get(date_key) or "")
+    result_year = (
+        int(result_year_text[:4])
+        if result_year_text[:4].isdigit()
+        else 0
+    )
+    try:
+        wanted_year = int(parsed_year) if parsed_year else 0
+    except (TypeError, ValueError):
+        wanted_year = 0
+    if wanted_year and result_year:
+        difference = abs(result_year - wanted_year)
+        if difference == 0:
+            score += 50.0
+        elif difference <= 1:
+            score += 20.0
+        else:
+            score -= min(60.0, difference * 10.0)
+    if re.search(r"[\u4e00-\u9fff]", str(query or "")) and str(
+        result.get("original_language") or ""
+    ).lower() in {"zh", "cn", "bo"}:
+        score += 15.0
+    try:
+        score += min(5.0, float(result.get("popularity") or 0) / 20.0)
+    except (TypeError, ValueError):
+        pass
+    return score
+
+
 def _tmdb_lookup(
     parsed: dict,
     settings: dict,
@@ -1769,7 +1835,8 @@ def _tmdb_lookup(
     if parsed.get("year"):
         attempts.append(parsed["year"])
     attempts.append(None)
-    result: dict | None = None
+    candidates: list[dict] = []
+    seen_ids: set[str] = set()
     for year in attempts:
         params: dict[str, Any] = {
             "query": query,
@@ -1783,12 +1850,36 @@ def _tmdb_lookup(
         except OrganizerError:
             return None
         results = data.get("results") or []
-        if isinstance(results, list) and results:
-            result = results[0] if isinstance(results[0], dict) else None
-            if result:
-                break
-    if not result:
+        if isinstance(results, list):
+            for candidate in results:
+                if not isinstance(candidate, dict):
+                    continue
+                candidate_id = str(candidate.get("id") or "")
+                if candidate_id and candidate_id in seen_ids:
+                    continue
+                if candidate_id:
+                    seen_ids.add(candidate_id)
+                candidates.append(candidate)
+    scored = [
+        (
+            score,
+            candidate,
+        )
+        for candidate in candidates
+        for score in [
+            _tmdb_result_score(
+                query,
+                parsed.get("year"),
+                candidate,
+                media_type,
+            )
+        ]
+        if score is not None
+    ]
+    if not scored:
         return None
+    scored.sort(key=lambda item: item[0], reverse=True)
+    result = scored[0][1]
     genres_map = _tmdb_genres(media_type, settings, proxy, genre_cache)
     genres = [
         genres_map.get(int(genre_id), "")
