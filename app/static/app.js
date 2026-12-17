@@ -1063,7 +1063,9 @@
     const sortOptions = [["popularity", "热门优先"], ["rating", "评分优先"], ["newest", "最新上线"]];
     const optionsHtml = (options, selected) =>
       options.map(([value, label]) => `<option value="${esc(value)}" ${String(selected) === value ? "selected" : ""}>${esc(label)}</option>`).join("");
-    const resultsHtml = results.length
+    const resultsHtml = state.subscriptionLoading && !results.length
+      ? `<div class="empty-state compact"><span class="spinner"></span><h3>正在加载影视发现…</h3><p>订阅列表已经显示，发现内容稍后自动补全。</p></div>`
+      : results.length
       ? `<div class="subscription-grid">${results
           .map((item, index) =>
             subscriptionResultCardHtml(item, index, "results", subscribedKeys.has(`${item.media_type}-${item.tmdb_id}`))
@@ -1174,6 +1176,31 @@
     render();
   }
 
+  async function loadInitialSubscriptionDiscover() {
+    try {
+      const discover = await api("/api/subscriptions/discover", {
+        method: "POST",
+        body: {
+          media_type: state.subscriptionMediaType || "all",
+          genre: state.subscriptionGenre || "",
+          country: state.subscriptionCountry || "",
+          year: state.subscriptionYear || "",
+          sort: state.subscriptionSort || "popularity",
+        },
+      });
+      if (state.view !== "subscriptions") return;
+      state.subscriptionResults = Array.isArray(discover.results) ? discover.results : [];
+      state.subscriptionSearched = true;
+    } catch (error) {
+      if (error.status === 401) return;
+      state.subscriptionResults = [];
+      if (state.view === "subscriptions") showToast(error.message || "影视发现加载失败", "error");
+    } finally {
+      state.subscriptionLoading = false;
+      if (state.view === "subscriptions") render();
+    }
+  }
+
   async function applySubscriptionFilters(form) {
     if (!form) return;
     const value = (name) => form.querySelector(`[name="${name}"]`)?.value || "";
@@ -1245,7 +1272,7 @@
 
   async function testSubscriptionSource(button) {
     const form = button.closest("#subscription-settings-form");
-    const card = button.closest(".subscription-provider-card");
+    const card = form?.querySelector(".subscription-provider-card");
     const name = card?.dataset.providerName || "";
     if (!form || !name) return;
     const fields = {};
@@ -4713,15 +4740,13 @@ adult:
         }
       }
     } else if (view === "subscriptions") {
-      const [subscriptionsData, subscriptionSettings, aliyunData, browserDownload] = await Promise.all([
+      const [subscriptionsData, subscriptionSettings, browserDownload] = await Promise.all([
         api("/api/subscriptions"),
         api("/api/subscriptions/settings"),
-        api("/api/aliyun/config"),
         api("/api/subscriptions/browser/status"),
       ]);
       state.subscriptions = subscriptionsData;
       state.subscriptionSettings = subscriptionSettings;
-      state.aliyun = aliyunData;
       state.subscriptionBrowserDownload = browserDownload;
       state.subscriptionBrowserStatus = null;
       state.subscriptionSourceKey = "";
@@ -4731,23 +4756,8 @@ adult:
       state.subscriptionResults = [];
       state.subscriptionQuery = "";
       if (state.subscriptions.tmdb_configured) {
-        try {
-          const discover = await api("/api/subscriptions/discover", {
-            method: "POST",
-            body: {
-              media_type: state.subscriptionMediaType || "all",
-              genre: state.subscriptionGenre || "",
-              country: state.subscriptionCountry || "",
-              year: state.subscriptionYear || "",
-              sort: state.subscriptionSort || "popularity",
-            },
-          });
-          state.subscriptionResults = Array.isArray(discover.results) ? discover.results : [];
-          state.subscriptionSearched = true;
-        } catch (error) {
-          if (error.status === 401) throw error;
-          state.subscriptionResults = [];
-        }
+        state.subscriptionLoading = true;
+        window.setTimeout(() => loadInitialSubscriptionDiscover(), 0);
       }
     } else if (view === "settings") {
       const settingsData = await api("/api/settings");
@@ -6474,8 +6484,48 @@ adult:
 
   // ------------------------------------------------------------------ boot
 
+  function readBootCache() {
+    try {
+      const raw = window.sessionStorage.getItem("strmbank_boot_cache_v1");
+      if (!raw) return null;
+      const data = JSON.parse(raw);
+      if (!data || Date.now() - Number(data.saved_at || 0) > 30 * 60 * 1000) return null;
+      return data;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function writeBootCache(bootstrap, me) {
+    try {
+      window.sessionStorage.setItem(
+        "strmbank_boot_cache_v1",
+        JSON.stringify({ bootstrap, me, saved_at: Date.now() })
+      );
+    } catch (error) {
+      /* session storage may be unavailable */
+    }
+  }
+
+  function clearBootCache() {
+    try {
+      window.sessionStorage.removeItem("strmbank_boot_cache_v1");
+    } catch (error) {
+      /* ignore */
+    }
+  }
+
   async function boot() {
     render();
+    const cached = readBootCache();
+    if (cached?.bootstrap?.initialized && cached?.me?.user) {
+      state.boot = cached.bootstrap;
+      applySession(cached.me);
+      state.view = viewFromHash();
+      state.loadingView = true;
+      state.loadError = null;
+      render();
+    }
     try {
       const bootstrap = await api("/api/bootstrap", { skipAuth: true });
       state.boot = bootstrap;
@@ -6483,13 +6533,18 @@ adult:
         try {
           const me = await api("/api/me", { skipAuth: true });
           applySession(me);
+          writeBootCache(bootstrap, me);
         } catch (error) {
           if (error.status !== 401) throw error;
           state.user = null;
           state.csrf = null;
+          clearBootCache();
         }
+      } else {
+        clearBootCache();
       }
       if (!state.user) {
+        state.loadingView = false;
         render();
         return;
       }
@@ -6498,8 +6553,9 @@ adult:
         history.replaceState(null, "", `#/${initialView}`);
       }
       state.view = initialView;
-      state.loadingView = false;
+      state.loadingView = true;
       state.loadError = null;
+      render();
       await loadAndRender(initialView, false);
     } catch (error) {
       state.bootError = error.message || "服务数据加载异常，请检查服务状态后重试";
