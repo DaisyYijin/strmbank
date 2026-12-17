@@ -1835,22 +1835,25 @@ def _tmdb_lookup(
     if parsed.get("year"):
         attempts.append(parsed["year"])
     attempts.append(None)
-    candidates: list[dict] = []
-    seen_ids: set[str] = set()
-    for year in attempts:
-        params: dict[str, Any] = {
-            "query": query,
-            "language": language,
-            "include_adult": "false",
-        }
-        if year:
-            params["first_air_date_year" if media_type == "tv" else "year"] = year
-        try:
-            data = _tmdb_request(endpoint, params, settings, proxy)
-        except OrganizerError:
-            return None
-        results = data.get("results") or []
-        if isinstance(results, list):
+
+    def search_language(search_language: str) -> list[tuple[dict, str]]:
+        found: list[tuple[dict, str]] = []
+        seen_ids: set[str] = set()
+        for year in attempts:
+            params: dict[str, Any] = {
+                "query": query,
+                "language": search_language,
+                "include_adult": "false",
+            }
+            if year:
+                params["first_air_date_year" if media_type == "tv" else "year"] = year
+            try:
+                data = _tmdb_request(endpoint, params, settings, proxy)
+            except OrganizerError:
+                return []
+            results = data.get("results") or []
+            if not isinstance(results, list):
+                continue
             for candidate in results:
                 if not isinstance(candidate, dict):
                     continue
@@ -1859,33 +1862,61 @@ def _tmdb_lookup(
                     continue
                 if candidate_id:
                     seen_ids.add(candidate_id)
-                candidates.append(candidate)
-    scored = [
-        (
-            score,
-            candidate,
-        )
-        for candidate in candidates
-        for score in [
-            _tmdb_result_score(
-                query,
-                parsed.get("year"),
-                candidate,
-                media_type,
+                found.append((candidate, search_language))
+        return found
+
+    def score_items(items: list[tuple[dict, str]]) -> list[tuple[float, dict, str]]:
+        scored_items: list[tuple[float, dict, str]] = []
+        for candidate, search_language in items:
+            score = _tmdb_result_score(
+                query, parsed.get("year"), candidate, media_type
             )
-        ]
-        if score is not None
-    ]
+            if score is not None:
+                scored_items.append((score, candidate, search_language))
+        return scored_items
+
+    primary_items = search_language(language)
+    scored = score_items(primary_items)
+    strong_primary = any(score >= 140.0 for score, _, _ in scored)
+    if not strong_primary and language.lower() != "en-us":
+        alias_items = search_language("en-US")
+        scored.extend(score_items(alias_items))
     if not scored:
         return None
     scored.sort(key=lambda item: item[0], reverse=True)
-    result = scored[0][1]
+    _, result, chosen_language = scored[0]
+    if chosen_language.lower() != language.lower() and result.get("id"):
+        try:
+            detail = _tmdb_request(
+                f"/{media_type}/{result['id']}",
+                {"language": language},
+                settings,
+                proxy,
+            )
+            if isinstance(detail, dict):
+                result = detail
+        except OrganizerError:
+            pass
     genres_map = _tmdb_genres(media_type, settings, proxy, genre_cache)
-    genres = [
-        genres_map.get(int(genre_id), "")
-        for genre_id in result.get("genre_ids") or []
-        if str(genre_id).isdigit()
-    ]
+    result_genres = result.get("genres")
+    if isinstance(result_genres, list) and result_genres:
+        genres = [
+            str(item.get("name") or "")
+            for item in result_genres
+            if isinstance(item, dict) and str(item.get("name") or "")
+        ]
+        genre_ids = [
+            int(item.get("id"))
+            for item in result_genres
+            if isinstance(item, dict) and str(item.get("id") or "").isdigit()
+        ]
+    else:
+        genre_ids = [
+            int(genre_id)
+            for genre_id in result.get("genre_ids") or []
+            if str(genre_id).isdigit()
+        ]
+        genres = [genres_map.get(genre_id, "") for genre_id in genre_ids]
     year_value = (
         result.get("release_date")
         if media_type == "movie"
@@ -1900,11 +1931,7 @@ def _tmdb_lookup(
         "year": year,
         "media_type": media_type,
         "genres": [genre for genre in genres if genre],
-        "genre_ids": [
-            int(genre_id)
-            for genre_id in result.get("genre_ids") or []
-            if str(genre_id).isdigit()
-        ],
+        "genre_ids": genre_ids,
         "original_language": str(result.get("original_language") or "").lower(),
         "origin_country": [
             str(country).upper()

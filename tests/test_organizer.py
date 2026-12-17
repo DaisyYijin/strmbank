@@ -209,6 +209,67 @@ class OrganizerModuleTests(unittest.TestCase):
         with patch.object(organizer, "_tmdb_request", side_effect=wrong_only):
             self.assertIsNone(organizer._tmdb_lookup(parsed, settings, "", {}))
 
+    def test_tmdb_lookup_uses_english_alias_fallback(self) -> None:
+        parsed = organizer.parse_media_filename(
+            "A.Part.of.Me.2026.1080p.WEB-DL.H265.AAC2.0-DreamHD.mkv"
+        )
+        settings = {
+            "tmdb_api_key": "key",
+            "tmdb_language": "zh-CN",
+            "tmdb_base_url": "https://api.themoviedb.org",
+        }
+
+        def fake_request(path, params, settings, proxy):
+            if path == "/search/movie":
+                if params.get("language") == "zh-CN":
+                    return {
+                        "results": [
+                            {
+                                "id": 1147949,
+                                "title": "A Part of Me",
+                                "original_title": "A Part of Me",
+                                "release_date": "2023-10-17",
+                                "original_language": "en",
+                            },
+                            {
+                                "id": 1713529,
+                                "title": "想你了",
+                                "original_title": "想你了",
+                                "release_date": "2026-07-17",
+                                "original_language": "zh",
+                            },
+                        ]
+                    }
+                return {
+                    "results": [
+                        {
+                            "id": 1713529,
+                            "title": "A Part of Me",
+                            "original_title": "A Part of Me",
+                            "release_date": "2026-07-17",
+                            "original_language": "zh",
+                        }
+                    ]
+                }
+            if path == "/movie/1713529":
+                return {
+                    "id": 1713529,
+                    "title": "想你了",
+                    "original_title": "想你了",
+                    "release_date": "2026-07-17",
+                    "original_language": "zh",
+                    "genres": [{"id": 18, "name": "剧情"}],
+                }
+            if path == "/genre/movie/list":
+                return {"genres": [{"id": 18, "name": "剧情"}]}
+            raise AssertionError((path, params))
+
+        with patch.object(organizer, "_tmdb_request", side_effect=fake_request):
+            result = organizer._tmdb_lookup(parsed, settings, "", {})
+        self.assertEqual(result["tmdb_id"], "1713529")
+        self.assertEqual(result["title"], "想你了")
+        self.assertEqual(result["genres"], ["剧情"])
+
     def test_optional_rename_blocks_and_default_templates(self) -> None:
         parsed = organizer.parse_media_filename(
             "钢铁侠.2008.BluRay.DV.HDR.2160p.H265.10bit.TrueHD.7.1.mkv"
