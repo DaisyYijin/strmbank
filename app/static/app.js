@@ -1011,11 +1011,15 @@
   function subscriptionCaptchaHtml(captcha) {
     if (!captcha || !captcha.image) return "";
     const points = Array.isArray(captcha.points) ? captcha.points : [];
-    const needed = String(captcha.text || "").length;
+    const textImages = Array.isArray(captcha.text_images) ? captcha.text_images : [];
+    const needed = Number(captcha.count) || String(captcha.text || "").length || textImages.length;
+    const promptHtml = textImages.length
+      ? `<span class="subscription-captcha-prompt">${textImages.map((src) => `<img src="${esc(src)}" alt="">`).join("")}</span>`
+      : `<b>${esc(captcha.text || "")}</b>`;
     return `<section class="subscription-captcha-box">
       <div class="subscription-captcha-head">
         <strong>观影验证码</strong>
-        <span>请按顺序点击图片中的文字：<b>${esc(captcha.text || "")}</b></span>
+        <span>请按顺序点击图片中对应的文字：${promptHtml}</span>
         <small>已点击 ${points.length}/${needed}</small>
       </div>
       <div class="subscription-captcha-image-wrap">

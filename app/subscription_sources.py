@@ -229,13 +229,26 @@ def _guanying_opener(base: str) -> urllib.request.OpenerDirector:
 def _guanying_pow(opener: urllib.request.OpenerDirector, base: str) -> tuple[bool, str]:
     """Solve the site's RSW proof-of-work challenge and store its cookie."""
     last_message = "观影浏览器验证提交被站点拒绝，请稍后重试"
+    page_challenge_id = ""
+    try:
+        _, page_raw = _get(base + "/", opener=opener, timeout=15)
+        page_text = page_raw.decode("utf-8", errors="replace")
+        found = re.search(r'powChallengeId\s*=\s*["\']([^"\']+)["\']', page_text)
+        if found:
+            page_challenge_id = found.group(1)
+    except Exception:  # noqa: BLE001
+        pass
     for _ in range(2):
         try:
-            status, raw = _get(base + "/res/pow", opener=opener, timeout=15)
+            challenge_headers = {"X-Pow-Id": page_challenge_id} if page_challenge_id else None
+            status, raw = _get(
+                base + "/res/pow", opener=opener, headers=challenge_headers, timeout=15
+            )
             if status != 200:
                 last_message = f"获取观影浏览器验证挑战失败（HTTP {status}）"
                 continue
             challenge = json.loads(raw.decode("utf-8", errors="replace"))
+            challenge_id = str(challenge.get("challenge_id") or page_challenge_id or "")
             modulus = int(str(challenge.get("N") or ""), 16)
             value = int(str(challenge.get("x") or ""), 16)
             rounds = int(challenge.get("t") or 0)
@@ -247,7 +260,10 @@ def _guanying_pow(opener: urllib.request.OpenerDirector, base: str) -> tuple[boo
                 if time.monotonic() > solution_deadline:
                     raise TimeoutError("观影浏览器验证计算超时")
                 value = (value * value) % modulus
-            form = urllib.parse.urlencode({"y": format(value, "x")}).encode()
+            form_fields = {"y": format(value, "x")}
+            if challenge_id:
+                form_fields["id"] = challenge_id
+            form = urllib.parse.urlencode(form_fields).encode()
             status2, raw2 = _get(
                 base + "/res/pow",
                 data=form,
@@ -415,12 +431,24 @@ def _guanying_captcha_fetch(
                     return False, pow_message
                 continue
             payload = probed
-            if not isinstance(payload, dict) or not payload.get("img") or not payload.get("text"):
+            if not isinstance(payload, dict) or not payload.get("img"):
                 return False, f"取观影验证码失败（HTTP {status}）：{body[:120]}"
+            text_images = payload.get("text_img")
+            if not isinstance(text_images, list):
+                text_images = []
+            text = str(payload.get("text") or "")
+            if not text and not text_images:
+                return False, f"取观影验证码失败（HTTP {status}）：验证码缺少文字提示"
             image_type = str(payload.get("type") or "jpeg")
             return True, {
                 "image": f"data:image/{image_type};base64,{payload['img']}",
-                "text": str(payload.get("text") or ""),
+                "text": text,
+                "text_images": [
+                    str(item) if str(item).startswith("data:image/") else f"data:image/png;base64,{item}"
+                    for item in text_images
+                    if str(item).strip()
+                ],
+                "count": len(text) or len(text_images),
                 "width": 350,
                 "height": 200,
             }

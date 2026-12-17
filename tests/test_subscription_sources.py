@@ -65,7 +65,8 @@ class SubscriptionSourceTests(unittest.TestCase):
     def test_guanying_login_solves_pow_and_retries(self) -> None:
         responses = [
             (200, '{"code":403,"msg":"浏览器验证已过期，请完成验证后继续。"}'.encode("utf-8")),
-            (200, b'{"N":"f","x":"2","t":1}'),
+            (200, '<script>window.powChallengeId="cid123";</script>'.encode("utf-8")),
+            (200, b'{"N":"f","x":"2","t":1,"challenge_id":"cid123"}'),
             (200, b'{"success":true}'),
             (200, '{"code":200,"msg":"登录成功"}'.encode("utf-8")),
         ]
@@ -84,11 +85,31 @@ class SubscriptionSourceTests(unittest.TestCase):
         self.assertIsNotNone(opener)
         self.assertEqual([url for url, _ in calls], [
             "https://movie.example.com/user/login",
+            "https://movie.example.com/",
             "https://movie.example.com/res/pow",
             "https://movie.example.com/res/pow",
             "https://movie.example.com/user/login",
         ])
-        self.assertIn(b"y=4", calls[2][1]["data"])
+        self.assertIn(b"y=4&id=cid123", calls[3][1]["data"])
+        self.assertEqual(calls[2][1]["headers"]["X-Pow-Id"], "cid123")
+
+    def test_guanying_new_image_captcha_format(self) -> None:
+        payload = {
+            "type": "jpeg",
+            "text_img": ["iVBORw0KGgoAAAANSUhEUg==", "iVBORw0KGgoAAAANSUhEUg=="],
+            "img": "/9j/4AAQSkZJRg==",
+        }
+        with patch.object(
+            subscription_sources,
+            "_get",
+            return_value=(200, json.dumps(payload).encode()),
+        ):
+            ok, captcha = subscription_sources._guanying_captcha_fetch(object(), "https://movie.example.com")
+        self.assertTrue(ok)
+        self.assertEqual(captcha["count"], 2)
+        self.assertEqual(len(captcha["text_images"]), 2)
+        self.assertTrue(captcha["image"].startswith("data:image/jpeg;base64,"))
+        self.assertTrue(captcha["text_images"][0].startswith("data:image/png;base64,"))
 
 
 if __name__ == "__main__":
