@@ -6,8 +6,7 @@
   const P115_PROFILE_VERSION = 2;
 
   const VIEW_META = {
-    dashboard: { title: "概览", subtitle: "媒体库状态、生成任务与影栈运行情况" },
-    libraries: { title: "媒体库", subtitle: "管理网盘来源、STRM 输出位置与链接模式" },
+    dashboard: { title: "概览", subtitle: "全量同步、增量同步与 STRM 生成情况" },
     sync: { title: "媒体同步", subtitle: "依托 115 生活日志同步媒体并生成 STRM" },
     p115: { title: "账号登陆", subtitle: "扫码登录 115 网盘，查看会员与存储容量" },
     organizer: { title: "媒体整理", subtitle: "整理目录、重命名、二级分类、洗版策略与 AI 增强" },
@@ -98,7 +97,6 @@
     logs: null,
     organizerTab: "directories",
     runs: [],
-    librarySearch: "",
     p115: null,
     p115Qr: null,
     p115QrTimer: null,
@@ -451,8 +449,7 @@
       return;
     }
     let inner = "";
-    if (state.modal.type === "library") inner = libraryModalHtml(state.modal);
-    else if (state.modal.type === "confirm") inner = confirmModalHtml(state.modal);
+    if (state.modal.type === "confirm") inner = confirmModalHtml(state.modal);
     else if (state.modal.type === "p115-devices") inner = p115DevicesModalHtml(state.modal);
     else if (state.modal.type === "directory-browser") inner = directoryBrowserModalHtml(state.modal);
     else if (state.modal.type === "organizer-rules") inner = organizerRulesModalHtml(state.modal);
@@ -462,7 +459,6 @@
         : "modal-backdrop";
     root.innerHTML = `<div class="${backdropClass}" data-action="backdrop-close">${inner}</div>`;
     document.body.classList.add("modal-open");
-    if (state.modal.type === "library") updateLibrarySourceUi();
     const target =
       root.querySelector("[data-autofocus]") ||
       root.querySelector(".modal input:not([type=hidden]):not([type=radio]):not([type=checkbox]), .modal select, .modal textarea") ||
@@ -511,245 +507,6 @@
     </div>`;
   }
 
-  function libraryDefaults() {
-    const paths = state.settings?.paths || {};
-    return {
-      id: null,
-      name: "",
-      source_type: "p115",
-      source_url: "",
-      source_path: "",
-      source_username: "",
-      source_password: "",
-      source_password_set: false,
-      output_dir: joinPath(paths.media || "/media", "Movies"),
-      base_url: "",
-      query_string: "",
-      url_mode: "direct",
-      extensions: DEFAULT_EXTENSIONS,
-      exclude_patterns: "",
-      overwrite: true,
-      delete_orphans: false,
-      enabled: true,
-      interval_minutes: 0,
-    };
-  }
-
-  function libraryModalHtml(modal) {
-    const editing = modal.mode === "edit";
-    const lib = editing && modal.library ? modal.library : libraryDefaults();
-    const isGateway = lib.url_mode === "gateway";
-    const sourceType = lib.source_type || "openlist";
-    const is115 = sourceType === "p115";
-    const isWebdav = sourceType === "webdav";
-    const gatewayKnown = Boolean(state.settings?.gateway_public_url);
-    const p115Ready = Boolean(state.p115LoggedIn);
-    const title = editing ? "编辑媒体库" : "新建媒体库";
-    const interval = Number(lib.interval_minutes ?? 0);
-    return `<div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="modal-title">
-      ${modalHeader(editing ? "LIBRARY SETTINGS" : "NEW LIBRARY", title)}
-      <form id="library-form" novalidate data-source-type="${esc(sourceType)}" data-source-password-set="${lib.source_password_set ? "true" : "false"}">
-        <div class="modal-body">
-          <div class="form-stack">
-            <div class="form-error" id="library-form-error" role="alert" hidden></div>
-            <div class="field">
-              <label for="lib-name">媒体库名称</label>
-              <input id="lib-name" name="name" type="text" maxlength="80" value="${esc(lib.name)}" placeholder="例如：电影 / 剧集 / 动漫" autocomplete="off">
-            </div>
-            <div class="field">
-              <label>网盘来源</label>
-              <div class="mode-options three">
-                <label class="mode-option">
-                  <input type="radio" name="source_type" value="openlist" ${!isWebdav && !is115 ? "checked" : ""}>
-                  <span class="mode-card">
-                    <span class="mode-icon">${icon("server", 16)}</span>
-                    <span><strong>OpenList</strong><small>通过列目录 API 扫描聚合网盘</small></span>
-                  </span>
-                </label>
-                <label class="mode-option">
-                  <input type="radio" name="source_type" value="webdav" ${isWebdav ? "checked" : ""}>
-                  <span class="mode-card">
-                    <span class="mode-icon">${icon("folder", 16)}</span>
-                    <span><strong>WebDAV</strong><small>扫描 OpenList、CloudDrive2 等 WebDAV 服务</small></span>
-                  </span>
-                </label>
-                <label class="mode-option">
-                  <input type="radio" name="source_type" value="p115" ${is115 ? "checked" : ""}>
-                  <span class="mode-card">
-                    <span class="mode-icon">${icon("key", 16)}</span>
-                    <span><strong>115 网盘</strong><small>账号登录，6086 播放时实时换链</small></span>
-                  </span>
-                </label>
-              </div>
-            </div>
-            <div class="inline-note spaced" id="lib-p115-note" ${is115 ? "" : "hidden"}>${icon("info", 15)}<span>115 媒体库会自动使用左侧「账号登陆」中的 115 账号，并固定通过 6086 播放网关换链。${p115Ready ? "" : " 当前尚未登录 115 账号，请先到左侧「账号登陆」扫码登录。"}</span></div>
-            <div class="field" id="lib-url-mode-field" ${is115 ? "hidden" : ""}>
-              <label>链接模式</label>
-              <div class="mode-options">
-                <label class="mode-option">
-                  <input type="radio" name="url_mode" value="direct" ${!isGateway ? "checked" : ""}>
-                  <span class="mode-card">
-                    <span class="mode-icon">${icon("link", 16)}</span>
-                    <span><strong>直链模式</strong><small>.strm 直接写入媒体源地址与相对路径</small></span>
-                  </span>
-                </label>
-                <label class="mode-option">
-                  <input type="radio" name="url_mode" value="gateway" ${isGateway ? "checked" : ""}>
-                  <span class="mode-card">
-                    <span class="mode-icon">${icon("globe", 16)}</span>
-                    <span><strong>播放网关</strong><small>经 6086 端口统一跳转，集中管理源地址</small></span>
-                  </span>
-                </label>
-              </div>
-              ${
-                gatewayKnown
-                  ? ""
-                  : `<div class="inline-note spaced">${icon("info", 15)}<span>播放网关地址尚未识别。请通过服务器 IP 访问后台并刷新页面；高级场景可在 .env 中设置 STRMBANK_GATEWAY_PUBLIC_URL。</span></div>`
-              }
-            </div>
-            <div class="form-grid two ${is115 ? "single" : ""}" id="lib-source-grid">
-              <div class="field" id="lib-source-url-field" ${is115 ? "hidden" : ""}>
-                <label for="lib-source-url">来源服务地址</label>
-                <input id="lib-source-url" name="source_url" type="text" value="${esc(lib.source_url)}" placeholder="http://192.168.1.10:5244" spellcheck="false" autocomplete="off">
-              </div>
-              <div class="field">
-                <label for="lib-source-path" id="lib-source-path-label">${is115 ? "115 来源路径" : "来源路径"}</label>
-                <input id="lib-source-path" name="source_path" type="text" value="${esc(lib.source_path)}" placeholder="${is115 ? "/电影" : "/aliyun/Movies"}" spellcheck="false" autocomplete="off">
-              </div>
-            </div>
-            <span class="help" id="lib-source-help">${is115 ? "填写 115 网盘内要扫描的目录，从根目录开始的完整路径，例如 /电影/科幻。" : "OpenList 填服务根地址（如 http://IP:5244）与存储路径（如 /aliyun/Movies）；WebDAV 填 WebDAV 根地址（如 http://IP:5244/dav）与目录路径（如 /Movies）。"}</span>
-            <div class="form-grid two ${is115 ? "single" : ""}" id="lib-cred-grid" ${is115 ? "hidden" : ""}>
-              <div class="field" id="lib-source-user-field" ${is115 ? "hidden" : ""}>
-                <label for="lib-source-user">来源用户名 <span class="optional">可选</span></label>
-                <input id="lib-source-user" name="source_username" type="text" value="${esc(lib.source_username)}" maxlength="128" placeholder="OpenList 或 WebDAV 用户名" spellcheck="false" autocomplete="off">
-              </div>
-              <div class="field">
-                <label for="lib-source-pass"><span id="lib-secret-label">${is115 ? "115 Cookies" : "密码 / Token"}</span> <span class="optional" id="lib-secret-optional" ${is115 ? "hidden" : ""}>可选</span></label>
-                <div class="input-wrap">
-                  <input id="lib-source-pass" name="source_password" type="password" value="" maxlength="8192" autocomplete="new-password" placeholder="${lib.source_password_set ? "已保存，留空保持不变" : (is115 ? "粘贴 115 Cookies" : "密码或 API Token")}">
-                  <button class="input-affix" type="button" data-action="toggle-password" data-target="lib-source-pass" aria-label="显示密码">${icon("eye", 17)}</button>
-                </div>
-              </div>
-            </div>
-            <span class="help" id="lib-credential-help" ${is115 ? "hidden" : ""}>${is115 ? "" : "OpenList 可填写用户名和密码，或让用户名留空、在密码栏填写 API Token。WebDAV 填写 Basic Auth 用户名和密码。无需认证时都留空。"}</span>
-            <div class="field">
-              <label for="lib-output">STRM 输出目录（容器内）</label>
-              <input id="lib-output" name="output_dir" type="text" value="${esc(lib.output_dir)}" placeholder="/media/Movies" spellcheck="false" autocomplete="off">
-              <span class="help">每个媒体库使用独立目录，例如 <code>/media/Movies</code>。生成的 STRM 会保存到这里。</span>
-            </div>
-            <div class="field" id="lib-base-field" ${is115 ? "hidden" : ""}>
-              <label for="lib-base">媒体源地址</label>
-              <input id="lib-base" name="base_url" type="text" value="${esc(lib.base_url)}" placeholder="http://192.168.1.10:5244/d/aliyun/Movies" spellcheck="false" autocomplete="off">
-              <span class="help">直链模式下写入 STRM；网关模式下作为 6086 跳转的目标地址。请填写到目录一级，并使用播放器可访问的地址（局域网 IP 或域名）。</span>
-            </div>
-            <div class="form-grid two">
-              <div class="field" id="lib-query-field" ${is115 ? "hidden" : ""}>
-                <label for="lib-query">附加查询参数 <span class="optional">可选</span></label>
-                <input id="lib-query" name="query_string" type="text" value="${esc(lib.query_string)}" placeholder="?sign=abc" spellcheck="false" autocomplete="off">
-                <span class="help">会附加在媒体链接末尾，开头的 ? 可省略。</span>
-              </div>
-              <div class="field">
-                <label for="lib-interval">自动生成周期（分钟）</label>
-                <input id="lib-interval" name="interval_minutes" type="number" min="0" max="10080" step="1" value="${esc(interval)}" inputmode="numeric">
-                <span class="help">填 0 表示仅手动生成；例如 360 表示每 6 小时自动检查一次。</span>
-              </div>
-            </div>
-            <div class="field">
-              <label for="lib-ext">视频文件后缀</label>
-              <input id="lib-ext" name="extensions" type="text" value="${esc(lib.extensions)}" spellcheck="false" autocomplete="off">
-              <span class="help">用于直接扫描网盘生成 STRM；用逗号或空格分隔，开头的点可省略。媒体同步的后缀在「媒体同步」页面单独配置。</span>
-            </div>
-            <div class="field">
-              <label for="lib-exclude">排除规则 <span class="optional">可选</span></label>
-              <textarea id="lib-exclude" name="exclude_patterns" rows="2" placeholder="每行一条，例如：@eaDir/* 或 *sample*" spellcheck="false">${esc(lib.exclude_patterns || "")}</textarea>
-              <span class="help">支持通配符，匹配相对路径或文件名；隐藏文件与隐藏目录会自动跳过。</span>
-            </div>
-            <div class="toggle-group">
-              ${
-                lib.source_password_set && !is115
-                  ? `<label class="toggle-row">
-                <span class="toggle-copy"><strong>清除已保存的来源凭据</strong><small>开启后，本次保存会清空已保存的密码、Token 或 Cookies。</small></span>
-                <input type="checkbox" name="clear_source_password">
-                <span class="switch" aria-hidden="true"></span>
-              </label>`
-                  : ""
-              }
-              <label class="toggle-row">
-                <span class="toggle-copy"><strong>覆盖已有 STRM</strong><small>内容变化时自动更新；关闭后已有文件保持不变。</small></span>
-                <input type="checkbox" name="overwrite" ${lib.overwrite ? "checked" : ""}>
-                <span class="switch" aria-hidden="true"></span>
-              </label>
-              <label class="toggle-row">
-                <span class="toggle-copy"><strong>清理失效 STRM</strong><small>仅清理本媒体库记录在案、且源文件已移除的 STRM。未扫描到任何媒体文件时保留现状。</small></span>
-                <input type="checkbox" name="delete_orphans" ${lib.delete_orphans ? "checked" : ""}>
-                <span class="switch" aria-hidden="true"></span>
-              </label>
-              <label class="toggle-row">
-                <span class="toggle-copy"><strong>启用此媒体库</strong><small>停用后不再执行定时生成，播放网关链接同步失效。</small></span>
-                <input type="checkbox" name="enabled" ${lib.enabled ? "checked" : ""}>
-                <span class="switch" aria-hidden="true"></span>
-              </label>
-            </div>
-          </div>
-        </div>
-        <div class="modal-footer">
-          <button class="btn btn-secondary" type="button" data-action="close-modal">取消</button>
-          <button class="btn btn-primary" type="submit">${icon("save", 16)}${editing ? "保存修改" : "创建媒体库"}</button>
-        </div>
-      </form>
-    </div>`;
-  }
-
-  function updateLibrarySourceUi() {
-    const form = document.getElementById("library-form");
-    if (!form) return;
-    const type = form.querySelector('input[name="source_type"]:checked')?.value || "openlist";
-    const is115 = type === "p115";
-    const setHidden = (id, hide) => {
-      const el = document.getElementById(id);
-      if (el) el.hidden = hide;
-    };
-    setHidden("lib-p115-note", !is115);
-    setHidden("lib-url-mode-field", is115);
-    setHidden("lib-base-field", is115);
-    setHidden("lib-query-field", is115);
-    setHidden("lib-source-url-field", is115);
-    setHidden("lib-source-user-field", is115);
-    setHidden("lib-secret-optional", is115);
-    setHidden("lib-cred-grid", is115);
-    setHidden("lib-credential-help", is115);
-    document.getElementById("lib-source-grid")?.classList.toggle("single", is115);
-    document.getElementById("lib-cred-grid")?.classList.toggle("single", is115);
-
-    const pathLabel = document.getElementById("lib-source-path-label");
-    const pathInput = document.getElementById("lib-source-path");
-    const sourceHelp = document.getElementById("lib-source-help");
-    const secretLabel = document.getElementById("lib-secret-label");
-    const credentialHelp = document.getElementById("lib-credential-help");
-    const passwordInput = document.getElementById("lib-source-pass");
-    if (pathLabel) pathLabel.textContent = is115 ? "115 来源路径" : "来源路径";
-    if (pathInput) pathInput.placeholder = is115 ? "/电影" : "/aliyun/Movies";
-    if (sourceHelp) {
-      sourceHelp.textContent = is115
-        ? "填写 115 网盘内要扫描的目录，从根目录开始的完整路径，例如 /电影/科幻。"
-        : "OpenList 填服务根地址（如 http://IP:5244）与存储路径（如 /aliyun/Movies）；WebDAV 填 WebDAV 根地址（如 http://IP:5244/dav）与目录路径（如 /Movies）。";
-    }
-    if (secretLabel) secretLabel.textContent = is115 ? "115 Cookies" : "密码 / Token";
-    if (credentialHelp) {
-      credentialHelp.textContent = is115
-        ? "115 媒体库使用「账号登陆」中的 115 账号，无需填写 Cookies。"
-        : "OpenList 可填写用户名和密码，或让用户名留空、在密码栏填写 API Token。WebDAV 填写 Basic Auth 用户名和密码。无需认证时都留空。";
-    }
-    if (passwordInput) {
-      const savedForCurrent = form.dataset.sourcePasswordSet === "true" && form.dataset.sourceType === type;
-      passwordInput.placeholder = savedForCurrent
-        ? "已保存，留空保持不变"
-        : is115
-          ? "粘贴 115 Cookies"
-          : "密码或 API Token";
-    }
-  }
-
   // ------------------------------------------------------------------ auth views
 
   function authShowcaseHtml() {
@@ -782,7 +539,7 @@
       ? `<div class="auth-card setup">
           <span class="eyebrow">FIRST RUN SETUP</span>
           <h2>建立你的影栈</h2>
-          <p>创建管理员账号。完成后即可进入后台，添加第一个 115 网盘媒体库。</p>
+          <p>创建管理员账号。完成后即可进入后台，配置 115 全量同步和增量同步。</p>
           <form id="setup-form" class="form-stack" novalidate>
             <div class="field">
               <label for="setup-username">管理员账号</label>
@@ -841,7 +598,6 @@
   function navHtml() {
     const items = [
       ["dashboard", "dashboard", "概览"],
-      ["libraries", "film", "媒体库"],
       ["organizer", "folder", "媒体整理"],
       ["sync", "refresh", "媒体同步"],
       ["p115", "user", "账号登陆"],
@@ -858,12 +614,8 @@
 
   function topbarActionsHtml() {
     const refresh = `<button class="btn btn-icon btn-secondary" type="button" data-action="refresh-view" title="刷新当前页面" aria-label="刷新当前页面">${icon("refresh", 17)}</button>`;
-    const add =
-      state.view === "dashboard" || state.view === "libraries"
-        ? `<button class="btn btn-primary" type="button" data-action="new-library">${icon("plus", 17)}新建媒体库</button>`
-        : "";
     const logs = `<a href="#/logs" class="btn btn-secondary btn-sm log-button" title="项目日志" aria-label="项目日志">${icon("clock", 16)}<span>日志</span></a>`;
-    return `${refresh}${add}${logs}${themeToggleHtml()}`;
+    return `${refresh}${logs}${themeToggleHtml()}`;
   }
 
   function bootScreenHtml() {
@@ -919,7 +671,6 @@
   function viewHtml() {
     if (state.loadingView) return loadingPanelHtml("正在加载…");
     if (state.loadError) return errorPanelHtml(state.loadError);
-    if (state.view === "libraries") return librariesViewHtml();
     if (state.view === "sync") return syncViewHtml();
     if (state.view === "p115") return p115ViewHtml();
     if (state.view === "organizer") return organizerViewHtml();
@@ -972,36 +723,26 @@
 
   function dashboardViewHtml() {
     const data = state.dashboard;
-    if (!data) return loadingPanelHtml("正在整理概览…");
-    const stats = data.stats || {};
-    const libraries = data.libraries || [];
-    const libraryList = libraries.length
-      ? `<div class="mini-list">${libraries
-          .map(
-            (lib) => `<div class="mini-item">
-              <span class="mini-icon">${icon("film", 18)}</span>
-              <div class="mini-main">
-                <div class="mini-title"><strong>${esc(lib.name)}</strong>${statusBadge(lib.last_status)}</div>
-                <div class="mini-sub">${lib.artifact_count ?? 0} 个 STRM · ${lib.url_mode === "gateway" ? "播放网关" : "直链模式"} · ${esc(lib.last_run_at ? relativeTime(lib.last_run_at) : "尚未生成")}</div>
-              </div>
-              <button class="btn btn-icon btn-ghost" type="button" data-action="run-library" data-id="${lib.id}" data-dry="false" title="立即生成" aria-label="立即生成 ${esc(lib.name)}" ${lib.is_running ? "disabled" : ""}>${lib.is_running ? '<span class="spinner"></span>' : icon("play", 15)}</button>
-            </div>`
-          )
-          .join("")}</div>`
-      : emptyStateHtml({
-          iconName: "film",
-          title: "还没有媒体库",
-          text: "先在「账号登陆」扫码登录 115，再添加一个媒体库，就能开始生成 STRM。",
-          compact: true,
-          actions: `<button class="btn btn-primary btn-sm" type="button" data-action="new-library">${icon("plus", 15)}新建媒体库</button>`,
-        });
+    if (!data) return loadingPanelHtml("正在读取同步状态…");
+    const config = data.config || {};
+    const syncState = data.state || {};
+    const entries = syncState.entries || {};
+    const running = Boolean(data.active_run_id);
+    const fullStatus = syncState.full_ok_at
+      ? `最近成功：${formatDateTime(syncState.full_ok_at)}`
+      : syncState.full_last_status === "failed"
+        ? "上次全量同步失败"
+        : "尚未完成";
+    const incrementalStatus = config.cron_expression
+      ? `Cron：${config.cron_expression}`
+      : "尚未启用定时增量同步";
     return `<section class="hero panel">
         <div class="hero-copy">
           <span class="eyebrow">${esc(greetingLabel())}，${esc(state.user?.username || "管理员")}</span>
-          <h2>把云端媒体，变成<span>可播放的 STRM 影栈。</span></h2>
-          <p>使用已登录的 115 账号扫描网盘目录，播放时经 6086 网关实时换取下载链接。</p>
+          <h2>直接用全量同步和增量同步，<span>生成 STRM 媒体文件。</span></h2>
+          <p>全量同步读取 115 生活日志并生成媒体库文件；增量同步按 Cron 定时读取新事件。媒体库的配置和生成都在「媒体同步」中完成。</p>
           <div class="hero-actions">
-            <button class="btn btn-primary" type="button" data-action="new-library">${icon("plus", 17)}新建媒体库</button>
+            <a class="btn btn-primary" href="#/sync">前往媒体同步 ${icon("arrowRight", 17)}</a>
           </div>
         </div>
         <div class="hero-art" aria-hidden="true">
@@ -1012,142 +753,27 @@
         </div>
       </section>
       <div class="stats-grid">
-        ${statCardHtml("accent", "film", stats.libraries ?? 0, "媒体库", `${stats.enabled_libraries ?? 0} 个已启用`)}
-        ${statCardHtml("mint", "layers", stats.artifacts ?? 0, "已生成 STRM", "当前清单")}
-        ${statCardHtml("gold", "pulse", stats.runs ?? 0, "累计任务", "最多保留 500 条")}
-        ${statCardHtml("blue", "sparkles", stats.running ?? 0, "正在运行", stats.running ? "后台处理中" : "引擎空闲")}
+        ${statCardHtml("accent", "film", entries.video ?? 0, "已同步视频", "全量或增量同步结果")}
+        ${statCardHtml("mint", "layers", entries.image ?? 0, "已同步图片", "已下载到本地媒体目录")}
+        ${statCardHtml("gold", "pulse", entries.data ?? 0, "已同步数据", "NFO、字幕等媒体数据文件")}
+        ${statCardHtml("blue", "refresh", running ? "同步中" : "空闲", "同步状态", running ? "后台正在处理生活日志" : "可以在媒体同步中开始")}
       </div>
       <div class="dash-grid single">
         <section class="panel">
           <div class="panel-head">
-            <div><h3>媒体库</h3><p>最近添加的媒体库与生成状态</p></div>
-            <a class="text-link" href="#/libraries">全部媒体库 ${icon("arrowRight", 13)}</a>
+            <div><h3>媒体同步概览</h3><p>全量同步和增量同步就是媒体库的生成方式</p></div>
+            <a class="text-link" href="#/sync">进入媒体同步 ${icon("arrowRight", 13)}</a>
           </div>
-          <div class="panel-body">${libraryList}</div>
-        </section>
-      </div>`;
-  }
-
-  // ------------------------------------------------------------------ libraries
-
-  function filteredLibraries() {
-    const keyword = state.librarySearch.trim().toLowerCase();
-    if (!keyword) return state.libraries;
-    return state.libraries.filter((lib) => {
-      return [
-        lib.name,
-        lib.source_type === "p115" ? "115 网盘" : "",
-        lib.source_url,
-        lib.source_path,
-        lib.output_dir,
-        lib.base_url,
-      ]
-        .filter(Boolean)
-        .some((value) => String(value).toLowerCase().includes(keyword));
-    });
-  }
-
-  function libraryCountLabel() {
-    const total = state.libraries.length;
-    const shown = filteredLibraries().length;
-    return shown === total ? `共 ${total} 个媒体库` : `显示 ${shown} / 共 ${total} 个`;
-  }
-
-  function libraryCardHtml(lib) {
-    const running = Boolean(lib.is_running);
-    const tone = lib.last_status === "failed" ? "is-danger" : lib.last_status === "partial" ? "is-warning" : "";
-    const gateway = state.settings?.gateway_public_url || "";
-    const sourceName =
-      lib.source_type === "p115" ? "115 网盘" : lib.source_type === "webdav" ? "WebDAV" : "OpenList";
-    const sourcePath = lib.source_path && lib.source_path !== "/" ? lib.source_path : "";
-    const sourceLabel =
-      lib.source_type === "p115"
-        ? `${sourceName} · ${lib.source_path || "/"}`
-        : `${sourceName} · ${lib.source_url}${sourcePath}`;
-    const targetText =
-      lib.url_mode === "gateway" ? `网关 ${gateway || "地址未设置"}` : lib.base_url;
-    const targetTitle = lib.url_mode === "gateway" ? `${gateway || "网关地址未设置"} → ${lib.base_url}` : lib.base_url;
-    const message =
-      lib.last_message && !["never", "running"].includes(lib.last_status)
-        ? `<div class="lib-message ${tone}">${icon(lib.last_status === "success" ? "info" : "alert", 14)}<span>${esc(lib.last_message)}</span></div>`
-        : "";
-    return `<article class="panel library-card ${running ? "is-running" : ""}">
-      <div class="lib-head">
-        <div class="lib-title">
-          <span class="lib-icon">${icon("film", 20)}</span>
-          <div class="lib-title-main">
-            <h3 title="${esc(lib.name)}">${esc(lib.name)}</h3>
-            <div class="lib-badges">
-              ${statusBadge(lib.last_status)}
-              <span class="badge ${lib.enabled ? "badge-success" : "badge-muted"}">${lib.enabled ? "已启用" : "已停用"}</span>
-              <span class="badge badge-info">${lib.url_mode === "gateway" ? "播放网关" : "直链模式"}</span>
+          <div class="panel-body">
+            <div class="mini-list">
+              <div class="mini-item"><span class="mini-icon">${icon("folder", 18)}</span><div class="mini-main"><div class="mini-title"><strong>115 来源路径</strong></div><div class="mini-sub">${esc(config.source_path || "尚未配置")}</div></div></div>
+              <div class="mini-item"><span class="mini-icon">${icon("film", 18)}</span><div class="mini-main"><div class="mini-title"><strong>本地媒体目录</strong></div><div class="mini-sub">${esc(config.output_dir || "尚未配置")}</div></div></div>
+              <div class="mini-item"><span class="mini-icon">${icon("refresh", 18)}</span><div class="mini-main"><div class="mini-title"><strong>全量同步</strong></div><div class="mini-sub">${esc(fullStatus)}</div></div></div>
+              <div class="mini-item"><span class="mini-icon">${icon("clock", 18)}</span><div class="mini-main"><div class="mini-title"><strong>增量同步</strong></div><div class="mini-sub">${esc(incrementalStatus)}</div></div></div>
             </div>
           </div>
-        </div>
-        <div class="lib-tools">
-          <button class="btn btn-sm btn-icon btn-ghost" type="button" data-action="edit-library" data-id="${lib.id}" title="编辑媒体库" aria-label="编辑 ${esc(lib.name)}" ${running ? "disabled" : ""}>${icon("pencil", 16)}</button>
-          <button class="btn btn-sm btn-icon btn-ghost btn-danger-ghost" type="button" data-action="delete-library" data-id="${lib.id}" title="删除媒体库" aria-label="删除 ${esc(lib.name)}" ${running ? "disabled" : ""}>${icon("trash", 16)}</button>
-        </div>
-      </div>
-      <div class="path-block">
-        <div class="path-row"><span class="path-label">${icon("server", 13)}网盘</span><code title="${esc(sourceLabel)}">${esc(sourceLabel)}</code></div>
-        <div class="path-row"><span class="path-label">${icon("arrowRight", 13)}输出</span><code title="${esc(lib.output_dir)}">${esc(lib.output_dir)}</code></div>
-      </div>
-      <div class="lib-target" title="${esc(targetTitle)}">
-        ${icon(lib.url_mode === "gateway" ? "globe" : "link", 15)}
-        <span>${esc(targetText)}</span>
-      </div>
-      <div class="lib-metrics">
-        <div><span>STRM 文件</span><strong>${lib.artifact_count ?? 0}</strong></div>
-        <div><span>自动周期</span><strong>${esc(intervalLabel(lib.interval_minutes))}</strong></div>
-        <div><span>上次生成</span><strong title="${esc(formatDateTime(lib.last_run_at, true))}">${esc(lib.last_run_at ? relativeTime(lib.last_run_at) : "尚未生成")}</strong></div>
-      </div>
-      ${message}
-      <div class="lib-actions">
-        <button class="btn btn-primary btn-sm" type="button" data-action="run-library" data-id="${lib.id}" data-dry="false" ${running ? "disabled" : ""}>${running ? '<span class="spinner"></span>生成中' : `${icon("play", 14)}立即生成`}</button>
-        <span class="spacer"></span>
-        <button class="btn btn-ghost btn-sm" type="button" data-action="edit-library" data-id="${lib.id}" ${running ? "disabled" : ""}>${icon("pencil", 14)}编辑</button>
-      </div>
-    </article>`;
-  }
-
-  function libraryGridHtml() {
-    if (!state.libraries.length) {
-      return `<section class="panel empty-state">
-        <span class="empty-icon">${icon("film", 26)}</span>
-        <h3>从第一个媒体库开始</h3>
-        <p>填写 115 来源路径，影栈会使用已登录的 115 账号直接扫描网盘并生成 STRM。</p>
-        <div class="empty-actions"><button class="btn btn-primary" type="button" data-action="new-library">${icon("plus", 16)}新建媒体库</button></div>
-      </section>`;
-    }
-    const list = filteredLibraries();
-    if (!list.length) {
-      return `<section class="panel empty-state">
-        <span class="empty-icon">${icon("search", 25)}</span>
-        <h3>没有匹配的媒体库</h3>
-        <p>换一个关键词试试，或清除搜索条件。</p>
-        <div class="empty-actions"><button class="btn btn-secondary" type="button" data-action="clear-library-search">清除搜索</button></div>
-      </section>`;
-    }
-    return list.map(libraryCardHtml).join("");
-  }
-
-  function librariesViewHtml() {
-    return `<div class="section-toolbar">
-        <div class="search-box">
-          ${icon("search", 17)}
-          <input id="library-search" type="search" value="${esc(state.librarySearch)}" placeholder="搜索名称、来源或地址" aria-label="搜索媒体库" autocomplete="off">
-        </div>
-        <span class="section-count" id="library-count">${esc(libraryCountLabel())}</span>
-      </div>
-      <div id="library-grid" class="library-grid">${libraryGridHtml()}</div>`;
-  }
-
-  function refreshLibraryResultsDom() {
-    const grid = document.getElementById("library-grid");
-    const count = document.getElementById("library-count");
-    if (grid) grid.innerHTML = libraryGridHtml();
-    if (count) count.textContent = libraryCountLabel();
+        </section>
+      </div>`;
   }
 
   // ------------------------------------------------------------------ media sync
@@ -1863,14 +1489,14 @@
         </section>`
       : `<section class="panel sync-config-panel sync-single-panel">
           <div class="sync-panel-heading">
-            <div><span class="eyebrow">FULL SYNC</span><h3>115 网盘同步设置</h3><p>保存后直接读取 115 网盘生活日志并生成媒体文件，不需要先创建或选择媒体库。</p></div>
+            <div><span class="eyebrow">FULL SYNC</span><h3>115 网盘同步设置</h3><p>保存后直接读取 115 网盘生活日志并生成 STRM 文件；全量同步和增量同步就是媒体库的生成方式。</p></div>
           </div>
           ${syncConfigFormHtml(config, { running, p115Ready })}
         </section>`;
     return `<section class="sync-hero panel">
         <div class="sync-hero-copy">
           <span class="eyebrow">115 MEDIA SYNC</span>
-          <h2>直接用 115 生活日志，整理媒体库</h2>
+          <h2>直接用全量同步和增量同步，生成 STRM 文件</h2>
           <p>${esc(intro)}</p>
         </div>
         ${running ? `<div class="sync-running-pill"><span class="spinner"></span>同步任务运行中</div>` : ""}
@@ -2190,7 +1816,7 @@
           <div class="field">
             <label for="strm-direct-domain">STRM 直连域名</label>
             <input id="strm-direct-domain" name="gateway_public_url" type="url" value="${esc(settings.gateway_public_url || "")}" placeholder="http://192.168.1.10:6086" spellcheck="false" autocomplete="off">
-            <span class="help">用于播放网关模式与 115 媒体同步生成的 STRM；直链模式仍使用媒体库的媒体源地址。留空时根据当前后台访问地址和端口映射自动识别。</span>
+            <span class="help">用于播放网关模式与 115 媒体同步生成的 STRM；直链模式仍使用媒体同步配置的媒体源地址。留空时根据当前后台访问地址和端口映射自动识别。</span>
           </div>
           <div class="form-grid two">
             <div class="field">
@@ -3335,7 +2961,7 @@ adult:
       <div class="card-title-row">
         <div class="card-title">
           <span class="card-title-icon mint">${icon("shield", 19)}</span>
-          <div><h2>扫码登录说明</h2><p>登录一次后，所有 115 媒体库都会使用这个账号。</p></div>
+          <div><h2>扫码登录说明</h2><p>登录一次后，所有 115 同步任务都会使用这个账号。</p></div>
         </div>
       </div>
       <ol class="p115-steps">
@@ -3380,7 +3006,7 @@ adult:
         <div><span>会员到期</span><strong>${esc(expireText)}</strong></div>
         <div><span>登录设备</span><strong>${esc(account.device_label || account.app || "—")}</strong></div>
       </div>
-      <div class="inline-note spaced">${icon("info", 15)}<span>所有 115 媒体库会自动使用当前账号扫描与换链，不需要再单独粘贴 Cookies。需要切换账号时，退出后重新扫码即可。</span></div>
+      <div class="inline-note spaced">${icon("info", 15)}<span>所有 115 同步任务会自动使用当前账号扫描与换链，不需要再单独粘贴 Cookies。需要切换账号时，退出后重新扫码即可。</span></div>
     </section>`;
     const capacityCard = `<section class="panel p115-card">
       <div class="card-title-row">
@@ -3596,7 +3222,7 @@ adult:
   function confirmP115Logout() {
     openConfirm({
       title: "退出 115 账号",
-      html: `退出后，115 媒体库扫描和 6086 播放网关换链会暂停，已生成的 <code>.strm</code> 文件仍会保留。之后可以重新扫码登录。`,
+      html: `退出后，115 同步扫描和 6086 播放网关换链会暂停，已生成的 <code>.strm</code> 文件仍会保留。之后可以重新扫码登录。`,
       confirmLabel: "退出 115 账号",
       danger: true,
       onConfirm: async () => {
@@ -3615,13 +3241,8 @@ adult:
 
   async function loadViewData(view) {
     if (view === "dashboard") {
-      const data = await api("/api/dashboard");
+      const data = await api("/api/sync");
       state.dashboard = data;
-      if (data.active_run_id) watchRun(data.active_run_id);
-    } else if (view === "libraries") {
-      const data = await api("/api/libraries");
-      state.libraries = data.libraries || [];
-      state.p115LoggedIn = Boolean(data.p115_logged_in);
       if (data.active_run_id) watchRun(data.active_run_id);
     } else if (view === "sync") {
       const data = await api("/api/sync");
@@ -3893,7 +3514,6 @@ adult:
     state.lastFocus = null;
     renderModal();
     state.dashboard = null;
-    state.libraries = [];
     state.runs = [];
     state.p115 = null;
     state.p115Qr = null;
@@ -3902,119 +3522,6 @@ adult:
     history.replaceState(null, "", location.pathname);
     render();
     showToast("已退出登录", "info");
-  }
-
-  // ------------------------------------------------------------------ actions: libraries
-
-  function openLibraryCreate() {
-    openModal({ type: "library", mode: "create", library: null });
-  }
-
-  function openLibraryEdit(id) {
-    const library = state.libraries.find((item) => item.id === id);
-    if (!library) {
-      showToast("媒体库数据已刷新，请重试", "warning");
-      return;
-    }
-    openModal({ type: "library", mode: "edit", library });
-  }
-
-  function openDeleteLibrary(library) {
-    openConfirm({
-      title: "删除媒体库",
-      html: `将删除媒体库「<strong>${esc(library.name)}</strong>」的配置与生成记录。媒体目录中已生成的 <code>.strm</code> 文件会保留，源文件不会受影响。`,
-      confirmLabel: "删除媒体库",
-      danger: true,
-      onConfirm: async () => {
-        await api(`/api/libraries/${library.id}`, { method: "DELETE" });
-        showToast(`媒体库「${library.name}」已删除`, "success");
-        await reloadAfterChange();
-      },
-    });
-  }
-
-  async function submitLibrary(form) {
-    setFormError("library-form-error", "");
-    const modal = state.modal;
-    if (!modal || modal.type !== "library") return;
-    const elements = form.elements;
-    const editing = modal.mode === "edit" && modal.library;
-    const sourceType = form.querySelector('input[name="source_type"]:checked')?.value || "openlist";
-    const is115 = sourceType === "p115";
-    const enteredSecret = elements.source_password.value;
-    const clearChecked = Boolean(elements.clear_source_password?.checked);
-    const payload = {
-      name: elements.name.value.trim(),
-      source_type: sourceType,
-      source_url: is115 ? "" : elements.source_url.value.trim(),
-      source_path: elements.source_path.value.trim(),
-      source_username: is115 ? "" : elements.source_username.value.trim(),
-      source_password: is115 ? "" : enteredSecret,
-      clear_source_password: is115 ? false : clearChecked && !enteredSecret,
-      output_dir: elements.output_dir.value.trim(),
-      base_url: is115 ? "" : elements.base_url.value.trim(),
-      query_string: is115 ? "" : elements.query_string.value.trim(),
-      url_mode: is115 ? "gateway" : (form.querySelector('input[name="url_mode"]:checked')?.value || "direct"),
-      extensions: elements.extensions.value.trim(),
-      exclude_patterns: elements.exclude_patterns.value,
-      overwrite: elements.overwrite.checked,
-      delete_orphans: elements.delete_orphans.checked,
-      enabled: elements.enabled.checked,
-      interval_minutes: Number(elements.interval_minutes.value || 0),
-    };
-    if (!payload.name) return setFormError("library-form-error", "请填写媒体库名称");
-    if (!payload.output_dir) return setFormError("library-form-error", "请填写 STRM 输出目录");
-    if (is115) {
-      if (!payload.source_path) return setFormError("library-form-error", "请填写 115 来源路径");
-      if (!editing && !state.p115LoggedIn) {
-        return setFormError("library-form-error", "请先在左侧「账号登陆」中扫码登录 115 账号");
-      }
-    } else {
-      if (!payload.source_url) return setFormError("library-form-error", "请填写来源服务地址");
-      if (!payload.base_url) return setFormError("library-form-error", "请填写媒体源地址");
-    }
-    if (!Number.isInteger(payload.interval_minutes) || payload.interval_minutes < 0 || payload.interval_minutes > 10080) {
-      return setFormError("library-form-error", "自动生成周期需为 0–10080 之间的整数分钟");
-    }
-    const button = form.querySelector('button[type="submit"]');
-    setButtonBusy(button, true, "保存中…");
-    try {
-      if (editing) {
-        await api(`/api/libraries/${modal.library.id}`, { method: "PUT", body: payload });
-      } else {
-        await api("/api/libraries", { method: "POST", body: payload });
-      }
-      closeModal();
-      showToast(editing ? "媒体库已更新" : "媒体库已创建", "success");
-      await reloadAfterChange();
-    } catch (error) {
-      if (error.status !== 401) {
-        setFormError("library-form-error", error.message);
-        setButtonBusy(button, false);
-      }
-    }
-  }
-
-  async function startLibraryRun(libraryId, dryRun, button) {
-    setButtonBusy(button, true, "启动中…");
-    try {
-      const result = await api(`/api/libraries/${libraryId}/run`, {
-        method: "POST",
-        body: { dry_run: dryRun },
-      });
-      watchRun(result.run_id);
-      showToast("生成任务已启动", "info");
-      await reloadAfterChange();
-    } catch (error) {
-      if (error.status !== 401) {
-        showToast(error.message, "error");
-        if (["run_busy", "library_running", "not_found"].includes(error.code)) {
-          await reloadAfterChange();
-          return;
-        }
-      }
-      setButtonBusy(button, false);
-    }
   }
 
   // ------------------------------------------------------------------ actions: settings
@@ -4817,9 +4324,6 @@ adult:
       case "logout":
         await handleLogout(actionEl);
         break;
-      case "new-library":
-        openLibraryCreate();
-        break;
       case "switch-sync-tab":
         state.syncTab = actionEl.dataset.tab === "incremental" ? "incremental" : "full";
         render();
@@ -4887,17 +4391,6 @@ adult:
       case "choose-directory":
         chooseCurrentDirectory();
         break;
-      case "edit-library":
-        openLibraryEdit(Number(actionEl.dataset.id));
-        break;
-      case "delete-library": {
-        const library = state.libraries.find((item) => item.id === Number(actionEl.dataset.id));
-        if (library) openDeleteLibrary(library);
-        break;
-      }
-      case "run-library":
-        await startLibraryRun(Number(actionEl.dataset.id), actionEl.dataset.dry === "true", actionEl);
-        break;
       case "confirm-accept":
         await acceptConfirm(actionEl);
         break;
@@ -4924,17 +4417,6 @@ adult:
         state.boot = null;
         render();
         boot();
-        break;
-      case "clear-library-search":
-        state.librarySearch = "";
-        {
-          const search = document.getElementById("library-search");
-          if (search) {
-            search.value = "";
-            search.focus();
-          }
-        }
-        refreshLibraryResultsDom();
         break;
       case "pick-logo":
         document.getElementById("logo-file")?.click();
@@ -5013,7 +4495,6 @@ adult:
     event.preventDefault();
     if (form.id === "login-form") await submitLogin(form);
     else if (form.id === "setup-form") await submitSetup(form);
-    else if (form.id === "library-form") await submitLibrary(form);
     else if (form.id === "tmdb-form") await submitTmdb(form);
     else if (form.id === "metatube-form") await submitMetatube(form);
     else if (form.id === "proxy-form") await submitProxy(form);
@@ -5117,10 +4598,6 @@ adult:
       updateStrmExample();
       return;
     }
-    if (target instanceof HTMLInputElement && target.id === "library-search") {
-      state.librarySearch = target.value;
-      refreshLibraryResultsDom();
-    }
   });
 
   document.addEventListener("focusout", (event) => {
@@ -5139,14 +4616,6 @@ adult:
     const target = event.target;
     if (target instanceof HTMLElement && target.closest("#strm-form")) {
       updateStrmExample();
-      return;
-    }
-    if (
-      target instanceof HTMLInputElement &&
-      target.name === "source_type" &&
-      target.closest("#library-form")
-    ) {
-      updateLibrarySourceUi();
       return;
     }
     if (target instanceof HTMLInputElement && target.id === "logo-file") {
@@ -5262,7 +4731,7 @@ adult:
   window.addEventListener("hashchange", () => {
     if (!state.user) return;
     const raw = location.hash;
-    if (raw && !/^#\/(dashboard|libraries|organizer|sync|p115|notifications|settings|logs)$/.test(raw)) {
+    if (raw && !/^#\/(dashboard|organizer|sync|p115|notifications|settings|logs)$/.test(raw)) {
       history.replaceState(null, "", "#/dashboard");
     }
     const next = viewFromHash();
