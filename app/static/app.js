@@ -109,6 +109,7 @@
     p115QrTimer: null,
     p115QrPolling: false,
     p115LoggedIn: false,
+    p115Checkin: null,
     accountTab: "p115",
     aliyun: null,
     subscriptions: null,
@@ -3662,6 +3663,53 @@ adult:
     </section>`;
   }
 
+  function p115CheckinCardHtml() {
+    const config = state.p115Checkin?.config || {};
+    const statusLabels = {
+      success: "签到成功",
+      already: "今日已签到",
+      failed: "签到失败",
+    };
+    const lastStatus = statusLabels[config.last_status] || "尚未签到";
+    const lastTime = config.last_run_at ? formatDateTime(config.last_run_at) : "—";
+    return `<section class="panel p115-card p115-checkin-card">
+      <div class="card-title-row">
+        <div class="card-title">
+          <span class="card-title-icon">${icon("check", 19)}</span>
+          <div><h2>115 每日签到</h2><p>设置每天自动签到时间，也可以随时手动签到</p></div>
+        </div>
+        <span class="badge ${config.enabled ? "badge-success" : "badge-muted"}">${config.enabled ? "已开启" : "已关闭"}</span>
+      </div>
+      <form id="p115-checkin-form" class="form-stack" novalidate>
+        <div class="toggle-group">
+          <label class="toggle-row">
+            <span class="toggle-copy"><strong>启用每日自动签到</strong><small>开启后每天到达设定时间自动调用 115 签到，每天最多执行一次。</small></span>
+            <input id="p115-checkin-enabled" name="enabled" type="checkbox" ${config.enabled ? "checked" : ""}>
+            <span class="switch" aria-hidden="true"></span>
+          </label>
+        </div>
+        <div class="p115-checkin-grid">
+          <div class="field">
+            <label for="p115-checkin-time">每天签到时间</label>
+            <input id="p115-checkin-time" name="time" type="time" value="${esc(config.time || "08:00")}" autocomplete="off">
+            <span class="help">使用服务器本地时区，例如 08:00 表示每天早上八点签到。</span>
+          </div>
+          <div class="p115-checkin-last">
+            <span class="eyebrow">上次签到</span>
+            <strong>${esc(lastStatus)}</strong>
+            <span>${esc(lastTime)}</span>
+            ${config.last_message ? `<small>${esc(config.last_message)}</small>` : ""}
+          </div>
+        </div>
+        <div class="form-error" id="p115-checkin-error" role="alert" hidden></div>
+        <div class="form-actions">
+          <button class="btn btn-secondary" type="button" data-action="run-p115-checkin">${icon("check", 16)}手动签到</button>
+          <button class="btn btn-primary" type="submit">${icon("save", 16)}保存签到设置</button>
+        </div>
+      </form>
+    </section>`;
+  }
+
   function p115ProfileCardsHtml(account) {
     const vip = account.vip || {};
     const capacity = account.capacity || {};
@@ -3716,7 +3764,7 @@ adult:
       </div>
       ${capacity.total ? "" : `<p class="help">容量数据尚未获取，点击「刷新信息」后重试。</p>`}
     </section>`;
-    return `${profile}${capacityCard}`;
+    return `${profile}${p115CheckinCardHtml()}${capacityCard}`;
   }
 
   function aliyunConfigViewHtml() {
@@ -4136,6 +4184,57 @@ adult:
     }
   }
 
+  async function saveP115CheckinConfig(form) {
+    const enabled = Boolean(form.querySelector("#p115-checkin-enabled")?.checked);
+    const time = form.querySelector("#p115-checkin-time")?.value || "08:00";
+    const errorEl = document.getElementById("p115-checkin-error");
+    if (errorEl) {
+      errorEl.textContent = "";
+      errorEl.hidden = true;
+    }
+    const button = form.querySelector('button[type="submit"]');
+    if (button) setButtonBusy(button, true, "保存中…");
+    try {
+      const data = await api("/api/p115/checkin/config", {
+        method: "POST",
+        body: { enabled, time },
+      });
+      state.p115Checkin = data;
+      showToast("115 签到设置已保存", "success");
+      render();
+    } catch (error) {
+      if (error.status === 401) return;
+      const message = error.message || "115 签到设置保存失败";
+      if (errorEl) {
+        errorEl.textContent = message;
+        errorEl.hidden = false;
+      } else {
+        showToast(message, "error");
+      }
+      if (button && document.body.contains(button)) setButtonBusy(button, false);
+    }
+  }
+
+  async function runP115Checkin(button) {
+    if (button) setButtonBusy(button, true, "签到中…");
+    try {
+      const result = await api("/api/p115/checkin/run", { method: "POST", body: {} });
+      try {
+        state.p115Checkin = await api("/api/p115/checkin/config");
+      } catch (error) {
+        if (error.status === 401) return;
+      }
+      showToast(
+        result.message || (result.success ? "115 签到成功" : "115 签到失败"),
+        result.success ? "success" : "error"
+      );
+      render();
+    } catch (error) {
+      if (error.status !== 401) showToast(error.message || "115 签到失败", "error");
+      if (button && document.body.contains(button)) setButtonBusy(button, false);
+    }
+  }
+
   async function saveAliyunConfig(form) {
     const enabled = Boolean(form.querySelector("#aliyun-enabled")?.checked);
     const autoTransfer = Boolean(form.querySelector("#aliyun-auto-transfer")?.checked);
@@ -4196,12 +4295,14 @@ adult:
       state.p115LoggedIn = Boolean(data.p115_logged_in);
       if (data.active_run_id) watchRun(data.active_run_id);
     } else if (view === "p115") {
-      const [data, aliyunData] = await Promise.all([
+      const [data, aliyunData, checkinData] = await Promise.all([
         api("/api/p115/account"),
         api("/api/aliyun/config"),
+        api("/api/p115/checkin/config"),
       ]);
       state.p115 = data.account;
       state.aliyun = aliyunData;
+      state.p115Checkin = checkinData;
       state.p115LoggedIn = Boolean(data.account?.logged_in);
       if (state.p115LoggedIn) {
         stopP115Polling();
@@ -5554,6 +5655,9 @@ adult:
       case "cancel-p115-qr":
         cancelP115Qr();
         break;
+      case "run-p115-checkin":
+        await runP115Checkin(actionEl);
+        break;
       case "retry-boot":
         state.bootError = null;
         state.boot = null;
@@ -5713,6 +5817,8 @@ adult:
       await searchSubscriptions(form);
     else if (form.id === "aliyun-config-form")
       await saveAliyunConfig(form);
+    else if (form.id === "p115-checkin-form")
+      await saveP115CheckinConfig(form);
     else if (form.id === "scraper-form")
       await startScraperRun(form, form.querySelector('button[type="submit"]'));
     else if (form.id === "password-form") await submitPassword(form);

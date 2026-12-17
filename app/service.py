@@ -20,7 +20,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import emby, notifications, organizer, p115_auth, p115_store, p115_sync, scraper, transfer
+from . import cloud, emby, notifications, organizer, p115_auth, p115_store, p115_sync, scraper, transfer
 from .cloud import (
     SourceError,
     browse_p115_directories as browse_p115_directories_in_cloud,
@@ -175,6 +175,7 @@ class AppService:
         self._link_task_timeout = 7200.0
         self._post_transfer_retry_interval = 3.0
         self._post_transfer_retry_count = 20
+        self._p115_checkin_lock = threading.Lock()
         self.active_library_id: int | None = None
         self.active_run_id: int | None = None
         self.stop_event = threading.Event()
@@ -2540,6 +2541,185 @@ class AppService:
             "account_name": account_name,
             "config": config,
         }
+
+    @staticmethod
+    def _p115_checkin_defaults() -> dict:
+        return {
+            "enabled": False,
+            "time": "08:00",
+            "last_run_date": "",
+            "last_run_at": "",
+            "last_status": "",
+            "last_message": "",
+        }
+
+    @staticmethod
+    def _load_p115_checkin_config(raw: str) -> dict:
+        config = AppService._p115_checkin_defaults()
+        if not raw:
+            return config
+        try:
+            stored = json.loads(raw)
+        except (TypeError, json.JSONDecodeError):
+            return config
+        if not isinstance(stored, dict):
+            return config
+        for key in config:
+            if key in stored:
+                config[key] = stored[key]
+        config["enabled"] = bool(config.get("enabled"))
+        config["time"] = str(config.get("time") or "08:00")
+        return config
+
+    def get_p115_checkin_config(self) -> dict:
+        with self.db() as conn:
+            raw = _meta(conn).get("p115_checkin_config", "")
+        config = self._load_p115_checkin_config(raw)
+        account = self.p115_account_state()
+        return {
+            "config": {
+                "enabled": bool(config.get("enabled")),
+                "time": str(config.get("time") or "08:00"),
+                "last_run_date": str(config.get("last_run_date") or ""),
+                "last_run_at": str(config.get("last_run_at") or ""),
+                "last_status": str(config.get("last_status") or ""),
+                "last_message": str(config.get("last_message") or ""),
+            },
+            "logged_in": bool(account.get("logged_in")),
+        }
+
+    def update_p115_checkin_config(self, payload: object) -> dict:
+        if not isinstance(payload, dict):
+            raise ServiceError("签到配置格式有误", 400, "invalid_p115_checkin_config")
+        with self.db() as conn:
+            current = self._load_p115_checkin_config(
+                _meta(conn).get("p115_checkin_config", "")
+            )
+            if "enabled" in payload:
+                current["enabled"] = bool(payload.get("enabled"))
+            if "time" in payload:
+                time_text = str(payload.get("time") or "").strip()
+                if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", time_text):
+                    raise ServiceError(
+                        "签到时间格式需为 HH:MM，例如 08:00",
+                        400,
+                        "invalid_p115_checkin_time",
+                    )
+                current["time"] = time_text
+            _set_meta(
+                conn,
+                "p115_checkin_config",
+                json.dumps(current, ensure_ascii=False),
+            )
+        return self.get_p115_checkin_config()
+
+    def _perform_p115_checkin_locked(self, mode: str) -> dict:
+        cookies = self.p115_cookies()
+        if not cookies:
+            result = {
+                "success": False,
+                "already_signed": False,
+                "message": "请先登录 115 网盘",
+                "checked_at": utc_now(),
+            }
+            status = "failed"
+        else:
+            try:
+                client = cloud._new_p115_client(cookies)
+                response = client.user_points_sign_post(app="android")
+                response_dict = response if isinstance(response, dict) else {}
+                message = str(
+                    response_dict.get("message")
+                    or response_dict.get("msg")
+                    or response_dict.get("error")
+                    or ""
+                ).strip()
+                already = any(
+                    marker in message
+                    for marker in ("已签到", "已经签到", "重复签到", "已领取")
+                )
+                state_value = response_dict.get("state")
+                failed = (
+                    state_value in (False, 0, "0", "false", "False")
+                    or response_dict.get("success") in (False, 0, "0", "false")
+                    or bool(response_dict.get("error"))
+                    or str(response_dict.get("errno") or "0") not in {"0", "None", ""}
+                )
+                success = (not failed) or already
+                if not message:
+                    message = "今日已签到" if already else ("签到成功" if success else "115 签到失败")
+                result = {
+                    "success": success,
+                    "already_signed": already,
+                    "message": message,
+                    "checked_at": utc_now(),
+                }
+                status = "already" if already else ("success" if success else "failed")
+            except Exception as exc:  # noqa: BLE001
+                message = str(exc).strip() or exc.__class__.__name__
+                result = {
+                    "success": False,
+                    "already_signed": False,
+                    "message": message,
+                    "checked_at": utc_now(),
+                }
+                status = "failed"
+        now_local = datetime.now().astimezone()
+        with self.db() as conn:
+            current = self._load_p115_checkin_config(
+                _meta(conn).get("p115_checkin_config", "")
+            )
+            current.update(
+                {
+                    "last_run_date": now_local.strftime("%Y-%m-%d"),
+                    "last_run_at": result["checked_at"],
+                    "last_status": status,
+                    "last_message": str(result["message"])[:300],
+                }
+            )
+            _set_meta(
+                conn,
+                "p115_checkin_config",
+                json.dumps(current, ensure_ascii=False),
+            )
+        level = "success" if status in {"success", "already"} else "warning"
+        self.add_log(
+            f"115 {'每日' if mode == 'schedule' else '手动'}签到：{result['message']}",
+            level,
+            "p115",
+        )
+        result["status"] = status
+        result["mode"] = mode
+        return result
+
+    def run_p115_checkin(self) -> dict:
+        with self._p115_checkin_lock:
+            return self._perform_p115_checkin_locked("manual")
+
+    def _check_scheduled_p115_checkin(self) -> bool:
+        if not self._p115_checkin_lock.acquire(blocking=False):
+            return False
+        try:
+            with self.db() as conn:
+                config = self._load_p115_checkin_config(
+                    _meta(conn).get("p115_checkin_config", "")
+                )
+            if not config.get("enabled"):
+                return False
+            account = self.p115_account_state()
+            if not account.get("logged_in"):
+                return False
+            now_local = datetime.now().astimezone()
+            today = now_local.strftime("%Y-%m-%d")
+            if str(config.get("last_run_date") or "") == today:
+                return False
+            target_time = str(config.get("time") or "08:00")
+            if now_local.strftime("%H:%M") < target_time:
+                return False
+            result = self._perform_p115_checkin_locked("schedule")
+            return bool(result.get("success"))
+        finally:
+            self._p115_checkin_lock.release()
 
     def test_organizer_ai(self, payload: object) -> dict:
         if not isinstance(payload, dict):
@@ -4910,5 +5090,9 @@ class AppService:
                         self._check_scheduled_incremental()
                     except Exception:  # noqa: BLE001 - keep the scheduler alive
                         logger.exception("定时增量同步检查异常")
+                try:
+                    self._check_scheduled_p115_checkin()
+                except Exception:  # noqa: BLE001 - keep the scheduler alive
+                    logger.exception("定时 115 签到检查异常")
             except Exception:  # noqa: BLE001 - keep the scheduler alive
                 logger.exception("定时调度检查异常")

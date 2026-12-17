@@ -1,13 +1,14 @@
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from app import transfer
+from app import cloud, transfer
 from app.config import load_config
-from app.service import AppService
+from app.service import AppService, ServiceError
 
 
 class TransferParsingTests(unittest.TestCase):
@@ -150,6 +151,71 @@ class TransferServiceTests(unittest.TestCase):
         task = self.service._link_tasks["t1"]
         self.assertEqual(task["status"], "completed")
         self.assertIn("自动整理完成", task["message"])
+
+    def test_p115_checkin_config_and_manual_run(self) -> None:
+        initial = self.service.get_p115_checkin_config()
+        self.assertFalse(initial["config"]["enabled"])
+        self.assertEqual(initial["config"]["time"], "08:00")
+        saved = self.service.update_p115_checkin_config(
+            {"enabled": True, "time": "07:30"}
+        )
+        self.assertTrue(saved["config"]["enabled"])
+        self.assertEqual(saved["config"]["time"], "07:30")
+        with self.assertRaises(ServiceError):
+            self.service.update_p115_checkin_config({"time": "25:99"})
+
+        class FakeSignClient:
+            def user_points_sign_post(self, app="android"):
+                return {"state": True, "message": "签到成功 +10 积分"}
+
+        with (
+            patch.object(self.service, "p115_cookies", return_value="cookie"),
+            patch.object(cloud, "_new_p115_client", return_value=FakeSignClient()),
+        ):
+            result = self.service.run_p115_checkin()
+        self.assertTrue(result["success"])
+        self.assertEqual(result["status"], "success")
+        config = self.service.get_p115_checkin_config()["config"]
+        self.assertEqual(config["last_status"], "success")
+        self.assertIn("签到成功", config["last_message"])
+        self.assertTrue(config["last_run_date"])
+
+    def test_p115_checkin_already_signed_and_scheduled_due(self) -> None:
+        class AlreadyClient:
+            def user_points_sign_post(self, app="android"):
+                return {"state": False, "message": "今日已签到"}
+
+        with (
+            patch.object(self.service, "p115_cookies", return_value="cookie"),
+            patch.object(cloud, "_new_p115_client", return_value=AlreadyClient()),
+        ):
+            result = self.service.run_p115_checkin()
+        self.assertTrue(result["success"])
+        self.assertTrue(result["already_signed"])
+        self.assertEqual(result["status"], "already")
+
+        self.service.update_p115_checkin_config({"enabled": True, "time": "00:00"})
+        with self.service.db() as conn:
+            raw = json.loads(conn.execute("SELECT value FROM meta WHERE key = 'p115_checkin_config'").fetchone()[0])
+            raw["last_run_date"] = ""
+            conn.execute(
+                "UPDATE meta SET value = ? WHERE key = 'p115_checkin_config'",
+                (json.dumps(raw, ensure_ascii=False),),
+            )
+        with (
+            patch.object(
+                self.service,
+                "p115_account_state",
+                return_value={"logged_in": True},
+            ),
+            patch.object(
+                self.service,
+                "_perform_p115_checkin_locked",
+                return_value={"success": True},
+            ) as perform,
+        ):
+            self.assertTrue(self.service._check_scheduled_p115_checkin())
+        perform.assert_called_once_with("schedule")
 
 
 if __name__ == "__main__":

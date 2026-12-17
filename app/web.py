@@ -624,6 +624,15 @@ class WebHandler(BaseHTTPRequestHandler):
             return allow({"POST": WebHandler._api_logo_upload, "DELETE": WebHandler._api_logo_reset})
         if path == "/api/p115/account":
             return allow({"GET": WebHandler._api_p115_account})
+        if path == "/api/p115/checkin/config":
+            return allow(
+                {
+                    "GET": WebHandler._api_p115_checkin_config_get,
+                    "POST": WebHandler._api_p115_checkin_config_update,
+                }
+            )
+        if path == "/api/p115/checkin/run":
+            return allow({"POST": WebHandler._api_p115_checkin_run})
         if path == "/api/p115/devices":
             return allow({"GET": WebHandler._api_p115_devices})
         if path == "/api/p115/devices/logout":
@@ -722,6 +731,21 @@ class WebHandler(BaseHTTPRequestHandler):
     def _api_p115_qrcode_create(self, service, session, token, method, path, query) -> None:
         payload = self._read_json()
         self._send_json(201, {"qr": service.start_p115_qr(payload.get("app"))})
+
+    def _api_p115_checkin_config_get(
+        self, service, session, token, method, path, query
+    ) -> None:
+        self._send_json(200, service.get_p115_checkin_config())
+
+    def _api_p115_checkin_config_update(
+        self, service, session, token, method, path, query
+    ) -> None:
+        self._send_json(200, service.update_p115_checkin_config(self._read_json()))
+
+    def _api_p115_checkin_run(
+        self, service, session, token, method, path, query
+    ) -> None:
+        self._send_json(200, service.run_p115_checkin())
 
     def _api_p115_qrcode_poll(self, service, session, token, method, path, query) -> None:
         match = re.fullmatch(r"/api/p115/qrcode/([a-f0-9]{32})", path)
