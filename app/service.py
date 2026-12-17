@@ -1776,6 +1776,27 @@ class AppService:
             raise ServiceError(str(exc), 502, "organizer_create_dirs_failed") from exc
         created = len(result.get("created") or [])
         reused = len(result.get("reused") or [])
+        source_dirs = result.get("source_dirs") or result.get("directories") or []
+        if source_dirs:
+            try:
+                self.update_organizer(
+                    {
+                        "directories": {
+                            "source_dirs": "\n".join(str(item) for item in source_dirs),
+                            "existing_dir": result.get("existing_dir") or "",
+                            "redundant_dir": result.get("redundant_dir") or "",
+                        }
+                    }
+                )
+            except ServiceError as exc:
+                self.add_log(
+                    f"整理目录已创建，但保存路径失败：{exc}", "error", "organizer"
+                )
+                raise ServiceError(
+                    f"整理目录已创建，但保存路径失败：{exc}",
+                    500,
+                    "organizer_dirs_save_failed",
+                ) from exc
         self.add_log(f"整理目录已准备完成：新建 {created} 个，复用 {reused} 个", "info", "organizer")
         return result
 

@@ -955,6 +955,10 @@ class OrganizerServiceTests(unittest.TestCase):
             result = self.service.create_organizer_directories()
         self.assertEqual(result, payload)
         create.assert_called_once_with("fake-cookie")
+        saved = self.service.get_organizer()["config"]["directories"]
+        self.assertEqual(saved["source_dirs"], ["/影视整理/等待整理"])
+        self.assertEqual(saved["existing_dir"], "/影视整理/存在目录")
+        self.assertEqual(saved["redundant_dir"], "/影视整理/冗余目录")
 
     def test_activity_log_is_mirrored_to_console(self) -> None:
         with self.assertLogs("strmbank.activity", level="INFO") as captured:

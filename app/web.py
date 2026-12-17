@@ -247,6 +247,10 @@ class WebHandler(BaseHTTPRequestHandler):
     def _dispatch(self, method: str) -> None:
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path
+        if method == "POST":
+            override = str(self.headers.get("X-HTTP-Method-Override") or "").upper()
+            if override in {"PUT", "PATCH", "DELETE"}:
+                method = override
         try:
             if path == "/healthz":
                 if method not in {"GET", "HEAD"}:
@@ -530,6 +534,7 @@ class WebHandler(BaseHTTPRequestHandler):
                 {
                     "GET": WebHandler._api_organizer_get,
                     "PUT": WebHandler._api_organizer_put,
+                    "POST": WebHandler._api_organizer_put,
                 }
             )
         if path == "/api/organizer/ai/test":

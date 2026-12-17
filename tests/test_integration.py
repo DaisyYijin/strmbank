@@ -145,15 +145,20 @@ class ApiClient:
         body: dict | None = None,
         *,
         csrf: bool = True,
+        headers: dict[str, str] | None = None,
     ):
-        headers = {"Accept": "application/json"}
+        request_headers = {"Accept": "application/json"}
+        if headers:
+            request_headers.update(headers)
         data = None
         if body is not None:
             data = json.dumps(body).encode("utf-8")
-            headers["Content-Type"] = "application/json"
+            request_headers["Content-Type"] = "application/json"
         if csrf and self.csrf and method not in {"GET", "HEAD"}:
-            headers["X-CSRF-Token"] = self.csrf
-        request = Request(self.base_url + path, data=data, headers=headers, method=method)
+            request_headers["X-CSRF-Token"] = self.csrf
+        request = Request(
+            self.base_url + path, data=data, headers=request_headers, method=method
+        )
         try:
             response = self.opener.open(request, timeout=15)
             status = response.status
@@ -203,6 +208,29 @@ def gateway_request(server: ServerProcess, raw_path: str) -> tuple[int, dict, by
 
 
 class IntegrationTests(unittest.TestCase):
+    def test_organizer_post_override_handles_put_behind_proxy(self) -> None:
+        with running_server() as server:
+            client = ApiClient(server.base_url)
+            status, _ = client.login("admin", TEST_PASSWORD)
+            self.assertEqual(status, 200)
+            status, payload, _, _ = client.call(
+                "POST",
+                "/api/organizer",
+                {"rename": {"movie_folder": "{title}.{year}"}},
+                headers={"X-HTTP-Method-Override": "PUT"},
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(
+                payload["config"]["rename"]["movie_folder"],
+                "{title}.{year}",
+            )
+            status, _, _, _ = client.call(
+                "POST",
+                "/api/organizer",
+                {"rename": {"movie_folder": "{first_letter}-{title}"}},
+            )
+            self.assertEqual(status, 200)
+
     def test_full_admin_library_gateway_and_password_flow(self) -> None:
         with running_server() as server:
             client = ApiClient(server.base_url)

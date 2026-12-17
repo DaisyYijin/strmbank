@@ -330,6 +330,18 @@
     let response;
     try {
       response = await fetch(path, { method, headers, body, credentials: "same-origin" });
+      if (
+        !response.ok &&
+        ["PUT", "PATCH", "DELETE"].includes(method) &&
+        [405, 501].includes(response.status)
+      ) {
+        response = await fetch(path, {
+          method: "POST",
+          headers: { ...headers, "X-HTTP-Method-Override": method },
+          body,
+          credentials: "same-origin",
+        });
+      }
     } catch (error) {
       throw new ApiError("网络连接异常，请检查服务状态后重试", 0, "network_error");
     }
@@ -3987,7 +3999,7 @@ adult:
     if (button) setButtonBusy(button, true, "保存中…");
     try {
       const data = await api("/api/organizer", {
-        method: "PUT",
+        method: "POST",
         body: { [section]: organizerSectionFromForm(form, section) },
       });
       state.organizer = data;
@@ -4008,20 +4020,11 @@ adult:
       html: `将在 115 网盘创建以下目录，已存在的目录会直接复用并保留其中的文件：<br><br><code>/影视整理</code><br><code>/影视整理/等待整理</code><br><code>/影视整理/存在目录</code><br><code>/影视整理/冗余目录</code><br><br>创建成功后会把这三个路径自动填入整理目录并保存当前配置。`,
       confirmLabel: "确认创建",
       onConfirm: async () => {
-        const result = await api("/api/organizer/directories/create", {
+        await api("/api/organizer/directories/create", {
           method: "POST",
           body: {},
         });
-        const form = document.getElementById("organizer-directories-form");
-        if (!form) return;
-        form.elements.source_dirs.value =
-          (result.source_dirs || [])[0] || (result.directories || [])[0] || "";
-        form.elements.existing_dir.value = result.existing_dir || "";
-        form.elements.redundant_dir.value = result.redundant_dir || "";
-        const data = await api("/api/organizer", {
-          method: "PUT",
-          body: { directories: organizerSectionFromForm(form, "directories") },
-        });
+        const data = await api("/api/organizer");
         state.organizer = data;
         showToast("整理目录已创建并保存", "success");
         render();
