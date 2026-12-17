@@ -6140,3 +6140,8 @@ html[data-theme="light"] .tag-chip {
 .modal-backdrop.rules-backdrop { background: rgba(3, 4, 7, .82); backdrop-filter: none; -webkit-backdrop-filter: none; }
 .modal.rules-modal { contain: layout paint style; }
 .modal.rules-modal .modal-body { max-height: min(78vh, 780px); overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+/* final YAML layout overrides requested by UI review */
+.yaml-workbench .yaml-analysis { max-height: none; overflow-y: visible; padding-right: 0; scrollbar-gutter: auto; }
+@media (max-width: 980px) {
+  .yaml-workbench .yaml-analysis { max-height: none; overflow-y: visible; padding-right: 0; }
+}

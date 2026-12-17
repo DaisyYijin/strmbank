@@ -39,9 +39,9 @@ adult:
   /小姐姐/FC2:
     code_prefix: 'FC2'
   /小姐姐/无码:
-    title_keywords: '无码,無碼,uncensored,无修正'
+    adult_censored: '无码'
   /小姐姐/日本有码:
-    code_prefix: 'SSIS,SSNI,SONE,IPX,IPZZ,STARS,START,MIAA,SNIS,CAWD,MEYD,PRED,FSDSS,JUFE,JUL,ROE'
+    adult_censored: '有码'
   /小姐姐/其他小姐姐:
 """
 
@@ -320,6 +320,36 @@ def _explicit_default_category_paths(text: str) -> str:
     return "\n".join(lines)
 
 
+def _migrate_legacy_adult_censored_rules(text: str) -> str:
+    if not text or "adult_censored" in text or "adult:" not in text:
+        return text
+    lines = text.splitlines()
+    in_adult = False
+    current_key = ""
+    changed = False
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if line and not line[0].isspace() and stripped.endswith(":"):
+            in_adult = stripped == "adult:"
+            current_key = ""
+            continue
+        if not in_adult:
+            continue
+        if line.startswith("  ") and not line.startswith("    ") and stripped.endswith(":"):
+            current_key = stripped.rstrip(":")
+            continue
+        if stripped.startswith("title_keywords:") and current_key.endswith("/无码"):
+            if any(marker in stripped for marker in ("无码", "無碼", "uncensored", "无修正")):
+                indent = line[: len(line) - len(line.lstrip())]
+                lines[index] = f"{indent}adult_censored: '无码'"
+                changed = True
+        elif stripped.startswith("code_prefix:") and current_key.endswith("/日本有码"):
+            indent = line[: len(line) - len(line.lstrip())]
+            lines[index] = f"{indent}adult_censored: '有码'"
+            changed = True
+    return "\n".join(lines) if changed else text
+
+
 def load_organizer_config(raw: str | dict | None) -> dict:
     config = deepcopy(DEFAULT_ORGANIZER_CONFIG)
     if isinstance(raw, str) and raw.strip():
@@ -347,6 +377,7 @@ def load_organizer_config(raw: str | dict | None) -> dict:
         config["wash"]["yaml"] = _legacy_wash_to_yaml(raw_wash)
     category_yaml = str(config["category"].get("yaml") or "")
     if category_yaml.strip():
+        category_yaml = _migrate_legacy_adult_censored_rules(category_yaml)
         category_yaml = _explicit_default_category_paths(category_yaml)
         config["category"]["yaml"] = category_yaml
     if category_yaml.strip() and not re.search(r"(?m)^adult\s*:", category_yaml):
@@ -548,6 +579,8 @@ def parse_category_yaml(text: object) -> list[dict]:
                         "countries": "origin_country",
                         "code": "code_prefix",
                         "keywords": "title_keywords",
+                        "censored": "adult_censored",
+                        "meta_class": "adult_censored",
                     }
                     key = aliases.get(key, key)
                     if key not in {
@@ -559,6 +592,7 @@ def parse_category_yaml(text: object) -> list[dict]:
                         "genres",
                         "code_prefix",
                         "title_keywords",
+                        "adult_censored",
                     }:
                         raise ValueError(f"二级分类 YAML 不支持条件：{raw_key}")
                     _yaml_condition_tokens(key, raw_value)
@@ -682,6 +716,11 @@ def _select_category_yaml(item: dict, rules: list[dict]) -> str:
                 ok = _yaml_value_matches(code_prefixes, spec)
             elif key in {"title_keywords", "keywords"}:
                 ok = _yaml_keyword_matches(keyword_text, spec)
+            elif key == "adult_censored":
+                ok = _yaml_value_matches(
+                    {str(item.get("adult_censored") or "").lower()},
+                    spec,
+                )
             else:
                 ok = False
             if not ok:
@@ -860,6 +899,7 @@ _YAML_FIELD_LABELS = {
     "genres": "类型名称",
     "code_prefix": "番号前缀",
     "title_keywords": "标题关键词",
+    "adult_censored": "有码/无码识别",
     "title": "片名",
     "year": "年份",
     "resource_pix": "分辨率",
@@ -1774,6 +1814,11 @@ def _parse_adult_filename(filename: str) -> dict | None:
     year_match = re.search(r"(?<!\d)((?:19|20)\d{2})(?!\d)", title)
     year = int(year_match.group(1)) if year_match else None
     info = _quality_info(stem)
+    censored_text = f"{title} {rest}".lower()
+    is_uncensored = any(
+        marker in censored_text
+        for marker in ("无码", "無碼", "uncensored", "无修正", "無修正")
+    ) or code.startswith("FC2-")
     return {
         "title": title[:200],
         "year": year,
@@ -1783,6 +1828,7 @@ def _parse_adult_filename(filename: str) -> dict | None:
         "code": code,
         "studio": studio,
         "number": number,
+        "adult_censored": "无码" if is_uncensored else "有码",
         "resolution": info["resolution"],
         "source": info["source"],
         "codec": info["codec"],
@@ -2007,17 +2053,32 @@ def _metatube_lookup(metadata: dict, settings: dict, proxy: str) -> dict:
     if not isinstance(items, list):
         return {}
     target = _adult_code_compact(code)
+    target_keys = {target}
+    normalized_code = _normalize_adult_code(code)
+    code_parts = normalized_code.split("-")
+    if len(code_parts) >= 2:
+        tail_match = re.match(r"(\d+)([A-Z]*)$", "".join(code_parts[1:]))
+        if tail_match:
+            number_value = str(int(tail_match.group(1)))
+            target_keys.add(code_parts[0] + number_value + tail_match.group(2))
+            target_keys.add(code_parts[0] + number_value)
     chosen = None
     for item in items:
         if not isinstance(item, dict):
             continue
         number = _adult_code_compact(str(item.get("number") or ""))
-        if number == target:
+        number_keys = {number}
+        number_match = re.match(r"([A-Z]+)(\d+)([A-Z]*)$", number)
+        if number_match:
+            number_value = str(int(number_match.group(2)))
+            number_keys.add(number_match.group(1) + number_value + number_match.group(3))
+            number_keys.add(number_match.group(1) + number_value)
+        if number_keys.intersection(target_keys):
             chosen = item
             break
         if chosen is None and target and (
-            target in number
-            or (number and number in target)
+            any(key in number for key in target_keys)
+            or (number and any(number in key for key in target_keys))
             or target in _adult_code_compact(str(item.get("title") or ""))
         ):
             chosen = item
@@ -2058,15 +2119,32 @@ def _metatube_lookup(metadata: dict, settings: dict, proxy: str) -> dict:
     label = str(detail.get("label") or "").strip()
     if maker or label:
         result["studio"] = maker or label
-    genres = detail.get("genres") or []
-    if isinstance(genres, list):
-        tags = [str(item).strip() for item in genres if str(item).strip()]
-        if tags:
-            result["genres"] = tags
-            result["tags"] = tags
+    genres = detail.get("genres") or chosen.get("genres") or []
+    raw_tags = detail.get("tags") or chosen.get("tags") or []
+    all_tags: list[str] = []
+    for source_values in (genres, raw_tags):
+        if isinstance(source_values, list):
+            for item in source_values:
+                text_value = str(item).strip()
+                if text_value and text_value not in all_tags:
+                    all_tags.append(text_value)
+    if all_tags:
+        result["genres"] = all_tags
+        result["tags"] = all_tags
     series = str(detail.get("series") or "").strip()
     if series:
         result["series"] = series
+    censored_text = " ".join(
+        [title, series, maker, label, *all_tags]
+    ).lower()
+    result["adult_censored"] = (
+        "无码"
+        if any(
+            marker in censored_text
+            for marker in ("无码", "無碼", "uncensored", "无修正", "無修正")
+        )
+        else "有码"
+    )
     if provider:
         result["meta_provider"] = provider
     if movie_id:

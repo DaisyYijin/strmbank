@@ -840,6 +840,51 @@ class OrganizerModuleTests(unittest.TestCase):
                 {},
             )
 
+    def test_metatube_censored_flag_drives_adult_category(self) -> None:
+        parsed = organizer.parse_media_filename("IDPC-018CH.1080p.mp4")
+        self.assertEqual(parsed["adult_censored"], "有码")
+        responses = [
+            {"data": [{"id": "m1", "number": "IDPC-018", "provider": "javbus", "title": "标题"}]},
+            {"data": {"title": "标题", "tags": ["无码", "高清"]}},
+        ]
+        calls = []
+
+        def fake_request_json(request, **kwargs):
+            calls.append(request.full_url)
+            return responses[len(calls) - 1]
+
+        with patch.object(organizer, "_request_json", side_effect=fake_request_json):
+            meta = organizer._metatube_lookup(
+                parsed,
+                {"metatube_server": "http://metatube.local"},
+                "",
+            )
+        self.assertEqual(meta["adult_censored"], "无码")
+        metadata = {**parsed, **meta}
+        rules = organizer.parse_category_yaml(organizer.DEFAULT_CATEGORY_YAML)
+        adult_rules = [rule for rule in rules if rule["media_type"] == "adult"]
+        self.assertEqual(
+            organizer._select_category_yaml(metadata, adult_rules),
+            "小姐姐/无码",
+        )
+        metadata["adult_censored"] = "有码"
+        self.assertEqual(
+            organizer._select_category_yaml(metadata, adult_rules),
+            "小姐姐/日本有码",
+        )
+
+    def test_legacy_adult_prefix_rules_migrate_to_metatube_flag(self) -> None:
+        config = organizer.load_organizer_config(
+            {
+                "category": {
+                    "yaml": "adult:\n  /小姐姐/FC2:\n    code_prefix: 'FC2'\n  /小姐姐/无码:\n    title_keywords: '无码,uncensored'\n  /小姐姐/日本有码:\n    code_prefix: 'SSIS,IPX'\n  /小姐姐/其他小姐姐:\n"
+                }
+            }
+        )
+        yaml_text = config["category"]["yaml"]
+        self.assertIn("adult_censored: '无码'", yaml_text)
+        self.assertIn("adult_censored: '有码'", yaml_text)
+
     def test_metatube_connection_check(self) -> None:
         calls = []
 

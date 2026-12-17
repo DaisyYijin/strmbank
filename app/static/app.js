@@ -3105,7 +3105,34 @@ const yamlAnalysisTimers = {};
                     <li>可继续给小姐姐策略添加 <code>priority_level</code> 和 <code>scope: group</code>。</li>
                     <li>小姐姐的片商、女优、标题和清晰度等信息来自 MetaTube，因此可用这些变量设置更细的优先级。</li>
                   </ul></section>
-                </div>`;
+                </div>
+                  <section><h3>字段字典</h3>
+                    <div class="rule-token-table">
+                      <div><code>mode</code><span>洗版方式；省略默认 replace</span><em>replace / max_size / min_size / coexist / skip / better / always</em></div>
+                      <div><code>media_type</code><span>适用媒体类型；省略表示全部</span><em>movie / tv / adult</em></div>
+                      <div><code>category</code><span>适用二级分类，可写多个，逗号 OR</span><em>华语电影,动画电影</em></div>
+                      <div><code>scope</code><span>比较范围；默认 all</span><em>all / group</em></div>
+                      <div><code>priority_level</code><span>优先级列表，从上到下匹配；每行多字段 AND，多值 OR，! 排除</span><em>resource_team / resource_pix / resource_type</em></div>
+                      <div><code>prefer.max_pix</code><span>分辨率偏好</span><em>max / 1080p</em></div>
+                      <div><code>prefer.dv</code><span>杜比视界偏好</span><em>prefer / any / avoid</em></div>
+                      <div><code>prefer.size</code><span>同优先级时的体积偏好</span><em>small / large / any</em></div>
+                      <div><code>old_version_target</code><span>被替换或跳过的版本去向；默认 existing</span><em>existing / redundant</em></div>
+                    </div>
+                  </section>
+                  <section><h3>priority_level 可用变量字典</h3>
+                    <p><code>title</code> 片名、<code>first_letter</code> 首字母、<code>year</code> 年份、<code>season</code> 季号、<code>episode</code> 集号、<code>tmdb_id</code> TMDB 编号、<code>resource_pix</code> 分辨率、<code>resource_type</code> 片源类型、<code>resource_effect</code> 画质效果、<code>resource_team</code> 制作组、<code>resource_source</code> 片源、<code>resource_version</code> 版本、<code>resource_tags</code> 资源标签、<code>video_encode</code> 视频编码、<code>audio_encode</code> 音频编码、<code>video_profile</code> 视频规格、<code>fps</code> 帧率、<code>size</code> 文件大小、<code>category</code> 分类、<code>code</code> 番号、<code>studio</code> 番号前缀、<code>actress</code> 女优、<code>number</code> 番号数字、<code>title_keywords</code> 标题关键词、<code>adult_censored</code> 有码/无码、<code>meta_provider</code> MetaTube 来源、<code>meta_id</code> MetaTube 编号。</p>
+                    <p>变量名必须来自重命名变量；填写不存在或为空的变量时规则体检会标出错误。字段值可写单个值、逗号分隔的多值或 <code>!</code> 排除值。</p>
+                  </section>
+                  <section><h3>模式和优先级速查</h3>
+                    <ul>
+                      <li><code>replace</code> + <code>priority_level</code>：从上到下找到第一个命中的优先级，新版本优先级更高就替换；相同则按 <code>prefer.size</code> 处理。</li>
+                      <li><code>replace</code> 无 <code>priority_level</code>：改用内置画质评分（分辨率、片源、编码、特效、体积）；<code>better</code> 是旧版别名。</li>
+                      <li><code>max_size</code> / <code>min_size</code>：先比优先级，再按体积大小决定保留哪一版。</li>
+                      <li><code>coexist</code>：不做替换，多版本都保留；<code>skip</code>：新版本直接进入落选目录。</li>
+                      <li><code>scope: group</code>：按分辨率分档，每档分别比较；适用于希望同时保留 1080p 和 4K 的场景。</li>
+                      <li><code>old_version_target</code>：落选视频移入 <code>existing</code> 存在目录或 <code>redundant</code> 冗余目录。</li>
+                    </ul>
+                  </section>`;
     } else {
       title = "二级分类 YAML 说明";
       subtitle = "MoviePilot 风格分类规则";
@@ -3153,7 +3180,32 @@ adult:
                     <li>支持逗号 OR 和 <code>!</code> 排除；例如 <code>code_prefix: 'SSIS,!FC2'</code>。</li>
                     <li>没有匹配到任何分类时进入 <code>小姐姐/未分类</code>；可在最后配置空条件的 <code>/小姐姐/其他小姐姐</code>。</li>
                   </ul></section>
-                </div>`;
+                </div>
+                  <section><h3>字段字典</h3>
+                    <div class="rule-token-table">
+                      <div><code>genre_ids</code><span>TMDB 类型 ID，逗号 OR，支持 ! 排除；适合动画、纪录片、综艺等分类</span><em>16,18,28,35,99,878</em></div>
+                      <div><code>original_language</code><span>原始语言代码；别名 lang、language</span><em>zh,cn,bo,za,en,ja,ko</em></div>
+                      <div><code>origin_country</code><span>出品国家或地区；别名 country、countries</span><em>CN,HK,TW,US,JP,KR</em></div>
+                      <div><code>production_countries</code><span>制作国家或地区</span><em>CN,US,JP</em></div>
+                      <div><code>release_year</code><span>发行年份；别名 year；支持单年、范围和多值</span><em>2026,2020-2024,!1990-1999</em></div>
+                      <div><code>genres</code><span>中文类型名称；别名 genre</span><em>动画,科幻,剧情</em></div>
+                      <div><code>code_prefix</code><span>小姐姐番号前缀；别名 code；来自文件名或 MetaTube</span><em>FC2,IDPC,SSIS</em></div>
+                      <div><code>title_keywords</code><span>小姐姐标题关键词；别名 keywords；包含匹配</span><em>无码,中文字幕,女优名</em></div>
+                      <div><code>adult_censored</code><span>MetaTube 识别结果：有码 / 无码；别名 censored、meta_class</span><em>有码,无码</em></div>
+                    </div>
+                    <p>匹配值统一不区分英文大小写；一个字段写多个值表示任意一个满足，字段前加 <code>!</code> 表示排除该值。多个字段写在同一分类下表示全部满足。</p>
+                  </section>
+                  <section><h3>TMDB 常用类型 ID</h3>
+                    <p><code>12</code> 冒险、<code>14</code> 奇幻、<code>16</code> 动画、<code>18</code> 剧情、<code>27</code> 恐怖、<code>28</code> 动作、<code>35</code> 喜剧、<code>36</code> 历史、<code>37</code> 西部、<code>53</code> 惊悚、<code>80</code> 犯罪、<code>99</code> 纪录片、<code>878</code> 科幻、<code>9648</code> 悬疑、<code>10749</code> 爱情、<code>10751</code> 家庭、<code>10752</code> 战争、<code>10762</code> 儿童、<code>10763</code> 新闻、<code>10764</code> 综艺、<code>10765</code> 科幻奇幻、<code>10766</code> 肥皂剧、<code>10767</code> 脱口秀、<code>10768</code> 战争与政治、<code>10770</code> 电视电影。</p>
+                  </section>
+                  <section><h3>小姐姐有码 / 无码识别</h3>
+                    <ul>
+                      <li>启用 MetaTube 后，系统会根据 MetaTube 返回的标题、系列、片商和标签判断「有码」或「无码」，不需要维护大量番号前缀。</li>
+                      <li>默认规则先按 <code>FC2</code> 前缀分入 FC2，再按 <code>adult_censored</code> 的识别结果分入「无码」或「日本有码」。</li>
+                      <li>自定义前缀仍可使用 <code>code_prefix</code>，但只建议用来区分少数特殊系列，不建议作为有码/无码的唯一依据。</li>
+                      <li>若 MetaTube 未返回任何有码/无码线索，默认识别为「有码」；标签包含「无码」「無碼」「uncensored」「无修正」时识别为「无码」。</li>
+                    </ul>
+                  </section>`;
     }
     return `<div class="modal modal-lg rules-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
       ${modalHeader("ORGANIZER RULES", title, subtitle)}
