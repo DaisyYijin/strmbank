@@ -97,6 +97,7 @@
     organizer: null,
     scraper: null,
     scraperTimer: null,
+    scraperTab: "project",
     embyLibraries: null,
     logs: null,
     logsTimer: null,
@@ -1583,7 +1584,17 @@
           <div class="mini-list">${items.length ? items.map(scraperItemHtml).join("") : `<p class="mini-sub">本次没有可显示的媒体项目。</p>`}</div>
         </section>`
       : `<section class="panel settings-card settings-card-wide"><h2>还没有刮削记录</h2><p class="help">选择媒体目录后点击「开始刮削」。项目会直接使用 TMDB 生成 NFO、海报和背景图，不依赖 Emby 刮削。</p></section>`;
-    return `<div class="settings-page">
+    const tab = state.scraperTab === "emby" ? "emby" : "project";
+    const tabs = [
+      ["project", "sparkles", "项目刮削"],
+      ["emby", "server", "Emby 媒体库"],
+    ]
+      .map(
+        ([key, iconName, label]) =>
+          `<button class="sync-tab settings-tab ${tab === key ? "active" : ""}" type="button" role="tab" aria-selected="${tab === key}" data-action="switch-scraper-tab" data-tab="${key}">${icon(iconName, 16)}<span><strong>${esc(label)}</strong></span></button>`
+      )
+      .join("");
+    const projectContent = `
       <section class="panel settings-card settings-card-wide">
         <div class="card-title-row">
           <div class="card-title"><span class="card-title-icon">${icon("sparkles", 19)}</span><div><h2>项目影视刮削</h2><p>扫描本地媒体目录，匹配 TMDB，生成 Kodi / Emby / Jellyfin 兼容的 NFO 和海报、背景图。</p></div></div>
@@ -1617,8 +1628,10 @@
         </form>
       </section>
       ${progressHtml}
-      ${lastHtml}
-      ${embyLibrariesHtml()}
+      ${lastHtml}`;
+    return `<div class="settings-page">
+      <div class="sync-tabbar settings-tabbar organizer-tabs" role="tablist" aria-label="影视刮削分类">${tabs}</div>
+      ${tab === "emby" ? embyLibrariesHtml() : projectContent}
     </div>`;
   }
 
@@ -4693,6 +4706,10 @@ adult:
         break;
       case "generate-emby-libraries":
         await generateEmbyLibraries(actionEl);
+        break;
+      case "switch-scraper-tab":
+        state.scraperTab = actionEl.dataset.tab === "emby" ? "emby" : "project";
+        render();
         break;
       case "remove-tag": {
         const editor = actionEl.closest(".tag-editor");
