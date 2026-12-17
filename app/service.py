@@ -2416,6 +2416,128 @@ class AppService:
                     json.dumps(config, ensure_ascii=False),
                 )
 
+    @staticmethod
+    def _subscription_test_url(value: str) -> str:
+        url = str(value or "").strip()
+        if not url:
+            return ""
+        if not re.match(r"^https?://", url, flags=re.I):
+            url = "https://" + url
+        return url.rstrip("/")
+
+    def test_subscription_provider(self, payload: object) -> dict:
+        if not isinstance(payload, dict):
+            raise ServiceError("来源测试参数格式有误", 400, "invalid_subscription_test")
+        name = str(payload.get("name") or "").strip()
+        definitions = self._subscription_provider_definitions()
+        if name not in definitions:
+            raise ServiceError("未知的订阅来源", 400, "invalid_subscription_provider")
+        incoming = payload.get("fields")
+        if not isinstance(incoming, dict):
+            incoming = {}
+        with self.db() as conn:
+            config = self._load_subscription_settings(
+                _meta(conn).get("subscription_provider_settings", "")
+            )
+        current = config["providers"][name]
+        for field in definitions[name]["fields"]:
+            key = field["key"]
+            if key not in incoming:
+                continue
+            if field["type"] == "checkbox":
+                current[key] = bool(incoming.get(key))
+            elif field.get("secret"):
+                if str(incoming.get(key) or "").strip():
+                    current[key] = str(incoming.get(key)).strip()
+            else:
+                current[key] = str(incoming.get(key) or "").strip()
+        browser_config = config.get("browser") or {}
+        incoming_browser = payload.get("browser")
+        if isinstance(incoming_browser, dict):
+            for key in ("executable_path", "cdp_url", "user_data_dir"):
+                if key in incoming_browser:
+                    browser_config[key] = str(incoming_browser.get(key) or "").strip()
+            if "headless" in incoming_browser:
+                browser_config["headless"] = bool(incoming_browser.get("headless"))
+            try:
+                browser_config["timeout"] = max(
+                    5, min(300, int(incoming_browser.get("timeout") or browser_config.get("timeout") or 60))
+                )
+            except (TypeError, ValueError):
+                pass
+
+        if name == "TG 频道":
+            channels = [
+                line.strip().lstrip("@")
+                for line in str(current.get("channels") or "").splitlines()
+                if line.strip()
+            ]
+            if not channels:
+                return {"ok": False, "message": "请先填写至少一个 Telegram 公开频道"}
+            url = f"https://t.me/s/{urllib.parse.quote(channels[0])}"
+            label = f"频道 @{channels[0]}"
+        elif name == "颠影":
+            url = "https://m.dian115.com/"
+            label = "颠影站点"
+        else:
+            base = current.get("base_url") or (definitions[name]["fields"][0].get("default") or "")
+            url = self._subscription_test_url(base)
+            label = name
+            if not url:
+                return {"ok": False, "message": f"请先填写{name}站点地址"}
+
+        if name in {"RE0", "颠影"}:
+            browser_ready = bool(browser_config.get("cdp_url"))
+            if not browser_ready:
+                executable = str(browser_config.get("executable_path") or "").strip()
+                if executable or self.browser_runtime.installed_path():
+                    browser_ready = True
+            if not browser_ready:
+                for candidate in (
+                    browser_config.get("executable_path"),
+                    self.browser_runtime.installed_path(),
+                    shutil.which("google-chrome"),
+                    shutil.which("chromium"),
+                    shutil.which("chrome"),
+                ):
+                    if candidate:
+                        browser_ready = True
+                        break
+            if not browser_ready:
+                return {
+                    "ok": False,
+                    "message": f"{label}需要浏览器模拟，请先下载内置浏览器或填写浏览器程序路径 / CDP 地址",
+                }
+
+        request = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                "Accept": "text/html,application/json,*/*",
+            },
+            method="GET",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=15) as response:
+                status = int(getattr(response, "status", 200) or 200)
+                response.read(4096)
+        except urllib.error.HTTPError as exc:
+            if exc.code >= 500:
+                return {"ok": False, "message": f"{label}站点返回 HTTP {exc.code}"}
+            return {
+                "ok": True,
+                "message": f"{label}站点已响应（HTTP {exc.code}），可继续配置登录信息",
+            }
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "message": f"{label}连接失败：{exc}"}
+        if name in {"RE0", "颠影"}:
+            message = f"{label}可访问，浏览器环境已就绪；登录状态将在浏览器模拟时验证"
+        elif name == "TG 频道":
+            message = f"{label}公开预览可访问"
+        else:
+            message = f"{label}站点可访问（HTTP {status}）"
+        return {"ok": True, "message": message, "url": url, "status": status}
+
     def discover_subscriptions(self, payload: object) -> dict:
         if not isinstance(payload, dict):
             payload = {}

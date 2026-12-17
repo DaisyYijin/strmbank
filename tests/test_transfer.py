@@ -347,6 +347,52 @@ class TransferServiceTests(unittest.TestCase):
         self.assertTrue(checked["available"])
         self.assertEqual(checked["executable"], "/opt/chrome")
 
+    def test_subscription_provider_connection_check(self) -> None:
+        class FakeResponse:
+            status = 200
+
+            def read(self, size=-1):
+                return b"<html>ok</html>"
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        self.service.update_subscription_settings(
+            {
+                "providers": {},
+                "browser": {"executable_path": "/opt/chrome"},
+            }
+        )
+        with patch(
+            "app.service.urllib.request.urlopen", return_value=FakeResponse()
+        ) as urlopen:
+            movie = self.service.test_subscription_provider(
+                {"name": "观影", "fields": {"base_url": "https://movie.example.com"}}
+            )
+            tg = self.service.test_subscription_provider(
+                {"name": "TG 频道", "fields": {"channels": "@demo_channel"}}
+            )
+            re0 = self.service.test_subscription_provider(
+                {"name": "RE0", "fields": {"base_url": "https://re0.example.com"}}
+            )
+            dian = self.service.test_subscription_provider(
+                {"name": "颠影", "fields": {}}
+            )
+            missing = self.service.test_subscription_provider(
+                {"name": "TG 频道", "fields": {"channels": ""}}
+            )
+        self.assertTrue(movie["ok"])
+        self.assertTrue(tg["ok"])
+        self.assertTrue(re0["ok"])
+        self.assertTrue(dian["ok"])
+        self.assertFalse(missing["ok"])
+        requested_urls = [call.args[0].full_url for call in urlopen.call_args_list]
+        self.assertIn("https://movie.example.com", requested_urls)
+        self.assertIn("https://t.me/s/demo_channel", requested_urls)
+
     def test_discover_subscriptions_builds_tmdb_filters(self) -> None:
         class FakeSettings(dict):
             def get(self, key, default=None):

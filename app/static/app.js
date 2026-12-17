@@ -1029,8 +1029,10 @@
             </section>` : `<div class="subscription-source-empty">暂无可配置的资源来源</div>`}
             <div class="form-error" id="subscription-settings-error" role="alert" hidden></div>
             <div class="form-actions">
+              <button class="btn btn-secondary" type="button" data-action="test-subscription-source">${icon("pulse", 16)}测试连接</button>
               <button class="btn btn-primary" type="submit">${icon("save", 16)}保存当前来源设置</button>
             </div>
+            <div class="subscription-source-test-result" id="subscription-source-test-result" role="status" hidden></div>
           </div>
         </div>
       </form>
@@ -1237,6 +1239,50 @@
       render();
     } catch (error) {
       if (error.status !== 401) showToast(error.message || "浏览器检测失败", "error");
+      if (button && document.body.contains(button)) setButtonBusy(button, false);
+    }
+  }
+
+  async function testSubscriptionSource(button) {
+    const form = button.closest("#subscription-settings-form");
+    const card = button.closest(".subscription-provider-card");
+    const name = card?.dataset.providerName || "";
+    if (!form || !name) return;
+    const fields = {};
+    card.querySelectorAll(".subscription-provider-input").forEach((input) => {
+      const key = input.dataset.key || "";
+      if (!key) return;
+      fields[key] = input.type === "checkbox" ? Boolean(input.checked) : input.value.trim();
+    });
+    const browser = {};
+    form.querySelectorAll(".subscription-browser-input").forEach((input) => {
+      const key = input.dataset.browserKey || "";
+      if (!key) return;
+      browser[key] = input.type === "checkbox" ? Boolean(input.checked) : input.value.trim();
+    });
+    const resultEl = document.getElementById("subscription-source-test-result");
+    if (button) setButtonBusy(button, true, "测试中…");
+    try {
+      const data = await api("/api/subscriptions/providers/test", {
+        method: "POST",
+        body: { name, fields, browser },
+      });
+      if (resultEl) {
+        resultEl.textContent = data.message || (data.ok ? "连接正常" : "连接失败");
+        resultEl.className = `subscription-source-test-result ${data.ok ? "success" : "error"}`;
+        resultEl.hidden = false;
+      }
+      showToast(data.message || (data.ok ? "连接正常" : "连接失败"), data.ok ? "success" : "error");
+    } catch (error) {
+      if (error.status !== 401) {
+        if (resultEl) {
+          resultEl.textContent = error.message || "测试失败";
+          resultEl.className = "subscription-source-test-result error";
+          resultEl.hidden = false;
+        }
+        showToast(error.message || "测试失败", "error");
+      }
+    } finally {
       if (button && document.body.contains(button)) setButtonBusy(button, false);
     }
   }
@@ -5887,6 +5933,9 @@ adult:
         state.subscriptionSourceKey = actionEl.dataset.source || "";
         render();
         break;
+      case "test-subscription-source":
+        await testSubscriptionSource(actionEl);
+        break;
       case "subscription-hero-prev":
       case "subscription-hero-next": {
         const count = Math.min(6, state.subscriptionTrending?.items?.length || 0);
@@ -6243,6 +6292,31 @@ adult:
 
   document.addEventListener("change", async (event) => {
     const target = event.target;
+    if (
+      target instanceof HTMLInputElement &&
+      target.classList.contains("subscription-provider-enabled")
+    ) {
+      const card = target.closest(".subscription-provider-card");
+      const providerName = card?.dataset.providerName || "";
+      const toggle = target.closest(".subscription-provider-toggle");
+      const label = toggle?.querySelector("span:not(.switch)");
+      if (label) label.textContent = target.checked ? "已启用" : "未启用";
+      document.querySelectorAll(".subscription-source-item").forEach((item) => {
+        if ((item.dataset.source || "") !== providerName) return;
+        const dot = item.querySelector(".subscription-source-dot");
+        if (!dot) return;
+        dot.classList.toggle("on", target.checked);
+        dot.classList.toggle("off", !target.checked);
+        dot.title = target.checked ? "已启用" : "未启用";
+      });
+      if (state.subscriptionSettings?.providers) {
+        const provider = state.subscriptionSettings.providers.find(
+          (item) => item.name === providerName
+        );
+        if (provider) provider.enabled = target.checked;
+      }
+      return;
+    }
     if (target instanceof HTMLElement && target.closest("#strm-form")) {
       updateStrmExample();
       return;

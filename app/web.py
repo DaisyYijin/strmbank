@@ -612,6 +612,8 @@ class WebHandler(BaseHTTPRequestHandler):
             return allow({"GET": WebHandler._api_subscriptions_browser_status})
         if path == "/api/subscriptions/browser/download":
             return allow({"POST": WebHandler._api_subscriptions_browser_download})
+        if path == "/api/subscriptions/providers/test":
+            return allow({"POST": WebHandler._api_subscriptions_provider_test})
         if path == "/api/subscriptions/add":
             return allow({"POST": WebHandler._api_subscriptions_add})
         if path == "/api/subscriptions/remove":
@@ -1030,6 +1032,11 @@ class WebHandler(BaseHTTPRequestHandler):
         self, service, session, token, method, path, query
     ) -> None:
         self._send_json(202, service.start_subscription_browser_download())
+
+    def _api_subscriptions_provider_test(
+        self, service, session, token, method, path, query
+    ) -> None:
+        self._send_json(200, service.test_subscription_provider(self._read_json()))
 
     def _api_subscriptions_add(
         self, service, session, token, method, path, query
