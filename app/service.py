@@ -20,7 +20,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import emby, notifications, organizer, p115_auth, p115_store, p115_sync, scraper
+from . import emby, notifications, organizer, p115_auth, p115_store, p115_sync, scraper, transfer
 from .cloud import (
     SourceError,
     browse_p115_directories as browse_p115_directories_in_cloud,
@@ -169,6 +169,12 @@ class AppService:
         self._p115_qr_sessions: dict[str, dict] = {}
         self._aliyun_qr_lock = threading.Lock()
         self._aliyun_qr_sessions: dict[str, dict] = {}
+        self._link_tasks_lock = threading.Lock()
+        self._link_tasks: dict[str, dict] = {}
+        self._link_task_poll_interval = 10.0
+        self._link_task_timeout = 7200.0
+        self._post_transfer_retry_interval = 3.0
+        self._post_transfer_retry_count = 20
         self.active_library_id: int | None = None
         self.active_run_id: int | None = None
         self.stop_event = threading.Event()
@@ -1516,6 +1522,190 @@ class AppService:
             daemon=True,
         ).start()
 
+    def _link_target_path(self) -> str:
+        aliyun = self.get_aliyun_config().get("config") or {}
+        target = str(aliyun.get("target_path") or "").strip()
+        if target:
+            return target
+        organizer_config = self.get_organizer().get("config") or {}
+        source_dirs = (organizer_config.get("directories") or {}).get("source_dirs") or []
+        return str(source_dirs[0]) if source_dirs else "/影视整理/等待整理"
+
+    def _link_tasks_reply(self) -> str:
+        with self._link_tasks_lock:
+            tasks = list(self._link_tasks.values())[-10:]
+        if not tasks:
+            return "暂无转存任务。发送磁力链接、115 分享链接或阿里云盘分享链接即可创建任务。"
+        status_labels = {
+            "queued": "排队中",
+            "running": "进行中",
+            "organizing": "整理中",
+            "completed": "已完成",
+            "failed": "失败",
+        }
+        lines = ["最近转存任务："]
+        for task in reversed(tasks):
+            status = status_labels.get(str(task.get("status")), str(task.get("status") or ""))
+            message = str(task.get("message") or "")[:80]
+            lines.append(
+                f"{task.get('label', '链接')} · {status} · {message}"
+            )
+        return "\n".join(lines)
+
+    def submit_transfer_link(self, parsed: dict) -> str:
+        task_id = uuid.uuid4().hex[:12]
+        now = datetime.now(timezone.utc).isoformat()
+        task = {
+            **parsed,
+            "id": task_id,
+            "target_path": self._link_target_path(),
+            "status": "queued",
+            "message": "已收到链接，等待处理",
+            "created_at": now,
+            "updated_at": now,
+        }
+        with self._link_tasks_lock:
+            self._link_tasks[task_id] = task
+            if len(self._link_tasks) > 100:
+                for key in list(self._link_tasks)[: len(self._link_tasks) - 100]:
+                    self._link_tasks.pop(key, None)
+        self.add_log(
+            f"通知互动收到{task.get('label')}，已提交转存任务 #{task_id}",
+            "info",
+            "transfer",
+        )
+        threading.Thread(
+            target=self._process_transfer_link_task,
+            args=(task_id,),
+            name=f"strmbank-transfer-{task_id}",
+            daemon=True,
+        ).start()
+        if task.get("kind") == "115_share":
+            return (
+                f"已收到{task.get('label')}，正在转存到 115 等待整理目录。"
+                "完成后会自动整理并生成 STRM。"
+            )
+        return (
+            f"已收到{task.get('label')}，正在提交 115 云下载任务。"
+            "完成后会自动整理并生成 STRM。"
+        )
+
+    def _run_post_transfer_pipeline(self) -> dict:
+        last_result: dict = {}
+        attempts = max(1, int(self._post_transfer_retry_count))
+        for attempt in range(attempts):
+            try:
+                result = self.run_organizer(
+                    dry_run=False,
+                    context_label="转存完成后的媒体整理",
+                )
+            except ServiceError as exc:
+                if exc.code != "organizer_busy":
+                    raise
+                if attempt + 1 >= attempts:
+                    raise
+                if self._post_transfer_retry_interval > 0:
+                    time.sleep(self._post_transfer_retry_interval)
+                continue
+            last_result = result
+            last_run = result.get("last_run") or {}
+            changed = sum(
+                int(last_run.get(key) or 0)
+                for key in (
+                    "moved",
+                    "replaced",
+                    "coexisting",
+                    "existing_sha1",
+                    "existing_synced",
+                    "redundant_leftovers",
+                )
+            )
+            if changed > 0 or int(last_run.get("scanned") or 0) > 0:
+                return result
+            if attempt + 1 < attempts and self._post_transfer_retry_interval > 0:
+                time.sleep(self._post_transfer_retry_interval)
+        return last_result
+
+    def _process_transfer_link_task(self, task_id: str) -> None:
+        with self._link_tasks_lock:
+            task = dict(self._link_tasks.get(task_id) or {})
+        if not task:
+            return
+
+        def update(status: str, message: str) -> None:
+            with self._link_tasks_lock:
+                current = self._link_tasks.get(task_id)
+                if current is not None:
+                    current["status"] = status
+                    current["message"] = message
+                    current["updated_at"] = datetime.now(timezone.utc).isoformat()
+
+        label = str(task.get("label") or "链接")
+        try:
+            update("running", "正在处理转存任务")
+            cookies = self.p115_cookies()
+            if not cookies:
+                raise transfer.TransferError("请先登录 115 网盘")
+            target_path = str(task.get("target_path") or "/影视整理/等待整理")
+            kind = str(task.get("kind") or "url")
+            if kind == "115_share":
+                transfer.transfer_115_share(cookies, task, target_path)
+                update("running", "115 分享转存完成，准备整理")
+            else:
+                created = transfer.create_cloud_task(
+                    cookies,
+                    str(task.get("url") or ""),
+                    target_path,
+                    str(task.get("info_hash") or ""),
+                )
+                task["task_id"] = str(created.get("task_id") or "")
+                deadline = time.monotonic() + max(1.0, float(self._link_task_timeout))
+                while True:
+                    polled = transfer.poll_cloud_task(
+                        cookies,
+                        str(task.get("task_id") or ""),
+                        str(task.get("info_hash") or ""),
+                    )
+                    status = str(polled.get("status") or "running")
+                    if status == "completed":
+                        break
+                    if status == "failed":
+                        raise transfer.TransferError(
+                            str(polled.get("message") or "115 云下载失败")
+                        )
+                    update("running", str(polled.get("message") or "115 云下载进行中"))
+                    if time.monotonic() >= deadline:
+                        raise transfer.TransferError("等待 115 云下载完成超时")
+                    if self._link_task_poll_interval > 0:
+                        time.sleep(self._link_task_poll_interval)
+            update("organizing", "转存完成，开始整理并生成 STRM")
+            result = self._run_post_transfer_pipeline()
+            last_run = (result or {}).get("last_run") or {}
+            summary = (
+                f"扫描 {last_run.get('scanned', 0)}，"
+                f"入库 {last_run.get('moved', 0)}，"
+                f"冗余 {last_run.get('unrecognized', 0)}"
+            )
+            update("completed", f"转存完成，自动整理完成：{summary}")
+            self.add_log(
+                f"转存任务 #{task_id} 已完成：{label} → 自动整理（{summary}）",
+                "success",
+                "transfer",
+            )
+            self.notify_event(
+                "转存完成",
+                f"{label}已转入 115，并自动完成媒体整理：{summary}",
+            )
+        except Exception as exc:  # noqa: BLE001
+            message = str(exc).strip() or exc.__class__.__name__
+            update("failed", message[:300])
+            self.add_log(
+                f"转存任务 #{task_id} 失败：{label} → {message}",
+                "error",
+                "transfer",
+            )
+            self.notify_event("转存失败", f"{label}：{message}")
+
     def notification_command_reply(self, text: str) -> str:
         command = str(text or "").strip()
         lowered = command.lower()
@@ -1528,7 +1718,10 @@ class AppService:
                 "帮助 - 查看指令\n"
                 "状态 - 查看 115 登录、媒体库与同步状态\n"
                 "同步 - 立即执行增量同步\n"
-                "全量同步 - 立即执行全量同步"
+                "全量同步 - 立即执行全量同步\n"
+                "任务 - 查看最近转存任务\n"
+                "直接发送磁力链接、115 分享链接、阿里云盘分享链接或其他 HTTP/HTTPS/ed2k 链接，"
+                "会自动转存或云下载，完成后自动整理并生成 STRM"
             )
         if lowered in {"状态", "status", "/status"}:
             with self.db() as conn:
@@ -1560,6 +1753,11 @@ class AppService:
             except ServiceError as exc:
                 return f"全量同步未启动：{exc.message}"
             return "已开始全量同步。"
+        if lowered in {"任务", "转存任务", "tasks", "/tasks"}:
+            return self._link_tasks_reply()
+        parsed_link = transfer.parse_transfer_message(command)
+        if parsed_link:
+            return self.submit_transfer_link(parsed_link)
         return "未识别的指令，请发送「帮助」查看可用指令。"
 
     def _send_wecom_reply(self, config: dict, user: str, text: str) -> None:
