@@ -717,6 +717,106 @@ def list_p115_entries(library: dict) -> list[dict]:
     return sorted(entries, key=lambda item: item["path"])
 
 
+def _p115_web_is_dir(attr: dict) -> bool:
+    if "fc" in attr:
+        try:
+            return int(attr["fc"]) == 0
+        except (TypeError, ValueError):
+            return False
+    if "sha" in attr or "sha1" in attr:
+        return not (attr.get("sha") or attr.get("sha1"))
+    if "cid" in attr:
+        return "fid" not in attr
+    return not ("s" in attr or "fs" in attr)
+
+
+def _p115_web_name(attr: dict) -> str:
+    return str(attr.get("n") or attr.get("fn") or attr.get("file_name") or "").strip()
+
+
+def _p115_resolve_cid_web(client, path: str) -> int:
+    normalized = normalize_source_path(path)
+    if normalized == "/":
+        return 0
+    current = 0
+    parts: list[str] = []
+    for part in [item for item in normalized.split("/") if item]:
+        base_path = "/" + "/".join(parts) if parts else "/"
+        children = _list_p115_child_dirs(client, current, base_path)
+        match = next((item for item in children if item["name"] == part), None)
+        if not match or not match.get("cid"):
+            raise SourceError(f"115 目录不存在或当前 Cookies 无权访问：{normalized}")
+        current = int(match["cid"])
+        parts.append(part)
+    return current
+
+
+def list_p115_entries_webapi(cookies: str, source_path: str) -> list[dict]:
+    cookies = str(cookies or "").strip()
+    if not cookies:
+        raise SourceError("请先在左侧「账号登陆」中扫码登录 115 账号")
+    client = _new_p115_client(cookies)
+    root_cid = _p115_resolve_cid_web(client, source_path)
+    entries: list[dict] = []
+    stack: list[tuple[int, str]] = [(root_cid, "")]
+    visited: set[int] = set()
+    while stack:
+        cid, relative_dir = stack.pop()
+        if cid in visited:
+            continue
+        visited.add(cid)
+        offset = 0
+        for _page in range(100):
+            payload = {
+                "cid": str(cid),
+                "cur": 1,
+                "show_dir": 1,
+                "limit": 1150,
+                "offset": offset,
+                "asc": 1,
+                "fc_mix": 1,
+                "o": "user_ptime",
+            }
+            response = _p115_fetch_dir_page(client, payload)
+            data = response.get("data") or []
+            for attr in data:
+                if not isinstance(attr, dict):
+                    continue
+                name = _p115_web_name(attr)
+                if not name:
+                    continue
+                child_rel = posixpath.join(relative_dir, name) if relative_dir else name
+                if _p115_web_is_dir(attr):
+                    raw_cid = attr.get("cid") or attr.get("id") or attr.get("file_id")
+                    try:
+                        child_cid = int(raw_cid)
+                    except (TypeError, ValueError):
+                        continue
+                    stack.append((child_cid, child_rel))
+                    continue
+                file_id = str(attr.get("fid") or attr.get("id") or attr.get("file_id") or "")
+                pickcode = str(attr.get("pc") or attr.get("pickcode") or attr.get("pick_code") or "")
+                if not file_id or not pickcode:
+                    continue
+                entries.append(
+                    {
+                        "path": child_rel,
+                        "pickcode": pickcode,
+                        "file_id": file_id,
+                        "sha1": str(attr.get("sha") or attr.get("sha1") or ""),
+                        "size": int(attr.get("s") or attr.get("fs") or 0),
+                    }
+                )
+            try:
+                count = int(response.get("count") or 0)
+            except (TypeError, ValueError):
+                count = 0
+            offset += len(data)
+            if not data or (count > 0 and offset >= count):
+                break
+    return sorted(entries, key=lambda item: item["path"])
+
+
 def resolve_p115_download_url(library: dict, pickcode: str, user_agent: str = "") -> str:
     cookies = str(library.get("source_password") or "").strip()
     if not cookies:

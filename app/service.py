@@ -23,6 +23,7 @@ from .cloud import (
     SourceError,
     browse_p115_directories as browse_p115_directories_in_cloud,
     list_p115_entries,
+    list_p115_entries_webapi,
     list_source_entries,
     normalize_source_path,
     validate_source_settings,
@@ -3154,14 +3155,27 @@ class AppService:
                     "sync",
                 )
                 try:
-                    files = list_p115_entries(
-                        {
-                            "source_password": cookies,
-                            "source_path": config["source_path"],
-                        }
+                    files = list_p115_entries_webapi(
+                        cookies, config["source_path"]
                     )
                 except SourceError as exc:
-                    raise ServiceError(str(exc), 502, "sync_scan_failed") from exc
+                    logger.warning(
+                        "115 目录网页接口扫描失败，尝试原扫描接口：%s",
+                        exc,
+                    )
+                    try:
+                        files = list_p115_entries(
+                            {
+                                "source_password": cookies,
+                                "source_path": config["source_path"],
+                            }
+                        )
+                    except SourceError as fallback_exc:
+                        raise ServiceError(
+                            f"115 目录扫描失败：{exc}；备用接口：{fallback_exc}",
+                            502,
+                            "sync_scan_failed",
+                        ) from fallback_exc
                 scan_time = int(time.time())
                 scan_entries = [
                     {

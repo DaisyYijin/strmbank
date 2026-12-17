@@ -121,7 +121,7 @@ class P115ServiceSyncTests(unittest.TestCase):
         ]
         with (
             patch("app.p115_sync.open_source", return_value=full_source),
-            patch("app.service.list_p115_entries", return_value=full_entries),
+            patch("app.service.list_p115_entries_webapi", return_value=full_entries),
         ):
             run_id = self.service.start_sync("full")
             run = self.wait_run(run_id)
