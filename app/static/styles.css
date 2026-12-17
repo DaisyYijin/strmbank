@@ -6053,3 +6053,14 @@ html[data-theme="light"] .tag-chip {
   .account-tabs { grid-template-columns: 1fr 1fr; gap: 8px; }
   .account-tabs .settings-tab { padding: 12px 10px; }
 }
+/* 115 account + inline check-in + equal-height capacity card */
+.p115-grid { align-items: stretch; }
+.p115-grid > .p115-card { height: 100%; }
+.p115-checkin-inline { display: flex; flex-direction: column; gap: 14px; padding-top: 18px; border-top: 1px solid var(--line); min-width: 0; }
+.p115-checkin-inline-head { margin: 0; align-items: center; }
+.p115-checkin-inline-head .card-title h2 { font-size: 18px; }
+.p115-checkin-inline .toggle-group { margin: 0; }
+.p115-checkin-inline .form-actions { margin-top: 2px; }
+@media (max-width: 760px) {
+  .p115-grid { grid-template-columns: 1fr; }
+}

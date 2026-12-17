@@ -3679,8 +3679,8 @@ adult:
     };
     const lastStatus = statusLabels[config.last_status] || "尚未签到";
     const lastTime = config.last_run_at ? formatDateTime(config.last_run_at) : "—";
-    return `<section class="panel p115-card p115-checkin-card">
-      <div class="card-title-row">
+    return `<div class="p115-checkin-inline">
+      <div class="card-title-row p115-checkin-inline-head">
         <div class="card-title">
           <span class="card-title-icon">${icon("check", 19)}</span>
           <div><h2>115 每日签到</h2><p>设置每天自动签到时间，也可以随时手动签到</p></div>
@@ -3714,7 +3714,7 @@ adult:
           <button class="btn btn-primary" type="submit">${icon("save", 16)}保存签到设置</button>
         </div>
       </form>
-    </section>`;
+    </div>`;
   }
 
   function p115ProfileCardsHtml(account) {
@@ -3750,7 +3750,7 @@ adult:
         <div><span>会员到期</span><strong>${esc(expireText)}</strong></div>
         <div><span>登录设备</span><strong>${esc(account.device_label || account.app || "—")}</strong></div>
       </div>
-      <div class="inline-note spaced">${icon("info", 15)}<span>所有 115 同步任务会自动使用当前账号扫描与换链，不需要再单独粘贴 Cookies。需要切换账号时，退出后重新扫码即可。</span></div>
+      ${p115CheckinCardHtml()}
     </section>`;
     const capacityCard = `<section class="panel p115-card">
       <div class="card-title-row">
@@ -3771,7 +3771,7 @@ adult:
       </div>
       ${capacity.total ? "" : `<p class="help">容量数据尚未获取，点击「刷新信息」后重试。</p>`}
     </section>`;
-    return `${profile}${p115CheckinCardHtml()}${capacityCard}`;
+    return `${profile}${capacityCard}`;
   }
 
   function aliyunConfigViewHtml() {
