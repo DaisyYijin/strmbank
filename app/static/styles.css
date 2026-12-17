@@ -5903,3 +5903,36 @@ html[data-theme="light"] .tag-chip {
   }
 
 }
+
+/* navigation groups, subscriptions and Aliyun transfer */
+.nav { display: flex; flex-direction: column; gap: 4px; }
+.nav-group { display: flex; flex-direction: column; gap: 4px; }
+.nav-group + .nav-group { margin-top: 14px; }
+.nav .nav-label { margin: 10px 12px 4px; padding: 0; color: var(--subtle); font-size: 11px; font-weight: 700; letter-spacing: .08em; }
+.account-page { display: flex; flex-direction: column; gap: 16px; }
+.account-tabs { margin-bottom: 0; }
+.aliyun-grid { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(280px, .85fr); gap: 16px; align-items: start; }
+.subscription-search-row { display: flex; gap: 12px; align-items: end; }
+.subscription-query-field { flex: 1; min-width: 0; }
+.subscription-type-field { width: 140px; flex: 0 0 140px; }
+.subscription-search-button { height: 42px; margin-bottom: 1px; }
+.subscription-result-head { display: flex; align-items: baseline; gap: 10px; margin-top: 2px; }
+.subscription-result-head strong { font-size: 14px; color: var(--text); }
+.subscription-result-head span { color: var(--muted); font-size: 12px; }
+.subscription-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 12px; }
+.subscription-card { display: flex; gap: 12px; min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel-2); }
+.subscription-poster { flex: 0 0 72px; width: 72px; height: 108px; object-fit: cover; border-radius: 9px; background: var(--panel-3); }
+.subscription-poster-empty { display: flex; align-items: center; justify-content: center; color: var(--muted); }
+.subscription-card-main { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 5px; }
+.subscription-card-main h3 { margin: 0; color: var(--text); font-size: 15px; line-height: 1.4; overflow-wrap: anywhere; }
+.subscription-original { margin: 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.subscription-overview { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.subscription-card-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; padding-top: 4px; }
+.subscription-card-subscribed { border-color: rgba(37, 99, 201, .25); }
+@media (max-width: 920px) {
+  .aliyun-grid { grid-template-columns: 1fr; }
+  .subscription-search-row { flex-wrap: wrap; }
+  .subscription-query-field { flex-basis: 100%; }
+  .subscription-type-field { flex: 1; width: auto; }
+  .subscription-search-button { flex: 0 0 auto; }
+}

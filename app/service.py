@@ -1762,6 +1762,292 @@ class AppService:
             raise ServiceError("YAML 内容过长", 413, "yaml_too_large")
         return organizer.analyze_organizer_yaml(kind, text)
 
+    def _tmdb_subscription_search(
+        self,
+        payload: object,
+    ) -> dict:
+        if not isinstance(payload, dict):
+            raise ServiceError("订阅搜索参数格式有误", 400, "invalid_subscription_search")
+        query = str(payload.get("query") or "").strip()
+        media_type = str(payload.get("media_type") or "movie").strip().lower()
+        if media_type not in {"movie", "tv"}:
+            raise ServiceError("订阅类型只支持 movie 或 tv", 400, "invalid_subscription_type")
+        if not query:
+            return {"results": [], "query": "", "media_type": media_type}
+        settings = self.get_settings()
+        if not str(settings.get("tmdb_api_key") or "").strip():
+            raise ServiceError(
+                "请先在核心设置中填写 TMDB API Key",
+                400,
+                "tmdb_not_configured",
+            )
+        language = str(settings.get("tmdb_language") or "zh-CN")
+        proxy = str(settings.get("project_proxy") or "")
+        try:
+            data = organizer._tmdb_request(
+                f"/search/{media_type}",
+                {
+                    "query": query,
+                    "language": language,
+                    "include_adult": "false",
+                    "page": 1,
+                },
+                settings,
+                proxy,
+            )
+        except organizer.OrganizerError as exc:
+            raise ServiceError(
+                f"TMDB 搜索失败：{exc}",
+                502,
+                "tmdb_search_failed",
+            ) from exc
+        image_base = str(
+            settings.get("tmdb_image_url") or "https://image.tmdb.org"
+        ).rstrip("/")
+        results: list[dict] = []
+        for item in (data.get("results") or [])[:20]:
+            if not isinstance(item, dict) or not item.get("id"):
+                continue
+            title = str(
+                item.get("title" if media_type == "movie" else "name")
+                or item.get("original_title" if media_type == "movie" else "original_name")
+                or ""
+            ).strip()
+            original_title = str(
+                item.get("original_title" if media_type == "movie" else "original_name")
+                or ""
+            ).strip()
+            date_text = str(
+                item.get("release_date" if media_type == "movie" else "first_air_date")
+                or ""
+            )
+            poster_path = str(item.get("poster_path") or "").strip()
+            results.append(
+                {
+                    "id": f"{media_type}-{item['id']}",
+                    "tmdb_id": str(item["id"]),
+                    "media_type": media_type,
+                    "title": title,
+                    "original_title": original_title,
+                    "year": date_text[:4] if date_text[:4].isdigit() else "",
+                    "overview": str(item.get("overview") or "").strip(),
+                    "poster_url": (
+                        f"{image_base}/t/p/w342{poster_path}"
+                        if poster_path.startswith("/")
+                        else poster_path
+                    ),
+                }
+            )
+        return {"results": results, "query": query, "media_type": media_type}
+
+    def get_subscriptions(self) -> dict:
+        with self.db() as conn:
+            raw = _meta(conn).get("media_subscriptions", "[]")
+        try:
+            stored = json.loads(raw)
+        except (TypeError, json.JSONDecodeError):
+            stored = []
+        items: list[dict] = []
+        if isinstance(stored, list):
+            for item in stored:
+                if not isinstance(item, dict):
+                    continue
+                tmdb_id = str(item.get("tmdb_id") or "").strip()
+                media_type = str(item.get("media_type") or "movie").strip().lower()
+                title = str(item.get("title") or "").strip()
+                if not tmdb_id or media_type not in {"movie", "tv"} or not title:
+                    continue
+                items.append(
+                    {
+                        "id": f"{media_type}-{tmdb_id}",
+                        "tmdb_id": tmdb_id,
+                        "media_type": media_type,
+                        "title": title,
+                        "original_title": str(item.get("original_title") or "").strip(),
+                        "year": str(item.get("year") or "").strip(),
+                        "overview": str(item.get("overview") or "").strip(),
+                        "poster_url": str(item.get("poster_url") or "").strip(),
+                        "subscribed_at": str(item.get("subscribed_at") or "").strip(),
+                    }
+                )
+        settings = self.get_settings()
+        return {
+            "items": items,
+            "total": len(items),
+            "tmdb_configured": bool(str(settings.get("tmdb_api_key") or "").strip()),
+        }
+
+    def add_subscription(self, payload: object) -> dict:
+        if not isinstance(payload, dict):
+            raise ServiceError("订阅参数格式有误", 400, "invalid_subscription")
+        tmdb_id = str(payload.get("tmdb_id") or "").strip()
+        media_type = str(payload.get("media_type") or "movie").strip().lower()
+        title = str(payload.get("title") or "").strip()
+        if not tmdb_id.isdigit() or media_type not in {"movie", "tv"} or not title:
+            raise ServiceError("请从 TMDB 搜索结果选择影视后订阅", 400, "invalid_subscription")
+        subscription_id = f"{media_type}-{tmdb_id}"
+        with self.db() as conn:
+            meta = _meta(conn)
+            try:
+                existing = json.loads(meta.get("media_subscriptions", "[]"))
+            except (TypeError, json.JSONDecodeError):
+                existing = []
+            items = existing if isinstance(existing, list) else []
+            already = any(
+                str(item.get("tmdb_id") or "") == tmdb_id
+                and str(item.get("media_type") or "movie").lower() == media_type
+                for item in items
+                if isinstance(item, dict)
+            )
+            if not already:
+                items.append(
+                    {
+                        "id": subscription_id,
+                        "tmdb_id": tmdb_id,
+                        "media_type": media_type,
+                        "title": title,
+                        "original_title": str(payload.get("original_title") or "").strip(),
+                        "year": str(payload.get("year") or "").strip(),
+                        "overview": str(payload.get("overview") or "").strip(),
+                        "poster_url": str(payload.get("poster_url") or "").strip(),
+                        "subscribed_at": datetime.now(timezone.utc).isoformat(),
+                    }
+                )
+                _set_meta(
+                    conn,
+                    "media_subscriptions",
+                    json.dumps(items, ensure_ascii=False),
+                )
+        result = self.get_subscriptions()
+        result["already_subscribed"] = already
+        result["subscription_id"] = subscription_id
+        return result
+
+    def remove_subscription(self, payload: object) -> dict:
+        if not isinstance(payload, dict):
+            raise ServiceError("订阅参数格式有误", 400, "invalid_subscription")
+        subscription_id = str(payload.get("id") or "").strip()
+        tmdb_id = str(payload.get("tmdb_id") or "").strip()
+        media_type = str(payload.get("media_type") or "").strip().lower()
+        with self.db() as conn:
+            meta = _meta(conn)
+            try:
+                existing = json.loads(meta.get("media_subscriptions", "[]"))
+            except (TypeError, json.JSONDecodeError):
+                existing = []
+            items = existing if isinstance(existing, list) else []
+            kept = []
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                item_id = str(item.get("id") or "")
+                item_tmdb = str(item.get("tmdb_id") or "")
+                item_type = str(item.get("media_type") or "movie").lower()
+                is_target = bool(
+                    (subscription_id and item_id == subscription_id)
+                    or (
+                        not subscription_id
+                        and tmdb_id
+                        and item_tmdb == tmdb_id
+                        and (not media_type or item_type == media_type)
+                    )
+                )
+                if not is_target:
+                    kept.append(item)
+            _set_meta(
+                conn,
+                "media_subscriptions",
+                json.dumps(kept, ensure_ascii=False),
+            )
+        return self.get_subscriptions()
+
+    @staticmethod
+    def _aliyun_default_config() -> dict:
+        return {
+            "enabled": False,
+            "refresh_token": "",
+            "default_folder": "",
+            "target_path": "/影视整理/等待整理",
+            "auto_transfer": False,
+        }
+
+    def get_aliyun_config(self) -> dict:
+        with self.db() as conn:
+            raw = _meta(conn).get("aliyun_transfer_config", "")
+        stored: dict = {}
+        if raw:
+            try:
+                parsed = json.loads(raw)
+                if isinstance(parsed, dict):
+                    stored = parsed
+            except json.JSONDecodeError:
+                stored = {}
+        config = self._aliyun_default_config()
+        for key in ("enabled", "default_folder", "target_path", "auto_transfer"):
+            if key in stored:
+                config[key] = stored[key]
+        config["refresh_token"] = str(stored.get("refresh_token") or "")
+        return {
+            "config": {
+                "enabled": bool(config.get("enabled")),
+                "refresh_token_set": bool(config.get("refresh_token")),
+                "default_folder": str(config.get("default_folder") or ""),
+                "target_path": str(config.get("target_path") or ""),
+                "auto_transfer": bool(config.get("auto_transfer")),
+                "updated_at": str(stored.get("updated_at") or ""),
+            },
+            "configured": bool(
+                config.get("refresh_token")
+                and config.get("default_folder")
+                and config.get("target_path")
+            ),
+        }
+
+    def update_aliyun_config(self, payload: object) -> dict:
+        if not isinstance(payload, dict):
+            raise ServiceError("阿里云盘配置格式有误", 400, "invalid_aliyun_config")
+        with self.db() as conn:
+            meta = _meta(conn)
+            try:
+                stored = json.loads(meta.get("aliyun_transfer_config", "{}"))
+            except (TypeError, json.JSONDecodeError):
+                stored = {}
+            config = self._aliyun_default_config()
+            if isinstance(stored, dict):
+                config.update(
+                    {
+                        key: stored[key]
+                        for key in config
+                        if key in stored
+                    }
+                )
+            if "enabled" in payload:
+                config["enabled"] = bool(payload.get("enabled"))
+            if "auto_transfer" in payload:
+                config["auto_transfer"] = bool(payload.get("auto_transfer"))
+            if "default_folder" in payload:
+                config["default_folder"] = str(payload.get("default_folder") or "").strip()
+            if "target_path" in payload:
+                target_path = str(payload.get("target_path") or "").strip()
+                if target_path and not target_path.startswith("/"):
+                    raise ServiceError(
+                        "115 转存目标路径需要以 / 开头",
+                        400,
+                        "invalid_aliyun_target",
+                    )
+                config["target_path"] = target_path
+            if payload.get("clear_refresh_token"):
+                config["refresh_token"] = ""
+            elif str(payload.get("refresh_token") or "").strip():
+                config["refresh_token"] = str(payload.get("refresh_token") or "").strip()
+            config["updated_at"] = datetime.now(timezone.utc).isoformat()
+            _set_meta(
+                conn,
+                "aliyun_transfer_config",
+                json.dumps(config, ensure_ascii=False),
+            )
+        return self.get_aliyun_config()
+
     def test_organizer_ai(self, payload: object) -> dict:
         if not isinstance(payload, dict):
             raise ServiceError("AI 配置格式有误")

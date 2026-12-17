@@ -591,6 +591,21 @@ class WebHandler(BaseHTTPRequestHandler):
             return allow({"POST": WebHandler._api_organizer_ai_test})
         if path == "/api/organizer/yaml/check":
             return allow({"POST": WebHandler._api_organizer_yaml_check})
+        if path == "/api/subscriptions":
+            return allow({"GET": WebHandler._api_subscriptions_get})
+        if path == "/api/subscriptions/search":
+            return allow({"POST": WebHandler._api_subscriptions_search})
+        if path == "/api/subscriptions/add":
+            return allow({"POST": WebHandler._api_subscriptions_add})
+        if path == "/api/subscriptions/remove":
+            return allow({"POST": WebHandler._api_subscriptions_remove})
+        if path == "/api/aliyun/config":
+            return allow(
+                {
+                    "GET": WebHandler._api_aliyun_config_get,
+                    "POST": WebHandler._api_aliyun_config_update,
+                }
+            )
         if path == "/api/organizer/directories/create":
             return allow({"POST": WebHandler._api_organizer_create_dirs})
         if path == "/api/organizer/run":
@@ -918,6 +933,36 @@ class WebHandler(BaseHTTPRequestHandler):
         self, service, session, token, method, path, query
     ) -> None:
         self._send_json(200, service.analyze_organizer_yaml(self._read_json()))
+
+    def _api_subscriptions_get(
+        self, service, session, token, method, path, query
+    ) -> None:
+        self._send_json(200, service.get_subscriptions())
+
+    def _api_subscriptions_search(
+        self, service, session, token, method, path, query
+    ) -> None:
+        self._send_json(200, service._tmdb_subscription_search(self._read_json()))
+
+    def _api_subscriptions_add(
+        self, service, session, token, method, path, query
+    ) -> None:
+        self._send_json(200, service.add_subscription(self._read_json()))
+
+    def _api_subscriptions_remove(
+        self, service, session, token, method, path, query
+    ) -> None:
+        self._send_json(200, service.remove_subscription(self._read_json()))
+
+    def _api_aliyun_config_get(
+        self, service, session, token, method, path, query
+    ) -> None:
+        self._send_json(200, service.get_aliyun_config())
+
+    def _api_aliyun_config_update(
+        self, service, session, token, method, path, query
+    ) -> None:
+        self._send_json(200, service.update_aliyun_config(self._read_json()))
 
     def _api_organizer_run(
         self, service, session, token, method, path, query

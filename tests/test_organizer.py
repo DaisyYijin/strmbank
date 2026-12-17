@@ -3,6 +3,7 @@ from __future__ import annotations
 import tempfile
 import unittest
 import posixpath
+import json
 from pathlib import Path
 from unittest.mock import patch
 
@@ -1494,6 +1495,94 @@ class OrganizerServiceTests(unittest.TestCase):
             run_cloud.call_args.kwargs["library_root"], "/我的影视库"
         )
         self.assertEqual(run_cloud.call_args.kwargs["cookies"], "cookie")
+
+
+    def test_subscription_add_deduplicates_and_removes(self) -> None:
+        self.assertEqual(self.service.get_subscriptions()["total"], 0)
+        payload = {
+            "tmdb_id": "1713529",
+            "media_type": "movie",
+            "title": "想你了",
+            "original_title": "想你了",
+            "year": "2026",
+            "overview": "测试简介",
+            "poster_url": "https://image.tmdb.org/t/p/w342/test.jpg",
+        }
+        added = self.service.add_subscription(payload)
+        self.assertEqual(added["total"], 1)
+        self.assertFalse(added["already_subscribed"])
+        self.assertEqual(added["items"][0]["title"], "想你了")
+        again = self.service.add_subscription(payload)
+        self.assertTrue(again["already_subscribed"])
+        self.assertEqual(again["total"], 1)
+        removed = self.service.remove_subscription({"id": "movie-1713529"})
+        self.assertEqual(removed["total"], 0)
+
+    def test_subscription_tmdb_search_normalizes_results(self) -> None:
+        class FakeSettings(dict):
+            def get(self, key, default=None):
+                if key == "tmdb_api_key":
+                    return "key"
+                return super().get(key, default)
+
+        fake_response = {
+            "results": [
+                {
+                    "id": 1713529,
+                    "title": "想你了",
+                    "original_title": "想你了",
+                    "release_date": "2026-07-17",
+                    "overview": "国产电影",
+                    "poster_path": "/poster.jpg",
+                }
+            ]
+        }
+        with (
+            patch.object(
+                self.service,
+                "get_settings",
+                return_value=FakeSettings(
+                    tmdb_image_url="https://image.tmdb.org",
+                    tmdb_language="zh-CN",
+                ),
+            ),
+            patch.object(
+                organizer, "_tmdb_request", return_value=fake_response
+            ) as request,
+        ):
+            result = self.service._tmdb_subscription_search(
+                {"query": "想你了", "media_type": "movie"}
+            )
+        self.assertEqual(result["results"][0]["tmdb_id"], "1713529")
+        self.assertEqual(result["results"][0]["year"], "2026")
+        self.assertEqual(
+            result["results"][0]["poster_url"],
+            "https://image.tmdb.org/t/p/w342/poster.jpg",
+        )
+        self.assertEqual(request.call_args.args[0], "/search/movie")
+
+    def test_aliyun_transfer_config_preserves_saved_token(self) -> None:
+        initial = self.service.get_aliyun_config()
+        self.assertFalse(initial["configured"])
+        saved = self.service.update_aliyun_config(
+            {
+                "enabled": True,
+                "refresh_token": "secret-token",
+                "default_folder": "/影视资源",
+                "target_path": "/影视整理/等待整理",
+                "auto_transfer": True,
+            }
+        )
+        self.assertTrue(saved["configured"])
+        self.assertTrue(saved["config"]["refresh_token_set"])
+        self.assertNotIn("secret-token", json.dumps(saved, ensure_ascii=False))
+        updated = self.service.update_aliyun_config(
+            {"enabled": False, "default_folder": "/新目录"}
+        )
+        self.assertTrue(updated["config"]["refresh_token_set"])
+        self.assertEqual(updated["config"]["default_folder"], "/新目录")
+        cleared = self.service.update_aliyun_config({"clear_refresh_token": True})
+        self.assertFalse(cleared["config"]["refresh_token_set"])
 
 
 class FakeP115OrganizerBackend:

@@ -7,12 +7,13 @@
 
   const VIEW_META = {
     dashboard: { title: "概览", subtitle: "全量同步、增量同步与 STRM 生成情况" },
+    subscriptions: { title: "影视订阅", subtitle: "通过 TMDB 订阅想看的电影与剧集" },
     sync: { title: "媒体同步", subtitle: "依托 115 生活日志同步媒体并生成 STRM" },
-    p115: { title: "账号登陆", subtitle: "扫码登录 115 网盘，查看会员与存储容量" },
+    p115: { title: "账号登陆", subtitle: "115 网盘登录与阿里云盘转存下载配置" },
     organizer: { title: "媒体整理", subtitle: "整理目录、重命名、二级分类、洗版策略与 AI 增强" },
     scraper: { title: "影视刮削", subtitle: "项目直接匹配 TMDB，生成 NFO 与海报、背景图" },
   notifications: { title: "消息通知", subtitle: "Telegram、企业微信、QQ 与 Emby 通知" },
-    settings: { title: "设置", subtitle: "TMDB、项目代理、STRM 域名与管理员安全" },
+    settings: { title: "核心设置", subtitle: "TMDB、项目代理、STRM 域名与管理员安全" },
     logs: { title: "日志", subtitle: "媒体整理、同步、生成和接口处理记录" },
   };
 
@@ -108,6 +109,14 @@
     p115QrTimer: null,
     p115QrPolling: false,
     p115LoggedIn: false,
+    accountTab: "p115",
+    aliyun: null,
+    subscriptions: null,
+    subscriptionMediaType: "movie",
+    subscriptionQuery: "",
+    subscriptionResults: [],
+    subscriptionSearched: false,
+    subscriptionSearching: false,
     modal: null,
     lastFocus: null,
     watchedRuns: new Set(),
@@ -614,19 +623,36 @@
   // ------------------------------------------------------------------ app shell
 
   function navHtml() {
-    const items = [
-      ["dashboard", "dashboard", "概览"],
-      ["organizer", "folder", "媒体整理"],
-      ["scraper", "sparkles", "影视刮削"],
-      ["sync", "refresh", "媒体同步"],
-      ["p115", "user", "账号登陆"],
-      ["notifications", "bell", "消息通知"],
-      ["settings", "sliders", "设置"],
+    const groups = [
+      {
+        label: "工作台",
+        items: [
+          ["dashboard", "dashboard", "概览"],
+          ["subscriptions", "sparkles", "影视订阅"],
+          ["p115", "user", "账号登陆"],
+          ["sync", "refresh", "媒体同步"],
+          ["organizer", "folder", "媒体整理"],
+          ["scraper", "film", "影视刮削"],
+          ["notifications", "bell", "消息通知"],
+          ["settings", "sliders", "核心设置"],
+        ],
+      },
+      {
+        label: "扩展功能",
+        items: [["logs", "clock", "项目日志"]],
+      },
     ];
-    return items
+    return groups
       .map(
-        ([view, iconName, label]) =>
-          `<a href="#/${view}" class="nav-item ${state.view === view ? "active" : ""}" ${state.view === view ? 'aria-current="page"' : ""}>${icon(iconName, 18)}<span>${label}</span></a>`
+        (group) => `<div class="nav-group">
+          <div class="nav-label">${esc(group.label)}</div>
+          ${group.items
+            .map(
+              ([view, iconName, label]) =>
+                `<a href="#/${view}" class="nav-item ${state.view === view ? "active" : ""}" ${state.view === view ? 'aria-current="page"' : ""}>${icon(iconName, 18)}<span>${label}</span></a>`
+            )
+            .join("")}
+        </div>`
       )
       .join("");
   }
@@ -664,13 +690,8 @@
           ${logoMark("")}
           <div class="brand-text"><strong>Strmbank</strong><small>${esc(siteName())} · STRM 工坊</small></div>
         </a>
-        <div class="nav-label">工作台</div>
         <nav class="nav" aria-label="主导航">${navHtml()}</nav>
         <div class="sidebar-spacer"></div>
-        <div class="runtime-card">
-          <div class="runtime-row"><span class="pulse-dot"></span><span>生成引擎在线</span></div>
-          <div class="runtime-ports"><span>后台 <b>${state.settings?.web_port || 6060}</b></span><span>网关 <b>${state.settings?.gateway_port || 6086}</b></span></div>
-        </div>
         <div class="user-row">
           <div class="avatar" aria-hidden="true">${esc(initial)}</div>
           <div class="user-meta"><strong>${esc(username)}</strong><span>管理员</span></div>
@@ -691,6 +712,7 @@
     if (state.loadingView) return loadingPanelHtml("正在加载…");
     if (state.loadError) return errorPanelHtml(state.loadError);
     if (state.view === "sync") return syncViewHtml();
+    if (state.view === "subscriptions") return subscriptionsViewHtml();
     if (state.view === "p115") return p115ViewHtml();
     if (state.view === "organizer") return organizerViewHtml();
     if (state.view === "scraper") return scraperViewHtml();
@@ -794,6 +816,173 @@
           </div>
         </section>
       </div>`;
+  }
+
+  // ------------------------------------------------------------------ subscriptions
+
+  function subscriptionsViewHtml() {
+    const data = state.subscriptions;
+    if (!data) return loadingPanelHtml("正在读取影视订阅…");
+    const items = Array.isArray(data.items) ? data.items : [];
+    const subscribedKeys = new Set(items.map((item) => `${item.media_type}-${item.tmdb_id}`));
+    const searchType = state.subscriptionMediaType === "tv" ? "tv" : "movie";
+    const results = Array.isArray(state.subscriptionResults) ? state.subscriptionResults : [];
+    const resultsHtml = results.length
+      ? `<div class="subscription-result-head"><strong>TMDB 搜索结果</strong><span>${results.length} 条</span></div>
+        <div class="subscription-grid">${results
+          .map((item, index) => {
+            const added = subscribedKeys.has(`${item.media_type}-${item.tmdb_id}`);
+            return `<article class="subscription-card">
+              ${item.poster_url ? `<img class="subscription-poster" src="${esc(item.poster_url)}" alt="${esc(item.title)}" loading="lazy">` : `<div class="subscription-poster subscription-poster-empty">${icon("film", 26)}</div>`}
+              <div class="subscription-card-main">
+                <span class="eyebrow">${item.media_type === "tv" ? "剧集" : "电影"}${item.year ? ` · ${esc(item.year)}` : ""}</span>
+                <h3>${esc(item.title || "")}</h3>
+                ${item.original_title && item.original_title !== item.title ? `<p class="subscription-original">${esc(item.original_title)}</p>` : ""}
+                <p class="subscription-overview">${esc(item.overview || "TMDB 暂无简介")}</p>
+                <div class="subscription-card-actions">
+                  <span class="badge badge-muted">TMDB ${esc(item.tmdb_id)}</span>
+                  <button class="btn ${added ? "btn-secondary" : "btn-primary"} btn-sm" type="button" data-action="add-subscription" data-index="${index}" ${added ? "disabled" : ""}>${added ? "已订阅" : "订阅"}</button>
+                </div>
+              </div>
+            </article>`;
+          })
+          .join("")}</div>`
+      : state.subscriptionSearched
+        ? `<div class="empty-state compact"><span class="empty-icon">${icon("search", 22)}</span><h3>没有找到匹配的影视</h3><p>可以换一个片名或切换电影、剧集后再搜索。</p></div>`
+        : "";
+    return `<section class="panel settings-card settings-card-wide subscription-search-panel">
+      <div class="card-title-row">
+        <div class="card-title">
+          <span class="card-title-icon">${icon("sparkles", 19)}</span>
+          <div><h2>通过 TMDB 搜索订阅</h2><p>搜索电影或剧集并加入订阅列表，后续可统一跟踪想看的影视。</p></div>
+        </div>
+      </div>
+      <form id="subscription-search-form" class="form-stack" novalidate>
+        <div class="subscription-search-row">
+          <div class="field subscription-query-field">
+            <label for="subscription-query">影视名称</label>
+            <input id="subscription-query" name="query" type="search" value="${esc(state.subscriptionQuery || "")}" placeholder="输入电影或剧集名称" autocomplete="off">
+          </div>
+          <div class="field subscription-type-field">
+            <label for="subscription-media-type">类型</label>
+            <select id="subscription-media-type" name="media_type">
+              <option value="movie" ${searchType === "movie" ? "selected" : ""}>电影</option>
+              <option value="tv" ${searchType === "tv" ? "selected" : ""}>剧集</option>
+            </select>
+          </div>
+          <button class="btn btn-primary subscription-search-button" type="submit">${icon("search", 16)}搜索</button>
+        </div>
+        <div class="form-error" id="subscription-search-error" role="alert" hidden></div>
+      </form>
+      ${data.tmdb_configured === false ? `<div class="inline-note">${icon("info", 15)}<span>还没有配置 TMDB API Key，请先到「核心设置 → TMDB」填写。</span></div>` : ""}
+      ${resultsHtml}
+    </section>
+    <section class="panel settings-card settings-card-wide subscription-list-panel">
+      <div class="card-title-row">
+        <div class="card-title">
+          <span class="card-title-icon">${icon("film", 19)}</span>
+          <div><h2>我的订阅</h2><p>共 ${items.length} 部影视</p></div>
+        </div>
+      </div>
+      ${items.length
+        ? `<div class="subscription-grid">${items
+            .map(
+              (item) => `<article class="subscription-card subscription-card-subscribed">
+                ${item.poster_url ? `<img class="subscription-poster" src="${esc(item.poster_url)}" alt="${esc(item.title)}" loading="lazy">` : `<div class="subscription-poster subscription-poster-empty">${icon("film", 26)}</div>`}
+                <div class="subscription-card-main">
+                  <span class="eyebrow">${item.media_type === "tv" ? "剧集" : "电影"}${item.year ? ` · ${esc(item.year)}` : ""}</span>
+                  <h3>${esc(item.title || "")}</h3>
+                  ${item.original_title && item.original_title !== item.title ? `<p class="subscription-original">${esc(item.original_title)}</p>` : ""}
+                  <p class="subscription-overview">${esc(item.overview || "TMDB 暂无简介")}</p>
+                  <div class="subscription-card-actions">
+                    <span class="badge badge-muted">TMDB ${esc(item.tmdb_id)}</span>
+                    <button class="btn btn-ghost btn-danger-ghost btn-sm" type="button" data-action="remove-subscription" data-id="${esc(item.id)}">${icon("trash", 14)}取消订阅</button>
+                  </div>
+                </div>
+              </article>`
+            )
+            .join("")}</div>`
+        : `<div class="empty-state compact"><span class="empty-icon">${icon("film", 22)}</span><h3>还没有订阅任何影视</h3><p>在上方搜索 TMDB，找到想看的电影或剧集后点击「订阅」。</p></div>`}
+    </section>`;
+  }
+
+  async function searchSubscriptions(form) {
+    const queryInput = form.querySelector("#subscription-query");
+    const typeSelect = form.querySelector("#subscription-media-type");
+    const query = queryInput ? queryInput.value.trim() : "";
+    const mediaType = typeSelect && typeSelect.value === "tv" ? "tv" : "movie";
+    const errorEl = document.getElementById("subscription-search-error");
+    if (errorEl) {
+      errorEl.textContent = "";
+      errorEl.hidden = true;
+    }
+    if (!query) {
+      if (errorEl) {
+        errorEl.textContent = "请输入要搜索的影视名称";
+        errorEl.hidden = false;
+      }
+      return;
+    }
+    state.subscriptionQuery = query;
+    state.subscriptionMediaType = mediaType;
+    const button = form.querySelector('button[type="submit"]');
+    if (button) setButtonBusy(button, true, "搜索中…");
+    try {
+      const data = await api("/api/subscriptions/search", {
+        method: "POST",
+        body: { query, media_type: mediaType },
+      });
+      state.subscriptionResults = Array.isArray(data.results) ? data.results : [];
+      state.subscriptionSearched = true;
+      render();
+    } catch (error) {
+      if (error.status !== 401) {
+        if (errorEl) {
+          errorEl.textContent = error.message || "搜索失败";
+          errorEl.hidden = false;
+        } else {
+          showToast(error.message || "搜索失败", "error");
+        }
+        if (button && document.body.contains(button)) setButtonBusy(button, false);
+      }
+    }
+  }
+
+  async function addSubscription(button) {
+    const index = Number(button.dataset.index);
+    const item = Array.isArray(state.subscriptionResults) ? state.subscriptionResults[index] : null;
+    if (!item) return;
+    setButtonBusy(button, true, "订阅中…");
+    try {
+      const data = await api("/api/subscriptions/add", {
+        method: "POST",
+        body: item,
+      });
+      state.subscriptions = data;
+      showToast(data.already_subscribed ? "这部影视已经在订阅列表中" : "已添加到影视订阅", "success");
+      render();
+    } catch (error) {
+      if (error.status !== 401) showToast(error.message || "订阅失败", "error");
+      if (document.body.contains(button)) setButtonBusy(button, false);
+    }
+  }
+
+  async function removeSubscription(button) {
+    const id = button.dataset.id || "";
+    if (!id) return;
+    setButtonBusy(button, true, "取消中…");
+    try {
+      const data = await api("/api/subscriptions/remove", {
+        method: "POST",
+        body: { id },
+      });
+      state.subscriptions = data;
+      showToast("已取消订阅", "success");
+      render();
+    } catch (error) {
+      if (error.status !== 401) showToast(error.message || "取消订阅失败", "error");
+      if (document.body.contains(button)) setButtonBusy(button, false);
+    }
   }
 
   // ------------------------------------------------------------------ media sync
@@ -3397,13 +3586,104 @@ adult:
     return `${profile}${capacityCard}`;
   }
 
+  function aliyunConfigViewHtml() {
+    const data = state.aliyun;
+    if (!data) return loadingPanelHtml("正在读取阿里云盘配置…");
+    const config = data.config || {};
+    return `<div class="aliyun-grid">
+      <section class="panel settings-card settings-card-wide">
+        <div class="card-title-row">
+          <div class="card-title">
+            <span class="card-title-icon">${icon("download", 19)}</span>
+            <div><h2>阿里云盘转存下载</h2><p>配置阿里云盘访问凭据与 115 转存目标，为后续云盘转存下载做准备。</p></div>
+          </div>
+        </div>
+        <form id="aliyun-config-form" class="form-stack" novalidate>
+          <div class="toggle-group">
+            <label class="toggle-row">
+              <span class="toggle-copy"><strong>启用阿里云盘转存下载</strong><small>关闭后保留已有配置，但不会执行后续转存任务。</small></span>
+              <input id="aliyun-enabled" name="enabled" type="checkbox" ${config.enabled ? "checked" : ""}>
+              <span class="switch" aria-hidden="true"></span>
+            </label>
+          </div>
+          <div class="field">
+            <label for="aliyun-refresh-token">阿里云盘 Refresh Token</label>
+            <div class="input-wrap">
+              <input id="aliyun-refresh-token" name="refresh_token" type="password" maxlength="4096" value="" autocomplete="off" placeholder="${config.refresh_token_set ? "已保存令牌，留空则保持不变" : "粘贴阿里云盘刷新令牌"}">
+              <button class="input-affix" type="button" data-action="toggle-password" data-target="aliyun-refresh-token" aria-label="显示阿里云盘 Refresh Token">${icon("eye", 17)}</button>
+            </div>
+            <span class="help">${config.refresh_token_set ? "令牌已保存。如需更换，请填写新的 Refresh Token；留空保持不变。" : "填写用于访问阿里云盘的 Refresh Token，保存后不会在页面回显。"}</span>
+          </div>
+          <div class="form-grid two">
+            <div class="field">
+              <label for="aliyun-default-folder">阿里云盘默认目录</label>
+              <input id="aliyun-default-folder" name="default_folder" type="text" value="${esc(config.default_folder || "")}" placeholder="例如 /影视资源 或目录 ID" spellcheck="false" autocomplete="off">
+              <span class="help">用于查找待转存的阿里云盘文件或目录。</span>
+            </div>
+            <div class="field">
+              <label for="aliyun-target-path">115 转存目标路径</label>
+              <input id="aliyun-target-path" name="target_path" type="text" value="${esc(config.target_path || "")}" placeholder="/影视整理/等待整理" spellcheck="false" autocomplete="off">
+              <span class="help">阿里云盘内容转存到 115 后再由媒体整理识别。</span>
+            </div>
+          </div>
+          <div class="toggle-group">
+            <label class="toggle-row">
+              <span class="toggle-copy"><strong>转存后自动进入等待整理</strong><small>转入 115 后自动把文件放入等待整理目录。</small></span>
+              <input id="aliyun-auto-transfer" name="auto_transfer" type="checkbox" ${config.auto_transfer ? "checked" : ""}>
+              <span class="switch" aria-hidden="true"></span>
+            </label>
+          </div>
+          <div class="form-error" id="aliyun-config-error" role="alert" hidden></div>
+          <div class="form-actions">
+            <button class="btn btn-primary" type="submit">${icon("save", 16)}保存转存配置</button>
+          </div>
+        </form>
+      </section>
+      <section class="panel settings-card">
+        <div class="card-title-row">
+          <div class="card-title">
+            <span class="card-title-icon gold">${icon("info", 19)}</span>
+            <div><h2>转存下载说明</h2><p>阿里云盘资源转入 115 网盘</p></div>
+          </div>
+        </div>
+        <div class="form-stack">
+          <div class="inline-note">${icon("info", 15)}<span>阿里云盘保存凭据后，项目可以按配置读取阿里云盘资源；115 网盘支持阿里云盘资源秒转，转存到 115 后由媒体整理继续完成识别与归档。</span></div>
+          <div class="path-list">
+            ${pathItemHtml("key", "访问凭据", config.refresh_token_set ? "已配置 Refresh Token" : "尚未配置 Refresh Token", config.refresh_token_set ? "已保存" : "待配置")}
+            ${pathItemHtml("folder", "阿里云盘目录", config.default_folder || "尚未填写", "来源")}
+            ${pathItemHtml("download", "115 目标路径", config.target_path || "尚未填写", "目标")}
+          </div>
+          <div class="inline-note">${icon("shield", 15)}<span>Refresh Token 仅保存在本项目的配置数据库中，不会在日志里输出。</span></div>
+        </div>
+      </section>
+    </div>`;
+  }
+
   function p115ViewHtml() {
-    const account = state.p115;
-    if (!account) return loadingPanelHtml("正在读取 115 账号信息…");
-    if (!account.logged_in) {
-      return `<div class="p115-grid">${p115LoginCardHtml(account)}${p115GuideCardHtml()}</div>`;
+    const tab = state.accountTab === "aliyun" ? "aliyun" : "p115";
+    const tabs = [
+      ["p115", "user", "115 网盘"],
+      ["aliyun", "download", "转存下载"],
+    ];
+    const tabsHtml = tabs
+      .map(
+        ([key, iconName, label]) =>
+          `<button class="sync-tab settings-tab ${tab === key ? "active" : ""}" type="button" role="tab" aria-selected="${tab === key}" data-action="switch-account-tab" data-tab="${key}">${icon(iconName, 16)}<span><strong>${esc(label)}</strong></span></button>`
+      )
+      .join("");
+    let content = "";
+    if (tab === "aliyun") {
+      content = aliyunConfigViewHtml();
+    } else {
+      const account = state.p115;
+      if (!account) content = loadingPanelHtml("正在读取 115 账号信息…");
+      else if (!account.logged_in) {
+        content = `<div class="p115-grid">${p115LoginCardHtml(account)}${p115GuideCardHtml()}</div>`;
+      } else {
+        content = `<div class="p115-grid">${p115ProfileCardsHtml(account)}</div>`;
+      }
     }
-    return `<div class="p115-grid">${p115ProfileCardsHtml(account)}</div>`;
+    return `<div class="account-page"><div class="settings-tabs account-tabs">${tabsHtml}</div>${content}</div>`;
   }
 
   function p115DevicesModalHtml(modal) {
@@ -3604,6 +3884,53 @@ adult:
     });
   }
 
+  async function saveAliyunConfig(form) {
+    const enabled = Boolean(form.querySelector("#aliyun-enabled")?.checked);
+    const autoTransfer = Boolean(form.querySelector("#aliyun-auto-transfer")?.checked);
+    const refreshToken = form.querySelector("#aliyun-refresh-token")?.value.trim() || "";
+    const defaultFolder = form.querySelector("#aliyun-default-folder")?.value.trim() || "";
+    const targetPath = form.querySelector("#aliyun-target-path")?.value.trim() || "";
+    const errorEl = document.getElementById("aliyun-config-error");
+    if (errorEl) {
+      errorEl.textContent = "";
+      errorEl.hidden = true;
+    }
+    if (enabled && !refreshToken && !state.aliyun?.config?.refresh_token_set) {
+      if (errorEl) {
+        errorEl.textContent = "启用前请填写阿里云盘 Refresh Token";
+        errorEl.hidden = false;
+      }
+      return;
+    }
+    const button = form.querySelector('button[type="submit"]');
+    if (button) setButtonBusy(button, true, "保存中…");
+    try {
+      const data = await api("/api/aliyun/config", {
+        method: "POST",
+        body: {
+          enabled,
+          auto_transfer: autoTransfer,
+          refresh_token: refreshToken,
+          default_folder: defaultFolder,
+          target_path: targetPath,
+        },
+      });
+      state.aliyun = data;
+      showToast("阿里云盘转存配置已保存", "success");
+      render();
+    } catch (error) {
+      if (error.status === 401) return;
+      const message = error.message || "阿里云盘转存配置保存失败";
+      if (errorEl) {
+        errorEl.textContent = message;
+        errorEl.hidden = false;
+      } else {
+        showToast(message, "error");
+      }
+      if (button && document.body.contains(button)) setButtonBusy(button, false);
+    }
+  }
+
   // ------------------------------------------------------------------ view data
 
   async function loadViewData(view) {
@@ -3617,8 +3944,12 @@ adult:
       state.p115LoggedIn = Boolean(data.p115_logged_in);
       if (data.active_run_id) watchRun(data.active_run_id);
     } else if (view === "p115") {
-      const data = await api("/api/p115/account");
+      const [data, aliyunData] = await Promise.all([
+        api("/api/p115/account"),
+        api("/api/aliyun/config"),
+      ]);
       state.p115 = data.account;
+      state.aliyun = aliyunData;
       state.p115LoggedIn = Boolean(data.account?.logged_in);
       if (state.p115LoggedIn) {
         stopP115Polling();
@@ -3636,6 +3967,8 @@ adult:
           if (error.status === 401) throw error;
         }
       }
+    } else if (view === "subscriptions") {
+      state.subscriptions = await api("/api/subscriptions");
     } else if (view === "settings") {
       const settingsData = await api("/api/settings");
       setSettings(settingsData.settings);
@@ -4781,6 +5114,16 @@ adult:
         state.organizerTab = actionEl.dataset.tab || "directories";
         render();
         break;
+      case "switch-account-tab":
+        state.accountTab = actionEl.dataset.tab === "aliyun" ? "aliyun" : "p115";
+        render();
+        break;
+      case "add-subscription":
+        await addSubscription(actionEl);
+        break;
+      case "remove-subscription":
+        await removeSubscription(actionEl);
+        break;
       case "save-sync-config":
         await saveSyncConfig();
         break;
@@ -5021,6 +5364,10 @@ adult:
         "organizer-ai-error",
         "AI 增强配置已保存"
       );
+    else if (form.id === "subscription-search-form")
+      await searchSubscriptions(form);
+    else if (form.id === "aliyun-config-form")
+      await saveAliyunConfig(form);
     else if (form.id === "scraper-form")
       await startScraperRun(form, form.querySelector('button[type="submit"]'));
     else if (form.id === "password-form") await submitPassword(form);
@@ -5198,7 +5545,7 @@ adult:
   window.addEventListener("hashchange", () => {
     if (!state.user) return;
     const raw = location.hash;
-    if (raw && !/^#\/(dashboard|organizer|scraper|sync|p115|notifications|settings|logs)$/.test(raw)) {
+      if (raw && !/^#\/(dashboard|subscriptions|organizer|scraper|sync|p115|notifications|settings|logs)$/.test(raw)) {
       history.replaceState(null, "", "#/dashboard");
     }
     const next = viewFromHash();
