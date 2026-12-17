@@ -3,3 +3,4 @@ pycryptodome>=3.20
 PyYAML>=6.0
 pypinyin>=0.50
 qrcode>=7.4
+playwright>=1.48

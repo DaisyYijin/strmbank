@@ -14,6 +14,7 @@ import shutil
 import sqlite3
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -35,6 +36,7 @@ from .cloud import (
 )
 from .config import Config
 from .browser_runtime import BrowserRuntime
+from .browser_login import verify_browser_login
 from .cron import (
     CronError,
     cron_matches,
@@ -42,6 +44,7 @@ from .cron import (
     normalize_cron_expression,
 )
 from .db import connect, init_db, parse_utc, utc_in, utc_now
+from .subscription_sources import _guanying_login, search_pansou, search_source
 from .generator import (
     DEFAULT_DATA_EXTENSIONS,
     DEFAULT_EXTENSIONS,
@@ -2478,6 +2481,54 @@ class AppService:
             except (TypeError, ValueError):
                 pass
 
+        if name == "观影":
+            base = self._subscription_test_url(str(current.get("base_url") or ""))
+            if not base:
+                return {"ok": False, "message": "请先填写观影站点地址"}
+            ok, message, _ = _guanying_login(
+                base,
+                str(current.get("username") or ""),
+                str(current.get("password") or ""),
+            )
+            return {"ok": ok, "message": message}
+        if name == "盘搜":
+            base = str(current.get("base_url") or "https://pansou.app")
+            result = search_pansou(base, "测试")
+            if result["status"] in {"ok", "empty"}:
+                return {"ok": True, "message": "PanSou 搜索接口可正常调用"}
+            return {"ok": False, "message": result.get("message") or "PanSou 接口测试失败"}
+        if name == "不太灵影视":
+            token = str(current.get("token") or "").strip()
+            username = str(current.get("username") or "").strip()
+            password = str(current.get("password") or "").strip()
+            if not token and not (username and password):
+                return {"ok": False, "message": "请填写不太灵影视的访问令牌或账号密码"}
+            if not token:
+                return {"ok": False, "message": "不太灵影视账号登录需要图形验证码，请粘贴浏览器登录后的 VIP Token"}
+            result = search_source("不太灵影视", current, "测试")
+            if result["status"] in {"ok", "empty"}:
+                return {"ok": True, "message": "不太灵影视访问令牌验证通过"}
+            return {"ok": False, "message": result.get("message") or "不太灵影视令牌验证未通过"}
+        if name in {"RE0", "颠影"}:
+            executable = (
+                str(browser_config.get("executable_path") or "").strip()
+                or self.browser_runtime.installed_path()
+            )
+            if not executable and not str(browser_config.get("cdp_url") or "").strip():
+                return {
+                    "ok": False,
+                    "message": f"{name} 需要浏览器模拟，请先下载内置浏览器或填写浏览器程序路径 / CDP 地址",
+                }
+            check_browser = dict(browser_config)
+            if executable:
+                check_browser["executable_path"] = executable
+            return verify_browser_login(
+                name,
+                str(current.get("base_url") or ""),
+                str(current.get("username") or current.get("email") or ""),
+                str(current.get("password") or ""),
+                check_browser,
+            )
         if name == "TG 频道":
             channels = [
                 line.strip().lstrip("@")
@@ -2549,6 +2600,62 @@ class AppService:
         else:
             message = f"{label}站点可访问（HTTP {status}）"
         return {"ok": True, "message": message, "url": url, "status": status}
+
+    def get_subscription_detail(self, payload: object) -> dict:
+        if not isinstance(payload, dict):
+            payload = {}
+        subscription_id = str(payload.get("id") or "").strip()
+        if not subscription_id:
+            raise ServiceError("缺少订阅编号", 400, "invalid_subscription_id")
+        items = self.get_subscriptions().get("items") or []
+        subscription = next(
+            (item for item in items if str(item.get("id") or "") == subscription_id),
+            None,
+        )
+        if not subscription:
+            raise ServiceError("订阅条目不存在或已经取消订阅", 404, "subscription_not_found")
+        with self.db() as conn:
+            config = self._load_subscription_settings(
+                _meta(conn).get("subscription_provider_settings", "")
+            )
+        query = str(subscription.get("title") or "").strip()
+        definitions = self._subscription_provider_definitions()
+        browser_config = config.get("browser") or {}
+        browser_ready = bool(
+            browser_config.get("cdp_url")
+            or browser_config.get("executable_path")
+            or self.browser_runtime.installed_path()
+        )
+
+        def lookup(name: str) -> dict:
+            provider = config["providers"].get(name) or {}
+            if not provider.get("enabled"):
+                return {
+                    "name": name,
+                    "enabled": False,
+                    "status": "disabled",
+                    "message": "该来源尚未启用",
+                    "items": [],
+                }
+            result = search_source(name, provider, query, browser_ready=browser_ready)
+            return {
+                "name": name,
+                "enabled": True,
+                "status": result.get("status", "empty"),
+                "message": result.get("message", ""),
+                "items": result.get("items") or [],
+            }
+
+        names = list(self._subscription_provider_names())
+        with ThreadPoolExecutor(max_workers=min(4, max(1, len(names)))) as pool:
+            sources = list(pool.map(lookup, names))
+        total = sum(len(source["items"]) for source in sources)
+        return {
+            "subscription": subscription,
+            "query": query,
+            "total": total,
+            "sources": sources,
+        }
 
     def discover_subscriptions(self, payload: object) -> dict:
         if not isinstance(payload, dict):

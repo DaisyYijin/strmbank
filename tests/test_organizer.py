@@ -1712,6 +1712,50 @@ class OrganizerServiceTests(unittest.TestCase):
         removed = self.service.remove_subscription({"id": "movie-1713529"})
         self.assertEqual(removed["total"], 0)
 
+    def test_subscription_detail_queries_enabled_sources(self) -> None:
+        self.service.add_subscription(
+            {
+                "tmdb_id": "1713529",
+                "media_type": "movie",
+                "title": "测试电影",
+                "year": "2026",
+            }
+        )
+        self.service.update_subscription_settings(
+            {
+                "providers": {
+                    "盘搜": {"enabled": True, "base_url": "https://pansou.example"},
+                    "观影": {"enabled": True, "base_url": "https://gy.example"},
+                }
+            }
+        )
+
+        def fake_search(name, provider, query, browser_ready=False):
+            if name == "盘搜":
+                return {
+                    "status": "ok",
+                    "message": "找到 1 条盘搜资源",
+                    "items": [
+                        {
+                            "title": query + " 4K",
+                            "url": "magnet:?xt=urn:btih:demo",
+                            "type": "magnet",
+                            "source": name,
+                        }
+                    ],
+                }
+            if name == "观影":
+                return {"status": "empty", "message": "观影没有找到匹配资源", "items": []}
+            return {"status": "unavailable", "message": "待接入", "items": []}
+
+        with patch("app.service.search_source", side_effect=fake_search):
+            detail = self.service.get_subscription_detail({"id": "movie-1713529"})
+        self.assertEqual(detail["total"], 1)
+        sources = {item["name"]: item for item in detail["sources"]}
+        self.assertEqual(sources["盘搜"]["status"], "ok")
+        self.assertEqual(sources["观影"]["status"], "empty")
+        self.assertEqual(sources["RE0"]["status"], "disabled")
+
     def test_subscription_tmdb_search_normalizes_results(self) -> None:
         class FakeSettings(dict):
             def get(self, key, default=None):

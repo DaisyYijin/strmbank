@@ -366,11 +366,17 @@ class TransferServiceTests(unittest.TestCase):
                 "browser": {"executable_path": "/opt/chrome"},
             }
         )
-        with patch(
-            "app.service.urllib.request.urlopen", return_value=FakeResponse()
-        ) as urlopen:
+        with (
+            patch(
+                "app.service.urllib.request.urlopen", return_value=FakeResponse()
+            ) as urlopen,
+            patch(
+                "app.service._guanying_login",
+                return_value=(True, "观影账号登录通过", None),
+            ) as guanying_login,
+        ):
             movie = self.service.test_subscription_provider(
-                {"name": "观影", "fields": {"base_url": "https://movie.example.com"}}
+                {"name": "观影", "fields": {"base_url": "https://movie.example.com", "username": "user", "password": "pass"}}
             )
             tg = self.service.test_subscription_provider(
                 {"name": "TG 频道", "fields": {"channels": "@demo_channel"}}
@@ -386,8 +392,8 @@ class TransferServiceTests(unittest.TestCase):
             )
         self.assertTrue(movie["ok"])
         self.assertTrue(tg["ok"])
-        self.assertTrue(re0["ok"])
-        self.assertTrue(dian["ok"])
+        self.assertFalse(re0["ok"])
+        self.assertFalse(dian["ok"])
         self.assertFalse(missing["ok"])
         self.assertTrue(
             self.service._subscription_test_url("https://教父.com").startswith(
@@ -395,8 +401,20 @@ class TransferServiceTests(unittest.TestCase):
             )
         )
         requested_urls = [call.args[0].full_url for call in urlopen.call_args_list]
-        self.assertIn("https://movie.example.com", requested_urls)
         self.assertIn("https://t.me/s/demo_channel", requested_urls)
+        self.assertEqual(guanying_login.call_args.args[:3], ("https://movie.example.com", "user", "pass"))
+        with patch(
+            "app.service.verify_browser_login",
+            return_value={"ok": True, "message": "RE0 账号登录通过"},
+        ) as browser_login:
+            verified = self.service.test_subscription_provider(
+                {
+                    "name": "RE0",
+                    "fields": {"base_url": "https://re0.example.com", "username": "user", "password": "pass"},
+                }
+            )
+        self.assertTrue(verified["ok"])
+        self.assertEqual(browser_login.call_args.args[0], "RE0")
 
     def test_discover_subscriptions_builds_tmdb_filters(self) -> None:
         class FakeSettings(dict):

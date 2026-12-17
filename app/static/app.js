@@ -496,10 +496,11 @@
     else if (state.modal.type === "p115-devices") inner = p115DevicesModalHtml(state.modal);
     else if (state.modal.type === "directory-browser") inner = directoryBrowserModalHtml(state.modal);
     else if (state.modal.type === "organizer-rules") inner = organizerRulesModalHtml(state.modal);
+    else if (state.modal.type === "subscription-detail") inner = subscriptionDetailModalHtml(state.modal);
     const backdropClass =
       state.modal.type === "directory-browser"
         ? "modal-backdrop dir-browser-backdrop"
-        : state.modal.type === "organizer-rules"
+        : state.modal.type === "organizer-rules" || state.modal.type === "subscription-detail"
           ? "modal-backdrop rules-backdrop"
           : "modal-backdrop";
     root.innerHTML = `<div class="${backdropClass}" data-action="backdrop-close">${inner}</div>`;
@@ -855,9 +856,92 @@
         <div class="subscription-card-actions">
           <span class="badge badge-muted">TMDB ${esc(item.tmdb_id)}</span>
           <button class="btn ${added ? "btn-secondary" : "btn-primary"} btn-sm" type="button" data-action="add-subscription" data-index="${index}" data-source="${source}" ${added ? "disabled" : ""}>${added ? "已订阅" : "订阅"}</button>
+          ${added ? `<button class="btn btn-secondary btn-sm" type="button" data-action="view-subscription-detail" data-id="${esc(item.media_type)}-${esc(item.tmdb_id)}">${icon("search", 14)}查看详情</button>` : ""}
         </div>
       </div>
     </article>`;
+  }
+
+  function subscriptionDetailModalHtml(modal) {
+    const data = modal.data;
+    if (modal.loading) {
+      return `<div class="modal modal-lg rules-modal subscription-detail-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+        ${modalHeader("SUBSCRIPTION DETAIL", modal.title || "订阅详情", "正在查询各资源来源…")}
+        <div class="modal-body"><div class="loading-panel compact"><span class="spinner"></span><p>正在查询已启用来源的资源…</p></div></div>
+        <div class="modal-footer"><button class="btn btn-secondary" type="button" data-autofocus data-action="close-modal">关闭</button></div>
+      </div>`;
+    }
+    if (modal.error || !data) {
+      return `<div class="modal modal-lg rules-modal subscription-detail-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+        ${modalHeader("SUBSCRIPTION DETAIL", modal.title || "订阅详情", "资源查询失败")}
+        <div class="modal-body"><div class="form-error">${esc(modal.error || "没有返回订阅详情")}</div></div>
+        <div class="modal-footer"><button class="btn btn-secondary" type="button" data-autofocus data-action="close-modal">关闭</button></div>
+      </div>`;
+    }
+    const subscription = data.subscription || {};
+    const order = subscriptionSourceOrder();
+    const sources = Array.isArray(data.sources) ? data.sources : [];
+    const orderedSources = order
+      .map((name) => sources.find((source) => source.name === name))
+      .filter(Boolean)
+      .concat(sources.filter((source) => !order.includes(source.name)));
+    const statusLabels = { ok: "找到资源", empty: "没有匹配", error: "查询失败", disabled: "未启用", unavailable: "待接入" };
+    const itemHtml = (item) => `<article class="subscription-detail-resource">
+      <div class="subscription-detail-resource-head">
+        <span class="badge badge-muted">${esc(String(item.type || "link").toUpperCase())}</span>
+        <strong>${esc(item.title || "")}</strong>
+      </div>
+      <div class="subscription-detail-resource-meta">
+        ${item.size ? `<span>大小：${esc(item.size)}</span>` : ""}
+        ${item.password ? `<span>提取码：<code>${esc(item.password)}</code></span>` : ""}
+        ${item.date ? `<span>时间：${esc(item.date)}</span>` : ""}
+        ${item.channel ? `<span>频道：${esc(item.channel)}</span>` : ""}
+      </div>
+      <div class="subscription-detail-resource-link">
+        <code>${esc(item.url || "")}</code>
+        <a class="btn btn-secondary btn-sm" href="${esc(item.url || "#")}" target="_blank" rel="noopener noreferrer">打开资源</a>
+      </div>
+    </article>`;
+    const sourceHtml = (source) => `<section class="subscription-detail-source status-${esc(source.status || "empty")}">
+      <div class="subscription-detail-source-head">
+        <div><strong>${esc(subscriptionSourceLabel(source.name || ""))}</strong><span class="badge badge-muted">${esc(statusLabels[source.status] || source.status || "")}</span></div>
+        <span class="subscription-detail-source-count">${Array.isArray(source.items) ? source.items.length : 0} 条</span>
+      </div>
+      <p class="subscription-detail-source-message">${esc(source.message || "")}</p>
+      ${Array.isArray(source.items) && source.items.length ? `<div class="subscription-detail-resources">${source.items.map(itemHtml).join("")}</div>` : ""}
+    </section>`;
+    return `<div class="modal modal-lg rules-modal subscription-detail-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      ${modalHeader("SUBSCRIPTION DETAIL", subscription.title || "订阅详情", `${subscription.media_type === "tv" ? "剧集" : "电影"} · ${data.query || ""} · 共 ${data.total || 0} 条匹配资源`)}
+      <div class="modal-body">
+        <div class="subscription-detail-summary">
+          <div>${subscription.year ? `<span>年份：${esc(subscription.year)}</span>` : ""}${subscription.tmdb_id ? `<span>TMDB：${esc(subscription.tmdb_id)}</span>` : ""}</div>
+          <p>${esc(subscription.overview || "该订阅没有简介")}</p>
+        </div>
+        <div class="subscription-detail-sources">${orderedSources.map(sourceHtml).join("")}</div>
+      </div>
+      <div class="modal-footer"><button class="btn btn-secondary" type="button" data-autofocus data-action="close-modal">关闭</button></div>
+    </div>`;
+  }
+
+  async function openSubscriptionDetail(button) {
+    const id = button.dataset.id || "";
+    if (!id) return;
+    state.modal = { type: "subscription-detail", id, title: "订阅详情", loading: true, data: null, error: null };
+    renderModal();
+    try {
+      const data = await api("/api/subscriptions/detail", { method: "POST", body: { id } });
+      if (!state.modal || state.modal.type !== "subscription-detail" || state.modal.id !== id) return;
+      state.modal.data = data;
+      state.modal.loading = false;
+      state.modal.title = data.subscription?.title || "订阅详情";
+      renderModal();
+    } catch (error) {
+      if (error.status === 401) return;
+      if (!state.modal || state.modal.type !== "subscription-detail" || state.modal.id !== id) return;
+      state.modal.loading = false;
+      state.modal.error = error.message || "订阅详情加载失败";
+      renderModal();
+    }
   }
 
   function subscriptionSourceOrder() {
@@ -1122,6 +1206,7 @@
                     <p class="subscription-overview">${esc(item.overview || "TMDB 暂无简介")}</p>
                     <div class="subscription-card-actions">
                       <span class="badge badge-muted">TMDB ${esc(item.tmdb_id)}</span>
+                      <button class="btn btn-secondary btn-sm" type="button" data-action="view-subscription-detail" data-id="${esc(item.id)}">${icon("search", 14)}查看详情</button>
                       <button class="btn btn-ghost btn-danger-ghost btn-sm" type="button" data-action="remove-subscription" data-id="${esc(item.id)}">${icon("trash", 14)}取消订阅</button>
                     </div>
                   </div>
@@ -5950,6 +6035,9 @@ adult:
         break;
       case "test-subscription-source":
         await testSubscriptionSource(actionEl);
+        break;
+      case "view-subscription-detail":
+        await openSubscriptionDetail(actionEl);
         break;
       case "subscription-hero-prev":
       case "subscription-hero-next": {

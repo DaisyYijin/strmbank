@@ -1,0 +1,316 @@
+"""Resource source search helpers used by subscription detail checks.
+
+Each adapter returns a normalized list of resource entries.  Network failures
+are reported per source so one slow source never blocks the others.
+"""
+
+from __future__ import annotations
+
+import html
+import http.cookiejar
+import json
+import re
+import urllib.error
+import urllib.parse
+import urllib.request
+from typing import Any
+
+USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+MAGNET_RE = re.compile(r"magnet:\?xt=urn:btih:[^\"'<>\s]+", re.I)
+SHARE_RE = re.compile(r"https?://(?:115\.com|115cdn\.com|anxia\.com)/s/[A-Za-z0-9_-]+(?:\?[^\"'<>\s<>]*)?", re.I)
+
+
+def _get(url: str, *, headers: dict | None = None, opener=None, data: bytes | None = None, timeout: int = 15) -> tuple[int, bytes]:
+    req_headers = {"User-Agent": USER_AGENT, "Accept": "*/*"}
+    if headers:
+        req_headers.update(headers)
+    request = urllib.request.Request(url, data=data, headers=req_headers, method="POST" if data is not None else "GET")
+    open_fn = opener.open if opener is not None else urllib.request.urlopen
+    try:
+        with open_fn(request, timeout=timeout) as response:
+            return int(getattr(response, "status", 200) or 200), response.read()
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read() if hasattr(exc, "read") else b""
+
+
+def _resource_type(url: str) -> str:
+    low = url.lower()
+    if low.startswith("magnet:"):
+        return "magnet"
+    for key, label in (
+        ("115.com", "115"), ("115cdn.com", "115"), ("anxia.com", "115"),
+        ("pan.baidu.com", "baidu"), ("aliyundrive.com", "aliyun"), ("alipan.com", "aliyun"),
+        ("quark.cn", "quark"), ("uc.cn", "uc"), ("xunlei.com", "xunlei"),
+    ):
+        if key in low:
+            return label
+    return "link"
+
+
+def _normalize_item(title: str, url: str, source: str, extra: dict | None = None) -> dict:
+    item = {
+        "title": title.strip() or url,
+        "url": url.strip(),
+        "type": _resource_type(url),
+        "source": source,
+        "password": "",
+        "size": "",
+        "date": "",
+    }
+    if extra:
+        for key in ("password", "size", "date"):
+            if extra.get(key):
+                item[key] = str(extra[key]).replace("\r", " ").replace("\n", " ").strip()[:200]
+    return item
+
+
+def search_pansou(base_url: str, query: str) -> dict:
+    base = (base_url or "https://pansou.app").rstrip("/")
+    if not re.match(r"^https?://", base, re.I):
+        base = "https://" + base
+    try:
+        url = f"{base}/api/search?kw={urllib.parse.quote(query)}&res=merged_by_type"
+        status, raw = _get(url, headers={"Accept": "application/json"}, timeout=20)
+        if status != 200:
+            return {"status": "error", "message": f"盘搜返回 HTTP {status}", "items": []}
+        payload = json.loads(raw.decode("utf-8", errors="replace"))
+        if not isinstance(payload, dict) or payload.get("code") not in (0, 200, None) and payload.get("data") is None:
+            return {"status": "error", "message": str(payload.get("message") or "盘搜响应异常") if isinstance(payload, dict) else "盘搜响应异常", "items": []}
+        data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+        merged = data.get("merged_by_type") if isinstance(data.get("merged_by_type"), dict) else {}
+        items = []
+        for cloud_type, entries in merged.items():
+            if not isinstance(entries, list):
+                continue
+            for entry in entries:
+                if not isinstance(entry, dict) or not entry.get("url"):
+                    continue
+                item = _normalize_item(str(entry.get("note") or cloud_type), str(entry["url"]), "盘搜", {
+                    "password": entry.get("password") or "",
+                    "date": entry.get("datetime") or "",
+                })
+                item["type"] = str(cloud_type or item["type"])
+                items.append(item)
+        items = items[:40]
+        if not items:
+            return {"status": "empty", "message": "盘搜没有找到匹配资源", "items": []}
+        return {"status": "ok", "message": f"找到 {len(items)} 条盘搜资源", "items": items}
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": f"盘搜搜索失败：{exc}", "items": []}
+
+
+def _tg_cloud_links(text: str) -> list[str]:
+    links = [html.unescape(value) for value in MAGNET_RE.findall(text)]
+    links.extend(html.unescape(value) for value in SHARE_RE.findall(text))
+    return list(dict.fromkeys(links))
+
+
+def search_tg(channels: str, query: str) -> dict:
+    names = [line.strip().lstrip("@") for line in str(channels or "").splitlines() if line.strip()]
+    if not names:
+        return {"status": "error", "message": "尚未配置 TG 频道", "items": []}
+    items: list[dict] = []
+    errors: list[str] = []
+    for channel in names[:8]:
+        try:
+            url = f"https://t.me/s/{urllib.parse.quote(channel)}?q={urllib.parse.quote(query)}"
+            status, raw = _get(url, timeout=15)
+            if status != 200:
+                errors.append(f"@{channel} HTTP {status}")
+                continue
+            page = raw.decode("utf-8", errors="replace")
+            segments = page.split("tgme_widget_message_wrap")[1:]
+            for seg in segments:
+                links = _tg_cloud_links(seg)
+                if not links:
+                    continue
+                text = html.unescape(re.sub(r"<[^>]+>", " ", seg))
+                text = re.sub(r"\s+", " ", text).strip()
+                title = text[:180] if text else f"@{channel} 资源"
+                password = ""
+                pass_match = re.search(r"(?:提取码|密码|password)[:：\s]*([0-9A-Za-z]{3,12})", text, re.I)
+                if pass_match:
+                    password = pass_match.group(1)
+                date_match = re.search(r'class="tgme_widget_message_date"[^>]*>.*?datetime="([^"]+)"', seg, re.S)
+                for link in links:
+                    item = _normalize_item(title, link, "TG 频道", {"password": password, "date": date_match.group(1) if date_match else ""})
+                    item["channel"] = f"@{channel}"
+                    items.append(item)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"@{channel} {exc}")
+    deduped = []
+    seen = set()
+    for item in items:
+        if item["url"] in seen:
+            continue
+        seen.add(item["url"])
+        deduped.append(item)
+    if deduped:
+        return {"status": "ok", "message": f"找到 {len(deduped)} 条 TG 频道资源", "items": deduped[:40]}
+    if errors:
+        return {"status": "error", "message": "TG 频道搜索失败：" + "；".join(errors[:2]), "items": []}
+    return {"status": "empty", "message": "TG 频道没有找到匹配资源", "items": []}
+
+
+def _guanying_opener(base: str) -> urllib.request.OpenerDirector:
+    jar = http.cookiejar.CookieJar()
+    return urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+
+
+def _guanying_login(base: str, username: str, password: str) -> tuple[bool, str, urllib.request.OpenerDirector | None]:
+    if not base:
+        return False, "请填写观影站点地址", None
+    if not username or not password:
+        return False, "请填写观影账号和密码", None
+    opener = _guanying_opener(base)
+    form = urllib.parse.urlencode({
+        "code": "", "siteid": "1", "dosubmit": "1", "username": username,
+        "password": password, "cookietime": "10506240",
+    }).encode()
+    try:
+        status, raw = _get(
+            base + "/user/login", data=form, opener=opener,
+            headers={"X-Requested-With": "XMLHttpRequest", "Content-Type": "application/x-www-form-urlencoded"},
+        )
+        body = raw.decode("utf-8", errors="replace")
+        try:
+            payload = json.loads(body)
+        except json.JSONDecodeError:
+            payload = None
+        if isinstance(payload, dict):
+            code = payload.get("code")
+            if str(code) in {"0", "200"}:
+                return True, "观影账号登录通过", opener
+            message = str(payload.get("msg") or "账号登录失败")
+            if payload.get("captcha") or "验证码" in message:
+                return False, "观影登录需要验证码：" + message, opener
+            return False, f"观影登录失败：{message}", opener
+        page = body
+        if any(marker in page for marker in ("nologin-e02c", "请登录后继续", "未登录，访问受限")):
+            return False, "观影账号登录未通过", opener
+        if status >= 400:
+            return False, f"观影登录返回 HTTP {status}", opener
+        return True, "观影账号登录通过", opener
+    except Exception as exc:  # noqa: BLE001
+        return False, f"观影登录失败：{exc}", None
+
+
+def _guanying_search(base: str, username: str, password: str, query: str) -> dict:
+    ok, message, opener = _guanying_login(base, username, password)
+    if not ok or opener is None:
+        return {"status": "error", "message": message, "items": []}
+    try:
+        url = base + "/search?q=" + urllib.parse.quote(query) + "&type=4"
+        status, raw = _get(url, opener=opener, timeout=20)
+        body = raw.decode("utf-8", errors="replace")
+        if status != 200:
+            return {"status": "error", "message": f"观影搜索返回 HTTP {status}", "items": []}
+        match = re.search(r"_obj\.search\s*=\s*(\{.*?\})\s*;", body, re.S)
+        if not match:
+            return {"status": "empty", "message": "观影未返回搜索结果", "items": []}
+        obj = json.loads(match.group(1))
+        rows = obj.get("l") if isinstance(obj, dict) else None
+        if not isinstance(rows, dict):
+            return {"status": "empty", "message": "观影搜索响应中没有资源", "items": []}
+        titles = rows.get("title") or []
+        ids = rows.get("i") or []
+        dirs = rows.get("d") or []
+        sizes = rows.get("size") or []
+        items = []
+        for index, title in enumerate(titles[:15]):
+            if index >= len(ids):
+                break
+            item_id = str(ids[index])
+            kind = str(dirs[index]) if index < len(dirs) and dirs[index] else "bt"
+            detail_url = f"{base.rstrip('/')}/{'bt' if kind == 'bt' else kind}/{item_id}"
+            # Torrent results generally expose a magnet on the detail page.
+            magnet = ""
+            try:
+                _, detail_raw = _get(detail_url, opener=opener, timeout=10)
+                found = MAGNET_RE.search(detail_raw.decode("utf-8", errors="replace"))
+                magnet = found.group(0) if found else ""
+            except Exception:  # noqa: BLE001
+                pass
+            link = magnet or detail_url
+            items.append(_normalize_item(str(title), link, "观影", {"size": sizes[index] if index < len(sizes) else ""}))
+        if not items:
+            return {"status": "empty", "message": "观影没有找到匹配资源", "items": []}
+        return {"status": "ok", "message": f"找到 {len(items)} 条观影资源", "items": items}
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": f"观影搜索失败：{exc}", "items": []}
+
+
+def search_mukaku(base_url: str, token: str, username: str, password: str, query: str) -> dict:
+    base = (base_url or "https://web5.mukaku.com").rstrip("/")
+    if not token and not (username and password):
+        return {"status": "error", "message": "尚未配置不太灵影视 Token 或账号", "items": []}
+    params = urllib.parse.urlencode({
+        "app_id": "83768d9ad4", "identity": "23734adac0301bccdcb107c4aa21f96c",
+        "sb": query, "page": "1", "limit": "20",
+    })
+    headers = {"Accept": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    try:
+        url = base + "/prod/api/v1/getVideoList?" + params
+        if token:
+            url += "&access_token=" + urllib.parse.quote(token)
+        status, raw = _get(url, headers=headers, timeout=15)
+        if status != 200:
+            return {"status": "error", "message": f"不太灵影视搜索返回 HTTP {status}", "items": []}
+        body = raw.decode("utf-8", errors="replace")
+        if "验证" in body[:500] and "html" in body[:500].lower():
+            return {"status": "error", "message": "不太灵影视需要浏览器通过滑块验证", "items": []}
+        payload = json.loads(body)
+        rows = payload.get("data") if isinstance(payload, dict) else None
+        if isinstance(rows, dict):
+            rows = rows.get("data") or rows.get("list") or []
+        if not isinstance(rows, list) or not rows:
+            return {"status": "empty", "message": "不太灵影视没有找到匹配影视", "items": []}
+        items = []
+        for row in rows[:20]:
+            if not isinstance(row, dict):
+                continue
+            title = str(row.get("title") or row.get("otitle") or "").strip()
+            video_id = row.get("id")
+            if not title or not video_id:
+                continue
+            # Detail resources normally require a VIP token; provide the site detail link when absent.
+            link = f"{base}/video/{video_id}"
+            item = _normalize_item(title, link, "不太灵影视", {"date": str(row.get("years") or "")})
+            item["detail_only"] = True
+            items.append(item)
+        if not items:
+            return {"status": "empty", "message": "不太灵影视没有找到匹配影视", "items": []}
+        return {"status": "ok", "message": f"找到 {len(items)} 部不太灵影视影片，详情链接可查看资源", "items": items}
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": f"不太灵影视搜索失败：{exc}", "items": []}
+
+
+def search_source(name: str, provider: dict, query: str, browser_ready: bool = False) -> dict:
+    if name == "盘搜":
+        return search_pansou(str(provider.get("base_url") or ""), query)
+    if name == "TG 频道":
+        return search_tg(str(provider.get("channels") or ""), query)
+    if name == "观影":
+        return _guanying_search(
+            str(provider.get("base_url") or "").rstrip("/"),
+            str(provider.get("username") or ""),
+            str(provider.get("password") or ""),
+            query,
+        )
+    if name == "不太灵影视":
+        return search_mukaku(
+            str(provider.get("base_url") or ""),
+            str(provider.get("token") or ""),
+            str(provider.get("username") or ""),
+            str(provider.get("password") or ""),
+            query,
+        )
+    if name in {"RE0", "颠影"}:
+        return {
+            "status": "unavailable",
+            "message": "该来源使用浏览器模拟登录，资源搜索执行器尚未接入",
+            "items": [],
+        }
+    return {"status": "unavailable", "message": "未知资源来源", "items": []}

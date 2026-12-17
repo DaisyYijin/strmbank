@@ -6222,3 +6222,27 @@ html[data-theme="light"] .tag-chip {
 html[data-theme="dark"] .subscription-source-test-result.success { color: #86efac; }
 html[data-theme="dark"] .subscription-source-test-result.error { color: #fca5a5; }
 .subscription-source-test-result.info { color: var(--text-soft); background: rgba(148, 163, 184, .12); }
+/* subscription detail modal */
+.subscription-detail-summary { margin-bottom: 14px; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.subscription-detail-summary > div { display: flex; flex-wrap: wrap; gap: 8px 14px; margin-bottom: 6px; color: var(--text-soft); }
+.subscription-detail-summary p { margin: 0; }
+.subscription-detail-sources { display: flex; flex-direction: column; gap: 12px; }
+.subscription-detail-source { padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-2); }
+.subscription-detail-source.status-disabled { opacity: .72; }
+.subscription-detail-source-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 4px; }
+.subscription-detail-source-head > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--text); }
+.subscription-detail-source-count { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.subscription-detail-source-message { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.55; }
+.subscription-detail-resources { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.subscription-detail-resource { padding: 9px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.subscription-detail-resource-head { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 7px; font-size: 12px; color: var(--text); }
+.subscription-detail-resource-head strong { font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
+.subscription-detail-resource-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 4px; color: var(--muted); font-size: 11px; }
+.subscription-detail-resource-link { display: flex; align-items: center; gap: 10px; margin-top: 7px; }
+.subscription-detail-resource-link code { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11px; }
+.subscription-detail-resource-link .btn { flex: 0 0 auto; text-decoration: none; }
+.subscription-detail-modal .loading-panel.compact { padding: 28px 12px; }
+@media (max-width: 620px) {
+  .subscription-detail-resource-link { align-items: stretch; flex-direction: column; }
+  .subscription-detail-resource-link .btn { align-self: flex-start; }
+}
