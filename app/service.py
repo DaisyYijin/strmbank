@@ -2809,13 +2809,52 @@ class AppService:
                 "exclude_patterns": "",
                 "overwrite": True,
             }
+            checkpoint_time = int(state.get("last_event_time") or 0)
+            mode_label = "全量" if full else "增量"
+            self.add_log(
+                f"{mode_label}同步配置：来源 {config['source_path']}，"
+                f"输出目录 {output_root}，"
+                f"视频后缀 {','.join(sorted(video_extensions)) or '无'}，"
+                f"图片后缀 {','.join(sorted(image_extensions)) or '无'}，"
+                f"数据后缀 {','.join(sorted(data_extensions)) or '无'}",
+                "info",
+                "sync",
+            )
+            self.add_log(
+                "正在读取 115 生活日志："
+                + (
+                    "全量模式，从最早记录开始"
+                    if full
+                    else f"增量模式，从检查点时间 {checkpoint_time} 开始"
+                ),
+                "info",
+                "sync",
+            )
+            last_progress_log = [0.0]
+
+            def report_sync_progress(info: dict) -> None:
+                now = time.monotonic()
+                stage = str(info.get("stage") or "progress")
+                if stage == "progress" and now - last_progress_log[0] < 3.0:
+                    return
+                last_progress_log[0] = now
+                message = (
+                    f"同步进度：已读取 {info.get('events', 0)} 条生活日志，"
+                    f"新增 {info.get('created', 0)}，更新 {info.get('updated', 0)}，"
+                    f"跳过 {info.get('skipped', 0)}，删除 {info.get('deleted', 0)}，"
+                    f"失败 {info.get('failed', 0)}"
+                )
+                if info.get("issues"):
+                    message += f"，提示 {info.get('issues')} 条"
+                self.add_log(message, "info" if not info.get("failed") else "warning", "sync")
+
             source = p115_sync.open_source(cookies)
             result = p115_sync.sync_media(
                 source,
                 sync_settings,
                 entries,
                 full=full,
-                checkpoint_time=int(state.get("last_event_time") or 0),
+                checkpoint_time=checkpoint_time,
                 gateway_public_url=gateway_public_url,
                 output_root=output_root,
                 video_extensions=video_extensions,
@@ -2824,6 +2863,7 @@ class AppService:
                 strm_format=strm_format,
                 strm_keep_ext=strm_keep_ext,
                 strm_exist=strm_exist,
+                progress=report_sync_progress,
             )
             status = "success"
             if result.get("failed", 0) > 0:
@@ -2934,9 +2974,18 @@ class AppService:
             )
             self.add_log(
                 f"{title}：{message}",
-                "error" if status != "success" else "success",
+                "error"
+                if status != "success"
+                else ("warning" if not result.get("events") else "success"),
                 "sync",
             )
+            if issues:
+                preview = "；".join(str(item) for item in issues[:5])
+                self.add_log(
+                    f"同步提示（{len(result.get('issues') or [])} 条）：{preview}",
+                    "warning",
+                    "sync",
+                )
         except Exception as exc:  # noqa: BLE001 - a failed run must be recorded
             if isinstance(exc, ServiceError):
                 detail = exc.message

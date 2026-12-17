@@ -6,7 +6,7 @@ import os
 import posixpath
 import tempfile
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path, PurePosixPath
 from urllib.parse import quote
 from urllib.request import Request, urlopen
@@ -318,6 +318,7 @@ def sync_media(
     strm_format: str = "legacy",
     strm_keep_ext: bool = True,
     strm_exist: str = "overwrite",
+    progress: Callable[[dict], None] | None = None,
 ) -> dict:
     """Apply 115 life-log events to one media library.
 
@@ -371,6 +372,37 @@ def sync_media(
     }
     issues = result["issues"]
     handled_file_ids: set[str] = set()
+    last_progress_at = 0.0
+    last_progress_events = -1
+
+    def emit_progress(stage: str, *, force: bool = False) -> None:
+        nonlocal last_progress_at, last_progress_events
+        if progress is None:
+            return
+        now = time.monotonic()
+        if (
+            not force
+            and result["events"] - last_progress_events < 25
+            and now - last_progress_at < 2.0
+        ):
+            return
+        last_progress_at = now
+        last_progress_events = result["events"]
+        try:
+            progress(
+                {
+                    "stage": stage,
+                    "events": result["events"],
+                    "created": result["created"],
+                    "updated": result["updated"],
+                    "skipped": result["skipped"],
+                    "deleted": result["deleted"],
+                    "failed": result["failed"],
+                    "issues": len(issues),
+                }
+            )
+        except Exception:  # noqa: BLE001
+            logger.debug("同步进度回调异常", exc_info=True)
     new_entries: dict[str, dict] = {}
 
     def record_issue(text: str) -> None:
@@ -434,12 +466,14 @@ def sync_media(
 
     iterator = None
     try:
+        emit_progress("started", force=True)
         iterator = source.iter_events(full=full, checkpoint_time=checkpoint_time)
         for event in iterator:
             if not isinstance(event, Mapping):
                 continue
             result["events"] += 1
             result["total"] = result["events"]
+            emit_progress("progress")
             event_time = _event_time(event)
             event_id = _as_int(event.get("id"))
             if event_time > result["checkpoint_time"]:
@@ -637,6 +671,7 @@ def sync_media(
         for file_id in result["entries_removed"]
         if file_id not in new_entries
     ]
+    emit_progress("finished", force=True)
     return result
 
 
