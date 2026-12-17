@@ -2921,6 +2921,26 @@ code.inline {
   border-radius: 11px;
 }
 
+.log-line {
+  display: inline;
+}
+
+.log-line-info {
+  color: var(--text-soft);
+}
+
+.log-line-success {
+  color: var(--mint);
+}
+
+.log-line-warning {
+  color: var(--gold);
+}
+
+.log-line-error {
+  color: var(--danger);
+}
+
 .log-list {
   display: flex;
   flex-direction: column;

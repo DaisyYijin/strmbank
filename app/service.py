@@ -1953,6 +1953,8 @@ class AppService:
                     "scraper",
                 )
 
+        final_stage = "finished"
+        final_error = ""
         try:
             result = scraper.scrape_directory(
                 media_dir,
@@ -1971,14 +1973,7 @@ class AppService:
                     json.dumps(result, ensure_ascii=False),
                 )
             with self._scraper_state_lock:
-                self._scraper_state.update(
-                    {
-                        "running": False,
-                        "stage": "finished",
-                        "progress": dict(result.get("progress") or {}),
-                        "error": "",
-                    }
-                )
+                self._scraper_state["progress"] = dict(result.get("progress") or {})
             self.add_log(
                 f"影视刮削完成：发现 {result.get('videos_found', 0)} 个视频，"
                 f"扫描 {result.get('scanned', 0)}，完成 {result.get('scraped', 0)}，"
@@ -1991,16 +1986,18 @@ class AppService:
         except Exception as exc:  # noqa: BLE001
             logger.exception("影视刮削失败")
             message = str(exc).strip() or exc.__class__.__name__
+            final_stage = "failed"
+            final_error = message
+            self.add_log(f"影视刮削失败：{message}", "error", "scraper")
+        finally:
             with self._scraper_state_lock:
                 self._scraper_state.update(
                     {
                         "running": False,
-                        "stage": "failed",
-                        "error": message,
+                        "stage": final_stage,
+                        "error": final_error,
                     }
                 )
-            self.add_log(f"影视刮削失败：{message}", "error", "scraper")
-        finally:
             if self.scraper_lock.locked():
                 self.scraper_lock.release()
 

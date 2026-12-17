@@ -13,7 +13,7 @@
     scraper: { title: "影视刮削", subtitle: "项目直接匹配 TMDB，生成 NFO 与海报、背景图" },
   notifications: { title: "消息通知", subtitle: "Telegram、企业微信、QQ 与 Emby 通知" },
     settings: { title: "设置", subtitle: "TMDB、项目代理、STRM 域名与管理员安全" },
-    logs: { title: "项目日志", subtitle: "媒体整理、同步、生成和接口处理记录" },
+    logs: { title: "日志", subtitle: "媒体整理、同步、生成和接口处理记录" },
   };
 
   const ICONS = {
@@ -98,6 +98,7 @@
     scraper: null,
     scraperTimer: null,
     logs: null,
+    logsTimer: null,
     organizerTab: "directories",
     runs: [],
     p115: null,
@@ -630,7 +631,7 @@
 
   function topbarActionsHtml() {
     const refresh = `<button class="btn btn-icon btn-secondary" type="button" data-action="refresh-view" title="刷新当前页面" aria-label="刷新当前页面">${icon("refresh", 17)}</button>`;
-    const logs = `<a href="#/logs" class="btn btn-secondary btn-sm log-button" title="项目日志" aria-label="项目日志">${icon("clock", 16)}<span>日志</span></a>`;
+    const logs = `<a href="#/logs" class="btn btn-secondary btn-sm log-button" title="日志" aria-label="日志">${icon("clock", 16)}<span>日志</span></a>`;
     return `${refresh}${logs}${themeToggleHtml()}`;
   }
 
@@ -1480,7 +1481,7 @@
     const progressHtml = running || data.error
       ? `<section class="panel settings-card settings-card-wide">
           <div class="card-title-row">
-            <div class="card-title"><span class="card-title-icon">${icon("sparkles", 19)}</span><div><h2>${running ? "刮削进行中" : "最近一次刮削失败"}</h2><p>${running ? "后台正在匹配 TMDB 并写入媒体目录，可离开本页稍后回来查看" : esc(data.error || "请查看项目日志")}</p></div></div>
+            <div class="card-title"><span class="card-title-icon">${icon("sparkles", 19)}</span><div><h2>${running ? "刮削进行中" : "最近一次刮削失败"}</h2><p>${running ? "后台正在匹配 TMDB 并写入媒体目录，可离开本页稍后回来查看" : esc(data.error || "请查看日志")}</p></div></div>
           </div>
           <div class="mini-list">
             <div class="mini-item"><span class="mini-icon">${icon("search", 18)}</span><div class="mini-main"><div class="mini-title"><strong>扫描进度</strong></div><div class="mini-sub">已扫描 ${esc(progress.scanned || 0)} / ${esc(progress.total || 0)}，发现 ${esc(progress.found || 0)} 个视频</div></div></div>
@@ -3456,11 +3457,13 @@ adult:
     } else if (view === "logs") {
       const data = await api("/api/logs?limit=300");
       state.logs = data;
+      startLogsPolling();
     }
   }
 
   async function loadAndRender(view, showLoader = true) {
     if (!VIEW_META[view]) view = "dashboard";
+    if (view !== "logs") stopLogsPolling();
     const token = ++state.loadToken;
     state.view = view;
     state.loadError = null;
@@ -4320,9 +4323,92 @@ adult:
     if (details) details.open = false;
   }
 
+  const LOG_SOURCE_LABELS = {
+    organizer: "媒体整理",
+    scraper: "影视刮削",
+    generate: "生成任务",
+    sync: "媒体同步",
+    notifications: "消息通知",
+    emby: "Emby",
+    settings: "系统设置",
+    system: "系统",
+    web: "接口",
+    api: "接口",
+  };
+  const LOG_LEVEL_LABELS = {
+    info: "信息",
+    success: "成功",
+    warning: "警告",
+    error: "错误",
+  };
+
+  function logsTextHtml(logs) {
+    if (!logs.length) {
+      return `<span class="log-line log-line-info">暂无日志，项目的处理开始后会显示在这里。</span>`;
+    }
+    return logs
+      .map((log) => {
+        const level = ["info", "success", "warning", "error"].includes(log.level)
+          ? log.level
+          : "info";
+        const source = LOG_SOURCE_LABELS[log.source] || log.source || "系统";
+        const head = `${formatDateTime(log.created_at)} [${LOG_LEVEL_LABELS[level] || level}] [${source}] ${log.message || ""}`;
+        const detail = String(log.detail || "").trim();
+        const text = detail
+          ? `${head}\n${detail
+              .split(/\r?\n/)
+              .map((line) => `    ${line}`)
+              .join("\n")}`
+          : head;
+        return `<span class="log-line log-line-${level}">${esc(text)}</span>`;
+      })
+      .join("\n");
+  }
+
+  function updateLogsDom(data) {
+    state.logs = data;
+    if (state.view !== "logs") return;
+    const textEl = document.getElementById("logs-text");
+    const metaEl = document.getElementById("logs-meta");
+    const logs = Array.isArray(data.logs) ? data.logs : [];
+    if (textEl) {
+      const scrollTop = textEl.scrollTop;
+      textEl.innerHTML = logsTextHtml(logs);
+      textEl.scrollTop = scrollTop;
+    }
+    if (metaEl) {
+      metaEl.textContent = `共 ${data.total ?? logs.length} 条，实时刷新，显示最近 ${logs.length} 条，最新在前`;
+    }
+  }
+
+  function stopLogsPolling() {
+    if (state.logsTimer) {
+      window.clearTimeout(state.logsTimer);
+      state.logsTimer = null;
+    }
+  }
+
+  function startLogsPolling() {
+    stopLogsPolling();
+    const tick = async () => {
+      if (state.view !== "logs") return;
+      try {
+        const data = await api("/api/logs?limit=300");
+        if (state.view !== "logs") return;
+        updateLogsDom(data);
+      } catch (error) {
+        if (error.status === 401) return;
+      }
+      if (state.view === "logs") {
+        state.logsTimer = window.setTimeout(tick, 1500);
+      }
+    };
+    state.logsTimer = window.setTimeout(tick, 1500);
+  }
+
   async function openLogs() {
     if (state.view === "logs") {
-      await refreshCurrentView(true);
+      await refreshLogsPage();
       return;
     }
     location.hash = "#/logs";
@@ -4331,60 +4417,43 @@ adult:
   async function refreshLogsPage() {
     try {
       const data = await api("/api/logs?limit=300");
-      state.logs = data;
-      render();
+      updateLogsDom(data);
+      if (state.view === "logs" && !document.getElementById("logs-text")) render();
     } catch (error) {
       if (error.status !== 401) showToast(error.message, "error");
     }
   }
 
+  function clearLogs() {
+    openConfirm({
+      title: "清空日志",
+      html: `将删除全部日志记录，清空后页面会从空白开始实时接收新日志。`,
+      confirmLabel: "清空日志",
+      danger: true,
+      onConfirm: async () => {
+        await api("/api/logs/clear", { method: "POST", body: {} });
+        updateLogsDom({ logs: [], total: 0 });
+        showToast("日志已清空", "success");
+      },
+    });
+  }
+
   function logsViewHtml() {
     const data = state.logs;
-    if (!data) return loadingPanelHtml("正在加载项目日志…");
+    if (!data) return loadingPanelHtml("正在加载日志…");
     const logs = Array.isArray(data.logs) ? data.logs : [];
-    const sourceLabels = {
-      organizer: "媒体整理",
-      scraper: "影视刮削",
-      generate: "生成任务",
-      sync: "媒体同步",
-      notifications: "消息通知",
-      emby: "Emby",
-      settings: "系统设置",
-      system: "系统",
-      web: "接口",
-      api: "接口",
-    };
-    const levelLabels = {
-      info: "信息",
-      success: "成功",
-      warning: "警告",
-      error: "错误",
-    };
-    const lines = logs.map((log) => {
-      const level = ["info", "success", "warning", "error"].includes(log.level)
-        ? log.level
-        : "info";
-      const source = sourceLabels[log.source] || log.source || "系统";
-      const head = `${formatDateTime(log.created_at)} [${levelLabels[level] || level}] [${source}] ${log.message || ""}`;
-      const detail = String(log.detail || "").trim();
-      if (!detail) return head;
-      return `${head}\n${detail
-        .split(/\r?\n/)
-        .map((line) => `    ${line}`)
-        .join("\n")}`;
-    });
-    const text = lines.length
-      ? lines.join("\n")
-      : "暂无日志，项目的处理开始后会显示在这里。";
     return `<section class="panel settings-card settings-card-wide logs-page">
       <div class="card-title-row">
         <div class="card-title">
           <span class="card-title-icon">${icon("clock", 19)}</span>
-          <div><h2>项目日志</h2><p>共 ${esc(data.total ?? logs.length)} 条，页面显示最近 ${esc(logs.length)} 条，最新在前</p></div>
+          <div><h2>日志</h2><p id="logs-meta">共 ${esc(data.total ?? logs.length)} 条，实时刷新，显示最近 ${esc(logs.length)} 条，最新在前</p></div>
         </div>
-        <button class="btn btn-secondary btn-sm" type="button" data-action="refresh-logs">${icon("refresh", 14)}刷新</button>
+        <div class="form-actions">
+          <button class="btn btn-secondary btn-sm" type="button" data-action="refresh-logs">${icon("refresh", 14)}刷新</button>
+          <button class="btn btn-danger btn-sm" type="button" data-action="clear-logs">${icon("trash", 14)}清空</button>
+        </div>
       </div>
-      <pre class="log-text" id="logs-text">${esc(text)}</pre>
+      <pre class="log-text" id="logs-text">${logsTextHtml(logs)}</pre>
     </section>`;
   }
 
@@ -4657,6 +4726,9 @@ adult:
         break;
       case "refresh-logs":
         await refreshLogsPage();
+        break;
+      case "clear-logs":
+        clearLogs();
         break;
       default:
         break;
