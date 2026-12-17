@@ -12,7 +12,7 @@
     p115: { title: "账号登陆", subtitle: "扫码登录 115 网盘，查看会员与存储容量" },
   runs: { title: "任务记录", subtitle: "每一次生成、同步与整理都有迹可循" },
     organizer: { title: "媒体整理", subtitle: "整理目录、重命名、二级分类、洗版策略与 AI 增强" },
-    notifications: { title: "消息通知", subtitle: "Telegram、企业微信、QQ、Emby 与通知教程" },
+  notifications: { title: "消息通知", subtitle: "Telegram、企业微信、QQ 与 Emby 通知" },
     settings: { title: "设置", subtitle: "TMDB、项目代理、STRM 域名与管理员安全" },
   };
 
@@ -2136,6 +2136,7 @@
     if (!settings) return loadingPanelHtml("正在加载设置…");
     const tabs = [
       ["tmdb", "sparkles", "TMDB"],
+      ["metatube", "film", "MetaTube"],
       ["proxy", "globe", "项目代理"],
       ["strm", "link", "STRM"],
       ["emby", "server", "Emby"],
@@ -2218,6 +2219,44 @@
           <div class="form-actions">
             <button class="btn btn-secondary" type="button" data-action="test-tmdb">${icon("pulse", 16)}测试连接</button>
             <button class="btn btn-primary" type="submit">${icon("save", 16)}保存 TMDB 设置</button>
+          </div>
+        </form>
+      </section>`;
+    } else if (tab === "metatube") {
+      content = `<section class="panel settings-card settings-card-wide">
+        <div class="card-title-row">
+          <div class="card-title">
+            <span class="card-title-icon">${icon("film", 19)}</span>
+            <div><h2>MetaTube 设置</h2><p>连接自建的 MetaTube Server，为小姐姐内容补全番号、标题、女优、片商、发行日期和题材。</p></div>
+          </div>
+        </div>
+        <div class="inline-note">${icon("info", 15)}<span>MetaTube 是一个开源元数据刮削服务，通过多个数据源按番号查询影片，支持演员、片商、系列、题材、发行日期、评分、封面与背景图等信息。请自行部署 <strong>metatube-server</strong>，再在这里填写服务地址和 Token；没有 Token 的本地服务可以留空。</span></div>
+        <form id="metatube-form" class="form-stack" novalidate>
+          <div class="toggle-group">
+            <label class="toggle-row">
+              <span class="toggle-copy"><strong>启用 MetaTube 元数据</strong><small>开启后，整理小姐姐文件时先用文件名提取番号，再调用 MetaTube 搜索和详情接口补全信息；接口失败或没有匹配时自动保留文件名识别结果。普通电影和剧集仍由 TMDB 处理。</small></span>
+              <input id="metatube-enabled" name="metatube_enabled" type="checkbox" ${settings.metatube_enabled ? "checked" : ""}>
+              <span class="switch" aria-hidden="true"></span>
+            </label>
+          </div>
+          <div class="form-grid two">
+            <div class="field">
+              <label for="metatube-server">MetaTube 服务地址</label>
+              <input id="metatube-server" name="metatube_server" type="url" value="${esc(settings.metatube_server || "")}" placeholder="http://192.168.1.10:8080" spellcheck="false" autocomplete="off">
+              <span class="help">填写已部署的 MetaTube Server 地址，例如 <code>http://192.168.1.10:8080</code>；地址末尾带不带 <code>/v1</code> 都可以。</span>
+            </div>
+            <div class="field">
+              <label for="metatube-token">MetaTube 访问 Token <span class="optional">可选</span></label>
+              <div class="input-wrap">
+                <input id="metatube-token" name="metatube_token" type="password" maxlength="512" value="${esc(settings.metatube_token || "")}" autocomplete="off" placeholder="MetaTube Server 的访问 Token">
+                <button class="input-affix" type="button" data-action="toggle-password" data-target="metatube-token" aria-label="显示 MetaTube Token">${icon("eye", 17)}</button>
+              </div>
+              <span class="help">对应 MetaTube Server 的 Token 配置；服务端没有设置 Token 时留空。</span>
+            </div>
+          </div>
+          <div class="form-error" id="metatube-form-error" role="alert" hidden></div>
+          <div class="form-actions">
+            <button class="btn btn-primary" type="submit">${icon("save", 16)}保存 MetaTube 设置</button>
           </div>
         </form>
       </section>`;
@@ -2668,7 +2707,7 @@
         <ul><li><code>.upper()</code>：转成大写。</li><li><code>.lower()</code>：转成小写。</li><li><code>.replace('旧', '新')</code>：替换字符，例如把空格换成点。</li></ul></section>
         <section><h3>电影与剧集方案</h3><ul><li>电影、剧集和小姐姐分别有文件夹规则与文件规则；文件扩展名由 <code>{ext}</code> 输出。</li><li>电影和剧集使用 TMDB 识别片名、年份、季集、国家和题材；模板会自动清理缺失变量留下的重复点、空括号和首尾分隔符。</li><li>文件夹模板可以用 <code>/</code> 创建子目录；文件模板只填写文件名。</li><li>示例：<code>{title}.{year}</code> → <code>钢铁侠.2008</code>；<code>{season_episode}</code> → <code>S01E01</code>。</li></ul></section>
         <section><h3>小姐姐方案</h3><p>正常影视用 TMDB 识别最合适；小姐姐内容使用文件名里的番号识别最稳定，不需要 TMDB 或 AI。支持 <code>SSIS-123</code>、<code>IPX-456</code>、<code>FC2-PPV-1234567</code>、<code>300MIUM-123</code> 等格式；番号统一大写并去掉尾号前导零，用作同一部作品的比较和洗版依据。</p><pre><code>文件夹：{code}
-文件：  {code}&lt;.{title}&gt;&lt;.{resource_type}&gt;&lt;.{resource_pix}&gt;&lt;.{video_encode}&gt;{ext}</code></pre><p>示例：<code>SSIS-123.三上悠亚.作品名.1080p.WEB-DL.x264.mkv</code> 会识别出番号 <code>SSIS-123</code>、标题文字「三上悠亚 作品名」和清晰度、片源信息；默认整理为 <code>SSIS-123/SSIS-123.三上悠亚 作品名.WEB-DL.1080p.x264.mkv</code>。标题缺失时可选块自动省略，只保留番号。</p><p>文件名广告多或命名混乱时，可在「AI 增强」页配置 ThePornDB Token 并启用「小姐姐元数据 API」：会用识别出的番号查询官方 API，用返回结果补全标题、女优、片商、发行日期和标签；API 失败或没有匹配时自动退回文件名方案。</p></section>
+文件：  {code}&lt;.{title}&gt;&lt;.{resource_type}&gt;&lt;.{resource_pix}&gt;&lt;.{video_encode}&gt;{ext}</code></pre><p>示例：<code>SSIS-123.三上悠亚.作品名.1080p.WEB-DL.x264.mkv</code> 会识别出番号 <code>SSIS-123</code>、标题文字「三上悠亚 作品名」和清晰度、片源信息；默认整理为 <code>SSIS-123/SSIS-123.三上悠亚 作品名.WEB-DL.1080p.x264.mkv</code>。标题缺失时可选块自动省略，只保留番号。</p><p>文件名广告多或命名混乱时，可在「设置 → MetaTube」页填写自建 MetaTube Server 的服务地址和 Token 并启用：会用识别出的番号查询 MetaTube 搜索与详情接口，用返回结果补全标题、女优、片商、发行日期和标签；接口失败或没有匹配时自动退回文件名方案。</p></section>
       </div>`;
     } else if (rule === "wash") {
       title = "洗版策略 YAML 说明";
@@ -2763,7 +2802,6 @@ adult:
     const category = config.category || {};
     const wash = config.wash || {};
     const ai = config.ai || {};
-    const adultMeta = config.adult_meta || {};
     const tabs = [
       ["directories", "整理目录"],
       ["rename", "重命名规则"],
@@ -2915,7 +2953,7 @@ adult:
             <strong>模板说明</strong>
             <p><code>&lt;...&gt;</code> 是可选块：块内所有变量都有值时保留，任一变量缺失时整块省略；<code>[[...]]</code> 用于保留需要显示的字面花括号。</p>
             <p>每个规则下方点击「插入变量」可直接把变量或函数插入输入框光标位置，点击「恢复默认」恢复内置规则；输入时实时显示信息齐全与信息缺失示例。</p>
-            <p><strong>小姐姐方案：</strong>正常影视使用 TMDB 识别；小姐姐不查 TMDB，而是从文件名提取番号（例如 <code>SSIS-123</code>、<code>FC2-PPV-1234567</code>），用番号作为同一作品的比较依据，并解析清晰度、片源、编码、特效和体积。标题取番号之外的文字；没有番号的视频会按普通影视流程识别。纯文件名不够用时，可在「AI 增强」页配置 ThePornDB 官方 API，按番号补全标题、女优、片商、发行日期和标签，接口失败时继续使用文件名结果。</p>
+            <p><strong>小姐姐方案：</strong>正常影视使用 TMDB 识别；小姐姐不查 TMDB，而是从文件名提取番号（例如 <code>SSIS-123</code>、<code>FC2-PPV-1234567</code>），用番号作为同一作品的比较依据，并解析清晰度、片源、编码、特效和体积。标题取番号之外的文字；没有番号的视频会按普通影视流程识别。纯文件名不够用时，可在「设置 → MetaTube」页配置自建 MetaTube Server，按番号补全标题、女优、片商、发行日期和标签，接口失败时继续使用文件名结果。</p>
           </div>
           <div class="form-error" id="organizer-rename-error" role="alert" hidden></div>
           <div class="form-actions">
@@ -2977,7 +3015,7 @@ adult:
         <div class="card-title-row">
           <div class="card-title">
             <span class="card-title-icon">${icon("sparkles", 19)}</span>
-            <div><h2>AI 增强</h2><p>普通影视在 TMDB 没拿到信息时可使用 AI 补全；小姐姐可使用下方独立的 ThePornDB 元数据 API。</p></div>
+            <div><h2>AI 增强</h2><p>规则和 TMDB 都没拿到信息时，用 OpenAI 兼容接口补全片名、年份、类型与分类依据。</p></div>
           </div>
         </div>
         <form id="organizer-ai-form" class="form-stack" novalidate>
@@ -3014,41 +3052,6 @@ adult:
             <button class="btn btn-primary" type="submit">${icon("save", 16)}保存 AI 配置</button>
           </div>
         </form>
-        <div class="card-title-row" style="margin-top: 26px;">
-          <div class="card-title">
-            <span class="card-title-icon">${icon("film", 19)}</span>
-            <div><h2>小姐姐元数据 API</h2><p>ThePornDB 官方 API，可选启用；按番号补全标题、女优、片商、发行日期和标签。</p></div>
-          </div>
-        </div>
-        <form id="organizer-adult-meta-form" class="form-stack" novalidate>
-          <div class="field">
-            <label for="organizer-adult-meta-enabled">启用小姐姐元数据 API</label>
-            <select id="organizer-adult-meta-enabled" name="enabled">
-              <option value="true" ${adultMeta.enabled ? "selected" : ""}>启用</option>
-              <option value="false" ${!adultMeta.enabled ? "selected" : ""}>关闭</option>
-            </select>
-            <span class="help">关闭时只按文件名番号识别。启用后会先用文件名的番号调用 ThePornDB API，再用返回的标题、女优、片商、日期和标签补全结果；接口失败或没有匹配时自动保留文件名识别结果。</span>
-          </div>
-          <div class="form-grid two">
-            <div class="field">
-              <label for="organizer-adult-meta-api-url">API 地址</label>
-              <input id="organizer-adult-meta-api-url" name="api_url" type="url" value="${esc(adultMeta.api_url || "https://api.theporndb.net")}" placeholder="https://api.theporndb.net" spellcheck="false" autocomplete="off">
-              <span class="help">默认 <code>https://api.theporndb.net</code>，也可以填写可访问的代理地址或兼容的 <code>/jav</code> 接口地址。</span>
-            </div>
-            <div class="field">
-              <label for="organizer-adult-meta-api-key">ThePornDB Token</label>
-              <div class="input-wrap">
-                <input id="organizer-adult-meta-api-key" name="api_key" type="password" maxlength="512" value="${esc(adultMeta.api_key || "")}" autocomplete="off" placeholder="ThePornDB API Token">
-                <button class="input-affix" type="button" data-action="toggle-password" data-target="organizer-adult-meta-api-key" aria-label="显示 ThePornDB Token">${icon("eye", 17)}</button>
-              </div>
-              <span class="help">在 ThePornDB 申请 API Token。Token 留空时不会调用接口。</span>
-            </div>
-          </div>
-          <div class="form-error" id="organizer-adult-meta-error" role="alert" hidden></div>
-          <div class="form-actions">
-            <button class="btn btn-primary" type="submit">${icon("save", 16)}保存小姐姐元数据配置</button>
-          </div>
-        </form>
       </section>`;
     }
 
@@ -3069,7 +3072,6 @@ adult:
       ["wecom", "企业微信"],
       ["qq", "QQ"],
       ["emby", "Emby"],
-      ["tutorial", "教程"],
     ];
     const tab = tabs.some(([key]) => key === state.notificationsTab)
       ? state.notificationsTab
@@ -3080,8 +3082,6 @@ adult:
           `<button class="sync-tab settings-tab ${tab === key ? "active" : ""}" type="button" role="tab" aria-selected="${tab === key}" data-action="switch-notifications-tab" data-tab="${key}"><span><strong>${esc(label)}</strong></span></button>`
       )
       .join("");
-    const enabledOptions = (value) =>
-      `<option value="true" ${value ? "selected" : ""}>启用</option><option value="false" ${!value ? "selected" : ""}>禁用</option>`;
     const origin = location.origin;
     const wecomUrl = `${origin}${paths.wecom_callback || "/wecom/callback"}`;
     const qqUrl = `${origin}${paths.qq_event || "/onebot/event"}`;
@@ -3098,17 +3098,17 @@ adult:
           </div>
         </div>
         <form id="telegram-form" class="form-stack" novalidate>
-          <div class="form-grid two">
-            <div class="field">
-              <label for="telegram-enabled">状态</label>
-              <select id="telegram-enabled" name="enabled">${enabledOptions(cfg.enabled)}</select>
-              <span class="help">启用后开始推送通知。</span>
-            </div>
-            <div class="field">
-              <label for="telegram-chat-id">Chat ID</label>
-              <input id="telegram-chat-id" name="chat_id" type="text" value="${esc(cfg.chat_id || "")}" placeholder="接收消息的 Chat ID" spellcheck="false" autocomplete="off">
-              <span class="help">个人私聊、群组或频道的 Chat ID。</span>
-            </div>
+          <div class="toggle-group">
+            <label class="toggle-row">
+              <span class="toggle-copy"><strong>启用 Telegram 通知</strong><small>开启后开始推送通知；关闭时保留已填写配置。</small></span>
+              <input id="telegram-enabled" name="enabled" type="checkbox" ${cfg.enabled ? "checked" : ""}>
+              <span class="switch" aria-hidden="true"></span>
+            </label>
+          </div>
+          <div class="field">
+            <label for="telegram-chat-id">Chat ID</label>
+            <input id="telegram-chat-id" name="chat_id" type="text" value="${esc(cfg.chat_id || "")}" placeholder="接收消息的 Chat ID" spellcheck="false" autocomplete="off">
+            <span class="help">个人私聊、群组或频道的 Chat ID。</span>
           </div>
           <div class="field">
             <label for="telegram-token">Bot Token</label>
@@ -3135,12 +3135,14 @@ adult:
           </div>
         </div>
         <form id="wecom-form" class="form-stack" novalidate>
+          <div class="toggle-group">
+            <label class="toggle-row">
+              <span class="toggle-copy"><strong>启用企业微信通知</strong><small>开启后向接收用户推送消息，并允许企业微信指令互动；关闭时保留已填写配置。</small></span>
+              <input id="wecom-enabled" name="enabled" type="checkbox" ${cfg.enabled ? "checked" : ""}>
+              <span class="switch" aria-hidden="true"></span>
+            </label>
+          </div>
           <div class="form-grid two">
-            <div class="field">
-              <label for="wecom-enabled">状态</label>
-              <select id="wecom-enabled" name="enabled">${enabledOptions(cfg.enabled)}</select>
-              <span class="help">启用后向接收用户推送消息。</span>
-            </div>
             <div class="field">
               <label for="wecom-corp-id">企业 ID（CorpID）</label>
               <input id="wecom-corp-id" name="corp_id" type="text" value="${esc(cfg.corp_id || "")}" placeholder="ww 开头的企业 ID" spellcheck="false" autocomplete="off">
@@ -3206,12 +3208,14 @@ adult:
           </div>
         </div>
         <form id="qq-form" class="form-stack" novalidate>
+          <div class="toggle-group">
+            <label class="toggle-row">
+              <span class="toggle-copy"><strong>启用 QQ 通知</strong><small>开启后向目标群或 QQ 号推送消息，并允许 OneBot 指令互动；关闭时保留已填写配置。</small></span>
+              <input id="qq-enabled" name="enabled" type="checkbox" ${cfg.enabled ? "checked" : ""}>
+              <span class="switch" aria-hidden="true"></span>
+            </label>
+          </div>
           <div class="form-grid two">
-            <div class="field">
-              <label for="qq-enabled">状态</label>
-              <select id="qq-enabled" name="enabled">${enabledOptions(cfg.enabled)}</select>
-              <span class="help">启用后向目标群或 QQ 号推送消息。</span>
-            </div>
             <div class="field">
               <label for="qq-target-type">目标类型</label>
               <select id="qq-target-type" name="target_type">
@@ -3291,16 +3295,16 @@ adult:
         </div>
         <div class="inline-note">${icon("info", 15)}<span>Emby 服务器地址和 API Key 请在「设置 → Emby」中填写；这里配置的是 Emby Webhook 通知。</span></div>
         <form id="emby-notify-form" class="form-stack" novalidate>
-          <div class="form-grid two">
-            <div class="field">
-              <label for="emby-notify-enabled">状态</label>
-              <select id="emby-notify-enabled" name="enabled">${enabledOptions(cfg.enabled)}</select>
-              <span class="help">启用后才会接收 Emby Webhook。</span>
-            </div>
-            <div class="field">
-              <label for="emby-notify-token">Webhook Token</label>
-              <input id="emby-notify-token" name="token" type="text" maxlength="256" value="${esc(cfg.token || "")}" placeholder="保存后自动生成，也可以自行填写" spellcheck="false" autocomplete="off">
-            </div>
+          <div class="toggle-group">
+            <label class="toggle-row">
+              <span class="toggle-copy"><strong>启用 Emby 事件通知</strong><small>开启后才会接收 Emby Webhook；关闭时保留已填写配置。</small></span>
+              <input id="emby-notify-enabled" name="enabled" type="checkbox" ${cfg.enabled ? "checked" : ""}>
+              <span class="switch" aria-hidden="true"></span>
+            </label>
+          </div>
+          <div class="field">
+            <label for="emby-notify-token">Webhook Token</label>
+            <input id="emby-notify-token" name="token" type="text" maxlength="256" value="${esc(cfg.token || "")}" placeholder="保存后自动生成，也可以自行填写" spellcheck="false" autocomplete="off">
           </div>
           <div class="field">
             <label>Emby Webhook 地址</label>
@@ -3321,56 +3325,6 @@ adult:
             <button class="btn btn-primary" type="submit">${icon("save", 16)}保存 Emby 通知</button>
           </div>
         </form>
-      </section>`;
-    } else {
-      content = `<section class="panel settings-card settings-card-wide tutorial">
-        <div class="card-title-row">
-          <div class="card-title">
-            <span class="card-title-icon">${icon("info", 19)}</span>
-            <div><h2>通知设置教程</h2><p>按通道配置后点击「测试通知」验证；Telegram、企业微信和 QQ 支持基础互动指令。</p></div>
-          </div>
-        </div>
-        <div class="tutorial-grid">
-          <section class="tutorial-section">
-            <h3>Telegram</h3>
-            <ol>
-              <li>在 Telegram 搜索 <strong>@BotFather</strong>，发送 <code>/newbot</code> 创建机器人，复制 Bot Token 填到 Telegram 页签。</li>
-              <li>给机器人发送一条消息；然后向机器人或群组获取 Chat ID 并填写。</li>
-              <li>保存配置后点击「测试通知」，在对应会话中查收。</li>
-            </ol>
-            <p>Telegram 请求会使用「设置 → 项目代理」中填写的代理；在配置的 Chat ID 会话中发送「帮助」「状态」「同步」「全量同步」可执行互动指令。</p>
-          </section>
-          <section class="tutorial-section">
-            <h3>企业微信</h3>
-            <ol>
-              <li>在企业微信管理后台创建自建应用，复制<strong>企业 ID（CorpID）</strong>、<strong>Agent ID</strong> 和 <strong>Secret</strong>。</li>
-              <li>填写接收用户（<code>@all</code> 或用户 ID），保存后点击「测试通知」。</li>
-              <li>需要互动时，在应用的「接收消息」中填写回调地址并通过公网访问；同时填写<strong>回调 Token</strong> 和 <strong>EncodingAESKey</strong>，保存配置。</li>
-              <li>在企业微信中给应用发消息：支持「帮助」「状态」「同步」「全量同步」指令。</li>
-            </ol>
-            <p>回调地址：<code>${esc(wecomUrl)}</code>。该地址必须能被企业微信服务器访问；只发通知时回调 Token 与 EncodingAESKey 可以留空。</p>
-          </section>
-          <section class="tutorial-section">
-            <h3>QQ · OneBot</h3>
-            <ol>
-              <li>部署 NapCat、Lagrange 或 LLOneBot，并启用 OneBot v11 HTTP 服务与事件上报。</li>
-              <li>填写从容器内可访问的 OneBot 服务地址和 Access Token。</li>
-              <li>选择群聊或私聊并填写目标号；填写「管理 QQ」后，该 QQ 号的消息可以执行互动指令。</li>
-              <li>将事件上报地址填到 OneBot 配置中，并保持事件回调 Token 一致。</li>
-            </ol>
-            <p>事件地址：<code>${esc(qqUrl)}?token=\${event_token}</code>。可用指令：帮助、状态、同步、全量同步。</p>
-          </section>
-          <section class="tutorial-section">
-            <h3>Emby 通知</h3>
-            <ol>
-              <li>在「设置 → Emby」填写 Emby 服务器地址和 API Key。</li>
-              <li>在 Emby 后台安装 Webhooks 插件，新建 Webhook，URL 填这里的 Emby Webhook 地址。</li>
-              <li>请求方式选择 <code>POST</code>，内容类型选择 <code>application/json</code>，并勾选需要的入库、播放、停止、删除事件。</li>
-              <li>在 Emby 通知页签选择要转发的事件，保存后点击「测试通知」向已启用的通知渠道发送测试消息。</li>
-            </ol>
-            <p>Emby 地址：<code>${esc(embyUrl)}?token=\${emby_token}</code>。Emby 事件通过已启用的 Telegram、企业微信和 QQ 渠道发送。</p>
-          </section>
-        </div>
       </section>`;
     }
 
@@ -4189,7 +4143,12 @@ adult:
     for (const fieldName of fields) {
       const input = form.elements[fieldName];
       if (!input) continue;
-      body[fieldName] = String(input.value || "").trim();
+      body[fieldName] =
+        input.type === "checkbox"
+          ? input.checked
+            ? "true"
+            : "false"
+          : String(input.value || "").trim();
     }
     const button = form.querySelector('button[type="submit"]');
     if (button) setButtonBusy(button, true, "保存中…");
@@ -4215,6 +4174,15 @@ adult:
       ["tmdb_base_url", "tmdb_image_url", "tmdb_language", "tmdb_api_key"],
       "tmdb-form-error",
       "TMDB 设置已保存"
+    );
+  }
+
+  async function submitMetatube(form) {
+    await saveSettingsSection(
+      form,
+      ["metatube_enabled", "metatube_server", "metatube_token"],
+      "metatube-form-error",
+      "MetaTube 设置已保存"
     );
   }
 
@@ -4415,7 +4383,7 @@ adult:
 
   function notificationSectionFromForm(form, channel) {
     const section = {
-      enabled: form.elements.enabled?.value === "true",
+      enabled: form.elements.enabled?.checked === true,
     };
     if (channel === "telegram") {
       section.token = form.elements.token?.value.trim() || "";
@@ -4533,13 +4501,6 @@ adult:
     if (section === "category") return { yaml: form.elements.yaml?.value || "" };
     if (section === "wash") {
       return { yaml: form.elements.yaml?.value || "" };
-    }
-    if (section === "adult_meta") {
-      return {
-        enabled: form.elements.enabled?.value === "true",
-        api_url: value("api_url"),
-        api_key: value("api_key"),
-      };
     }
     return {
       enabled: form.elements.enabled?.value === "true",
@@ -5034,6 +4995,7 @@ adult:
     else if (form.id === "setup-form") await submitSetup(form);
     else if (form.id === "library-form") await submitLibrary(form);
     else if (form.id === "tmdb-form") await submitTmdb(form);
+    else if (form.id === "metatube-form") await submitMetatube(form);
     else if (form.id === "proxy-form") await submitProxy(form);
     else if (form.id === "strm-form") await submitStrmConfig(form);
     else if (form.id === "emby-form") await submitEmbyConfig(form);
@@ -5100,13 +5062,6 @@ adult:
         "ai",
         "organizer-ai-error",
         "AI 增强配置已保存"
-      );
-    else if (form.id === "organizer-adult-meta-form")
-      await saveOrganizerForm(
-        form,
-        "adult_meta",
-        "organizer-adult-meta-error",
-        "小姐姐元数据 API 配置已保存"
       );
     else if (form.id === "password-form") await submitPassword(form);
     else if (form.id === "p115-qr-form") await submitP115Qr(form);

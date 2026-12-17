@@ -526,6 +526,26 @@ class AppService:
         return raw
 
     @staticmethod
+    def _clean_metatube_server(value: object) -> str:
+        raw = str(value or "").strip()
+        if not raw:
+            return ""
+        try:
+            normalized = normalize_http_url(raw, "MetaTube 服务地址")
+        except GenerationError as exc:
+            raise ServiceError(str(exc)) from exc
+        if normalized.lower().endswith("/v1"):
+            normalized = normalized[:-3].rstrip("/")
+        return normalized
+
+    @staticmethod
+    def _clean_metatube_token(value: object) -> str:
+        raw = str(value or "").strip()
+        if len(raw) > 512 or "\n" in raw or "\r" in raw:
+            raise ServiceError("MetaTube Token 格式有误")
+        return raw
+
+    @staticmethod
     def _clean_emby_url(value: object) -> str:
         raw = str(value or "").strip()
         if not raw:
@@ -634,6 +654,9 @@ class AppService:
             ),
             "tmdb_image_url": meta.get("tmdb_image_url") or DEFAULT_TMDB_IMAGE_BASE,
             "tmdb_language": meta.get("tmdb_language") or DEFAULT_TMDB_LANGUAGE,
+            "metatube_enabled": meta.get("metatube_enabled", "false") == "true",
+            "metatube_server": meta.get("metatube_server", ""),
+            "metatube_token": meta.get("metatube_token", ""),
             "project_proxy": meta.get("project_proxy", ""),
             "strm_format": meta.get("strm_format") or DEFAULT_STRM_FORMAT,
             "strm_keep_ext": meta.get("strm_keep_ext") or DEFAULT_STRM_KEEP_EXT,
@@ -1080,6 +1103,17 @@ class AppService:
             tmdb_language = self._clean_tmdb_language(
                 provided("tmdb_language", DEFAULT_TMDB_LANGUAGE)
             )
+            metatube_enabled = str(
+                provided("metatube_enabled", meta.get("metatube_enabled", "false"))
+            ).strip().lower() in {"1", "true", "yes", "on"}
+            metatube_server = self._clean_metatube_server(
+                provided("metatube_server", "")
+            )
+            metatube_token = self._clean_metatube_token(
+                provided("metatube_token", "")
+            )
+            if metatube_enabled and not metatube_server:
+                raise ServiceError("启用 MetaTube 后请填写服务地址")
             project_proxy = self._clean_project_proxy(
                 provided("project_proxy", "")
             )
@@ -1106,6 +1140,9 @@ class AppService:
             _set_meta(conn, "tmdb_base_url", tmdb_base_url)
             _set_meta(conn, "tmdb_image_url", tmdb_image_url)
             _set_meta(conn, "tmdb_language", tmdb_language)
+            _set_meta(conn, "metatube_enabled", "true" if metatube_enabled else "false")
+            _set_meta(conn, "metatube_server", metatube_server)
+            _set_meta(conn, "metatube_token", metatube_token)
             _set_meta(conn, "project_proxy", project_proxy)
             _set_meta(conn, "strm_format", strm_format)
             _set_meta(conn, "strm_keep_ext", strm_keep_ext)

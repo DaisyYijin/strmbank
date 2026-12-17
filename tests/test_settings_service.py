@@ -119,6 +119,30 @@ class SettingsServiceTests(unittest.TestCase):
             str(self.config.media_root.resolve()),
         )
 
+    def test_metatube_settings_store_and_validate(self) -> None:
+        defaults = self.service.get_settings()
+        self.assertFalse(defaults["metatube_enabled"])
+        self.assertEqual(defaults["metatube_server"], "")
+        saved = self.service.update_settings(
+            {
+                "metatube_enabled": "true",
+                "metatube_server": "http://metatube.local:8080/v1",
+                "metatube_token": "meta-token",
+            }
+        )
+        self.assertTrue(saved["metatube_enabled"])
+        self.assertEqual(saved["metatube_server"], "http://metatube.local:8080")
+        self.assertEqual(saved["metatube_token"], "meta-token")
+        with self.assertRaises(ServiceError):
+            self.service.update_settings({"metatube_server": "not-a-url"})
+        with self.assertRaises(ServiceError):
+            self.service.update_settings(
+                {"metatube_enabled": "true", "metatube_server": ""}
+            )
+        disabled = self.service.update_settings({"metatube_enabled": "false"})
+        self.assertFalse(disabled["metatube_enabled"])
+        self.assertEqual(disabled["metatube_server"], "http://metatube.local:8080")
+
     def test_auto_gateway_infers_mapped_host_port(self) -> None:
         self.assertEqual(
             auto_gateway_url(

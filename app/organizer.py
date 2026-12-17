@@ -129,11 +129,6 @@ DEFAULT_ORGANIZER_CONFIG = {
         "api_key": "",
         "model": "",
     },
-    "adult_meta": {
-        "enabled": False,
-        "api_url": "https://api.theporndb.net",
-        "api_key": "",
-    },
 }
 
 SIDECAR_EXTENSIONS = {
@@ -215,7 +210,7 @@ def load_organizer_config(raw: str | dict | None) -> dict:
             raw = None
     if not isinstance(raw, dict):
         return config
-    for section in ("directories", "rename", "category", "wash", "ai", "adult_meta"):
+    for section in ("directories", "rename", "category", "wash", "ai"):
         value = raw.get(section)
         if isinstance(value, dict):
             for key, item in value.items():
@@ -833,30 +828,6 @@ def merge_organizer_config(current: dict | None, payload: object) -> dict:
             section["enabled"] = _as_bool(update["enabled"], "AI 启用状态")
         if section["enabled"] and not section["model"]:
             raise ValueError("启用 AI 增强后请填写模型名称")
-    if "adult_meta" in payload:
-        update = payload["adult_meta"]
-        if not isinstance(update, dict):
-            raise ValueError("小姐姐元数据 API 配置格式有误")
-        section = config["adult_meta"]
-        if "enabled" in update:
-            section["enabled"] = _as_bool(update["enabled"], "启用小姐姐元数据 API")
-        for key, label, limit in (
-            ("api_url", "小姐姐元数据 API 地址", 500),
-            ("api_key", "ThePornDB Token", 512),
-        ):
-            if key in update:
-                section[key] = _clean_text(update[key], limit, label)
-        if section["api_url"]:
-            try:
-                section["api_url"] = normalize_http_url(
-                    section["api_url"], "小姐姐元数据 API 地址"
-                )
-            except GenerationError as exc:
-                raise ValueError(str(exc)) from exc
-        else:
-            section["api_url"] = DEFAULT_ORGANIZER_CONFIG["adult_meta"]["api_url"]
-        if section["enabled"] and not section["api_key"]:
-            raise ValueError("启用小姐姐元数据 API 后请填写 ThePornDB Token")
     return config
 
 
@@ -1295,28 +1266,25 @@ def _adult_code_compact(code: object) -> str:
     return re.sub(r"[^A-Z0-9]+", "", _normalize_adult_code(str(code or "")))
 
 
-def _adult_meta_lookup(metadata: dict, config: dict, proxy: str) -> dict:
-    """Optional ThePornDB enrichment by normalized JAV code; failures fall back to filename."""
+def _metatube_lookup(metadata: dict, settings: dict, proxy: str) -> dict:
+    """Optional MetaTube server enrichment by normalized JAV code; failures keep filename metadata."""
     code = str(metadata.get("code") or "").strip()
-    api_key = str(config.get("api_key") or "").strip()
-    if not code or not api_key:
+    server = str(settings.get("metatube_server") or "").strip().rstrip("/")
+    if not code or not server:
         return {}
-    base = str(config.get("api_url") or "https://api.theporndb.net").strip().rstrip("/")
-    if not base:
-        base = "https://api.theporndb.net"
-    endpoint = base if base.endswith("/jav") else base + "/jav"
-    query = urllib.parse.urlencode({"q": code, "per_page": 5})
-    request = urllib.request.Request(
-        f"{endpoint}?{query}",
-        headers={
-            "Accept": "application/json",
-            "Authorization": f"Bearer {api_key}",
-            "User-Agent": "Strmbank",
-        },
+    if server.lower().endswith("/v1"):
+        server = server[:-3].rstrip("/")
+    token = str(settings.get("metatube_token") or "").strip()
+    headers = {"Accept": "application/json", "User-Agent": "Strmbank"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    search_request = urllib.request.Request(
+        f"{server}/v1/movies/search?{urllib.parse.urlencode({'q': code, 'fallback': 'true'})}",
+        headers=headers,
     )
     try:
         payload = _request_json(
-            request, proxy=proxy, label="小姐姐元数据接口", timeout=15
+            search_request, proxy=proxy, label="MetaTube 搜索", timeout=15
         )
     except Exception:  # noqa: BLE001 - optional metadata, filename result is retained
         return {}
@@ -1328,48 +1296,62 @@ def _adult_meta_lookup(metadata: dict, config: dict, proxy: str) -> dict:
     for item in items:
         if not isinstance(item, dict):
             continue
-        for key in ("sku", "external_id", "title", "slug", "url"):
-            if target and target in _adult_code_compact(str(item.get(key) or "")):
-                chosen = item
-                break
-        if chosen:
+        number = _adult_code_compact(str(item.get("number") or ""))
+        if number == target:
+            chosen = item
             break
+        if chosen is None and target and (target in number or target in _adult_code_compact(str(item.get("title") or ""))):
+            chosen = item
     if not chosen:
         return {}
+    detail = chosen
+    provider = str(chosen.get("provider") or "").strip()
+    movie_id = str(chosen.get("id") or "").strip()
+    if provider and movie_id:
+        detail_request = urllib.request.Request(
+            f"{server}/v1/movies/{urllib.parse.quote(provider, safe='')}/{urllib.parse.quote(movie_id, safe='')}",
+            headers=headers,
+        )
+        try:
+            detail_payload = _request_json(
+                detail_request, proxy=proxy, label="MetaTube 详情", timeout=15
+            )
+            if isinstance(detail_payload, dict) and isinstance(detail_payload.get("data"), dict):
+                detail = detail_payload["data"]
+        except Exception:  # noqa: BLE001 - search result is still useful
+            detail = chosen
     result: dict[str, Any] = {}
-    title = str(chosen.get("title") or "").strip()
+    title = str(detail.get("title") or chosen.get("title") or "").strip()
     if title:
         result["title"] = title
-    date_text = str(chosen.get("date") or "").strip()
+    date_text = str(detail.get("release_date") or chosen.get("release_date") or "").strip()
     year_match = re.match(r"(\d{4})", date_text)
     if year_match:
         result["year"] = int(year_match.group(1))
         result["release_date"] = date_text
-    site = chosen.get("site")
-    if isinstance(site, dict):
-        sitename = str(site.get("name") or site.get("short_name") or "").strip()
-        if sitename:
-            result["studio"] = sitename
-    performers = []
-    for performer in chosen.get("performers") or []:
-        if isinstance(performer, dict):
-            name = str(performer.get("name") or performer.get("full_name") or "").strip()
-            if name:
-                performers.append(name)
-    if performers:
-        result["performers"] = performers
-        result["actress"] = " ".join(performers)
-    tags = []
-    for tag in chosen.get("tags") or []:
-        if isinstance(tag, dict):
-            name = str(tag.get("name") or "").strip()
-            if name:
-                tags.append(name)
-    if tags:
-        result["genres"] = tags
-        result["tags"] = tags
-    if chosen.get("id") not in (None, ""):
-        result["adult_meta_id"] = str(chosen.get("id"))
+    actors = detail.get("actors") or chosen.get("actors") or []
+    if isinstance(actors, list):
+        performers = [str(item).strip() for item in actors if str(item).strip()]
+        if performers:
+            result["performers"] = performers
+            result["actress"] = " ".join(performers)
+    maker = str(detail.get("maker") or "").strip()
+    label = str(detail.get("label") or "").strip()
+    if maker or label:
+        result["studio"] = maker or label
+    genres = detail.get("genres") or []
+    if isinstance(genres, list):
+        tags = [str(item).strip() for item in genres if str(item).strip()]
+        if tags:
+            result["genres"] = tags
+            result["tags"] = tags
+    series = str(detail.get("series") or "").strip()
+    if series:
+        result["series"] = series
+    if provider:
+        result["meta_provider"] = provider
+    if movie_id:
+        result["meta_id"] = movie_id
     return result
 
 
@@ -1871,11 +1853,11 @@ def run_organizer(
     ai_config = config.get("ai") or {}
     tmdb_enabled = bool(str(settings.get("tmdb_api_key") or "").strip())
     genre_cache: dict[str, dict[int, str]] = {}
-    adult_meta_config = config.get("adult_meta") or {}
-    adult_meta_enabled = bool(
-        adult_meta_config.get("enabled") and adult_meta_config.get("api_key")
+    metatube_enabled = bool(
+        settings.get("metatube_enabled")
+        and str(settings.get("metatube_server") or "").strip()
     )
-    adult_meta_cache: dict[str, dict] = {}
+    metatube_cache: dict[str, dict] = {}
     planned: dict[str, dict] = {}
     planned_versions: dict[tuple, list[dict]] = {}
     items: list[dict] = []
@@ -1983,13 +1965,13 @@ def run_organizer(
                             source_type = "tmdb"
             if is_adult:
                 source_type = "filename_code"
-            if is_adult and adult_meta_enabled:
+            if is_adult and metatube_enabled:
                 api_cache_key = _normalize_adult_code(str(metadata.get("code") or ""))
-                if api_cache_key not in adult_meta_cache:
-                    adult_meta_cache[api_cache_key] = _adult_meta_lookup(
-                        metadata, adult_meta_config, proxy
+                if api_cache_key not in metatube_cache:
+                    metatube_cache[api_cache_key] = _metatube_lookup(
+                        metadata, settings, proxy
                     )
-                api_meta = adult_meta_cache.get(api_cache_key) or {}
+                api_meta = metatube_cache.get(api_cache_key) or {}
                 if api_meta:
                     metadata.update(api_meta)
                     source_type = "adult_api"
@@ -2537,11 +2519,11 @@ def run_p115_organizer(
     ai_config = config.get("ai") or {}
     tmdb_enabled = bool(str(settings.get("tmdb_api_key") or "").strip())
     genre_cache: dict[str, dict[int, str]] = {}
-    adult_meta_config = config.get("adult_meta") or {}
-    adult_meta_enabled = bool(
-        adult_meta_config.get("enabled") and adult_meta_config.get("api_key")
+    metatube_enabled = bool(
+        settings.get("metatube_enabled")
+        and str(settings.get("metatube_server") or "").strip()
     )
-    adult_meta_cache: dict[str, dict] = {}
+    metatube_cache: dict[str, dict] = {}
     counts = {
         "scanned": 0,
         "moved": 0,
@@ -2715,13 +2697,13 @@ def run_p115_organizer(
                         source_type = "ai"
                 if is_adult:
                     source_type = "filename_code"
-                if is_adult and adult_meta_enabled:
+                if is_adult and metatube_enabled:
                     api_cache_key = _normalize_adult_code(str(metadata.get("code") or ""))
-                    if api_cache_key not in adult_meta_cache:
-                        adult_meta_cache[api_cache_key] = _adult_meta_lookup(
-                            metadata, adult_meta_config, proxy
+                    if api_cache_key not in metatube_cache:
+                        metatube_cache[api_cache_key] = _metatube_lookup(
+                            metadata, settings, proxy
                         )
-                    api_meta = adult_meta_cache.get(api_cache_key) or {}
+                    api_meta = metatube_cache.get(api_cache_key) or {}
                     if api_meta:
                         metadata.update(api_meta)
                         source_type = "adult_api"
