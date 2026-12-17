@@ -6064,3 +6064,35 @@ html[data-theme="light"] .tag-chip {
 @media (max-width: 760px) {
   .p115-grid { grid-template-columns: 1fr; }
 }
+/* subscriptions tabs, filters and provider settings */
+.subscription-page { display: flex; flex-direction: column; gap: 16px; }
+.subscription-tabs { margin-bottom: 0; }
+.subscription-search-panel { gap: 14px; }
+.subscription-top-search { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 5px 6px 5px 14px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--panel-2); }
+.subscription-top-search .cinema-search-icon { color: var(--muted); }
+.subscription-top-search input { flex: 1; min-width: 0; height: 38px; padding: 0 6px; border: 0; outline: 0; background: transparent; color: var(--text); font-size: 14px; }
+.subscription-top-search input::placeholder { color: var(--muted); }
+.subscription-top-search .cinema-search-button { height: 36px; }
+.subscription-filter-form { display: flex; flex-direction: column; gap: 12px; }
+.subscription-media-tabs { display: flex; gap: 7px; flex-wrap: wrap; }
+.subscription-media-tab { padding: 7px 16px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel-2); color: var(--text-soft); font-size: 13px; cursor: pointer; }
+.subscription-media-tab:hover { border-color: var(--line-strong); }
+.subscription-media-tab.active { border-color: rgba(255, 122, 69, .55); color: var(--accent-strong); background: var(--accent-soft); }
+.subscription-filter-selects { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; }
+.subscription-filter-selects label { display: flex; flex-direction: column; gap: 6px; min-width: 132px; flex: 1 1 132px; color: var(--muted); font-size: 12px; }
+.subscription-filter-selects select { height: 40px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); color: var(--text); font-size: 13px; }
+.subscription-filter-selects .btn { height: 40px; flex: 0 0 auto; }
+.subscription-results-panel .subscription-grid { margin-top: 14px; }
+.subscription-provider-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 14px; }
+.subscription-provider-card { display: flex; flex-direction: column; gap: 12px; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel-2); min-width: 0; }
+.subscription-provider-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.subscription-provider-head h3 { margin: 3px 0 0; color: var(--text); font-size: 17px; }
+.subscription-provider-toggle { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; cursor: pointer; }
+.subscription-provider-toggle input { position: absolute; opacity: 0; pointer-events: none; }
+.subscription-provider-toggle input:checked + .switch { background: var(--accent); }
+.subscription-provider-field-grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
+.subscription-provider-card .field { min-width: 0; }
+@media (max-width: 760px) {
+  .subscription-filter-selects label { flex-basis: 120px; min-width: 120px; }
+  .subscription-filter-selects .btn { flex: 1 1 100%; }
+}

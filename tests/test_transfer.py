@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from app import cloud, transfer
+from app import cloud, organizer, transfer
 from app.config import load_config
 from app.service import AppService, ServiceError
 
@@ -255,6 +255,97 @@ class TransferServiceTests(unittest.TestCase):
         self.assertEqual(
             [item["path"] for item in child["directories"]],
             ["/资源库/电影", "/资源库/剧集"],
+        )
+
+    def test_subscription_provider_settings_are_saved_and_masked(self) -> None:
+        initial = self.service.get_subscription_settings()
+        self.assertEqual(
+            [item["name"] for item in initial["providers"]],
+            ["观影", "不太灵影视", "RE0", "颠影", "盘搜"],
+        )
+        self.assertTrue(all(not item["enabled"] for item in initial["providers"]))
+        updated = self.service.update_subscription_settings(
+            {
+                "providers": {
+                    "观影": {
+                        "enabled": True,
+                        "base_url": "https://example.com",
+                        "api_key": "secret-key",
+                        "cookie": "secret-cookie",
+                    }
+                }
+            }
+        )
+        movie = updated["providers"][0]
+        self.assertTrue(movie["enabled"])
+        self.assertEqual(movie["base_url"], "https://example.com")
+        self.assertTrue(movie["api_key_set"])
+        self.assertTrue(movie["cookie_set"])
+        self.assertNotIn("secret-key", json.dumps(updated, ensure_ascii=False))
+        again = self.service.update_subscription_settings(
+            {"providers": {"观影": {"base_url": "https://new.example.com"}}}
+        )
+        self.assertTrue(again["providers"][0]["api_key_set"])
+        self.assertEqual(again["providers"][0]["base_url"], "https://new.example.com")
+
+    def test_discover_subscriptions_builds_tmdb_filters(self) -> None:
+        class FakeSettings(dict):
+            def get(self, key, default=None):
+                if key == "tmdb_api_key":
+                    return "key"
+                return super().get(key, default)
+
+        def fake_request(path, params, settings, proxy):
+            return {
+                "results": [
+                    {
+                        "id": 100 if path.endswith("movie") else 200,
+                        "title" if path.endswith("movie") else "name": "筛选结果",
+                        "release_date" if path.endswith("movie") else "first_air_date": "2024-01-01",
+                        "vote_average": 7.8,
+                        "poster_path": "/p.jpg",
+                        "overview": "简介",
+                        "popularity": 10,
+                    }
+                ]
+            }
+
+        with (
+            patch.object(
+                self.service,
+                "get_settings",
+                return_value=FakeSettings(
+                    tmdb_image_url="https://image.tmdb.org",
+                    tmdb_language="zh-CN",
+                ),
+            ),
+            patch.object(
+                organizer, "_tmdb_request", side_effect=fake_request
+            ) as request,
+        ):
+            movie = self.service.discover_subscriptions(
+                {
+                    "media_type": "movie",
+                    "genre": "action",
+                    "country": "CN",
+                    "year": "2024",
+                    "sort": "rating",
+                }
+            )
+            both = self.service.discover_subscriptions(
+                {"media_type": "all", "sort": "newest"}
+            )
+        self.assertEqual(movie["total"], 1)
+        first_params = request.call_args_list[0].args[1]
+        self.assertEqual(request.call_args_list[0].args[0], "/discover/movie")
+        self.assertEqual(first_params["with_genres"], "28")
+        self.assertEqual(first_params["with_origin_country"], "CN")
+        self.assertEqual(first_params["primary_release_year"], "2024")
+        self.assertEqual(first_params["sort_by"], "vote_average.desc")
+        self.assertEqual(both["total"], 2)
+        self.assertEqual(
+            [call.args[0] for call in request.call_args_list[1:]],
+            ["/discover/movie", "/discover/tv"],
         )
 
 

@@ -20,6 +20,7 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 from . import cloud, emby, notifications, organizer, p115_auth, p115_store, p115_sync, scraper, transfer
 from .cloud import (
@@ -2004,6 +2005,7 @@ class AppService:
             "year": date_text[:4] if date_text[:4].isdigit() else "",
             "overview": str(item.get("overview") or "").strip(),
             "rating": rating,
+            "popularity": float(item.get("popularity") or 0),
             "poster_url": (
                 f"{image_base}/t/p/w342{poster_path}"
                 if poster_path.startswith("/")
@@ -2119,6 +2121,205 @@ class AppService:
             "total": len(items),
             "target_path": str(aliyun_config.get("target_path") or "/影视整理/等待整理"),
             "period": "本周趋势",
+        }
+
+    @staticmethod
+    def _subscription_provider_names() -> tuple[str, ...]:
+        return ("观影", "不太灵影视", "RE0", "颠影", "盘搜")
+
+    @classmethod
+    def _subscription_settings_defaults(cls) -> dict:
+        return {
+            "providers": {
+                name: {
+                    "enabled": False,
+                    "base_url": "",
+                    "api_key": "",
+                    "cookie": "",
+                }
+                for name in cls._subscription_provider_names()
+            }
+        }
+
+    @classmethod
+    def _load_subscription_settings(cls, raw: str) -> dict:
+        config = cls._subscription_settings_defaults()
+        if not raw:
+            return config
+        try:
+            stored = json.loads(raw)
+        except (TypeError, json.JSONDecodeError):
+            return config
+        providers = stored.get("providers") if isinstance(stored, dict) else None
+        if not isinstance(providers, dict):
+            return config
+        for name in cls._subscription_provider_names():
+            item = providers.get(name)
+            if not isinstance(item, dict):
+                continue
+            config["providers"][name] = {
+                "enabled": bool(item.get("enabled")),
+                "base_url": str(item.get("base_url") or "").strip(),
+                "api_key": str(item.get("api_key") or "").strip(),
+                "cookie": str(item.get("cookie") or "").strip(),
+            }
+        return config
+
+    def get_subscription_settings(self) -> dict:
+        with self.db() as conn:
+            raw = _meta(conn).get("subscription_provider_settings", "")
+        config = self._load_subscription_settings(raw)
+        providers = []
+        for name in self._subscription_provider_names():
+            item = config["providers"][name]
+            providers.append(
+                {
+                    "name": name,
+                    "enabled": bool(item.get("enabled")),
+                    "base_url": str(item.get("base_url") or ""),
+                    "api_key_set": bool(item.get("api_key")),
+                    "cookie_set": bool(item.get("cookie")),
+                }
+            )
+        return {"providers": providers}
+
+    def update_subscription_settings(self, payload: object) -> dict:
+        if not isinstance(payload, dict):
+            raise ServiceError("订阅设置格式有误", 400, "invalid_subscription_settings")
+        incoming = payload.get("providers")
+        if not isinstance(incoming, dict):
+            raise ServiceError("订阅设置缺少影视来源配置", 400, "invalid_subscription_settings")
+        with self.db() as conn:
+            config = self._load_subscription_settings(
+                _meta(conn).get("subscription_provider_settings", "")
+            )
+            for name in self._subscription_provider_names():
+                item = incoming.get(name)
+                if not isinstance(item, dict):
+                    continue
+                current = config["providers"][name]
+                if "enabled" in item:
+                    current["enabled"] = bool(item.get("enabled"))
+                if "base_url" in item:
+                    current["base_url"] = str(item.get("base_url") or "").strip()
+                if item.get("clear_api_key"):
+                    current["api_key"] = ""
+                elif str(item.get("api_key") or "").strip():
+                    current["api_key"] = str(item.get("api_key")).strip()
+                if item.get("clear_cookie"):
+                    current["cookie"] = ""
+                elif str(item.get("cookie") or "").strip():
+                    current["cookie"] = str(item.get("cookie")).strip()
+            _set_meta(
+                conn,
+                "subscription_provider_settings",
+                json.dumps(config, ensure_ascii=False),
+            )
+        return self.get_subscription_settings()
+
+    def discover_subscriptions(self, payload: object) -> dict:
+        if not isinstance(payload, dict):
+            payload = {}
+        media_type = str(payload.get("media_type") or "all").strip().lower()
+        if media_type not in {"all", "movie", "tv"}:
+            media_type = "all"
+        genre = str(payload.get("genre") or "").strip().lower()
+        country = str(payload.get("country") or "").strip().upper()
+        year = str(payload.get("year") or "").strip()
+        sort = str(payload.get("sort") or "popularity").strip().lower()
+        settings, language, proxy, image_base = self._subscription_tmdb_context()
+        genre_map = {
+            "action": {"movie": "28", "tv": "10759"},
+            "adventure": {"movie": "12", "tv": "10759"},
+            "animation": {"movie": "16", "tv": "16"},
+            "comedy": {"movie": "35", "tv": "35"},
+            "crime": {"movie": "80", "tv": "80"},
+            "documentary": {"movie": "99", "tv": "99"},
+            "drama": {"movie": "18", "tv": "18"},
+            "family": {"movie": "10751", "tv": "10751"},
+            "fantasy": {"movie": "14", "tv": "10765"},
+            "history": {"movie": "36", "tv": "10768"},
+            "horror": {"movie": "27", "tv": "9648"},
+            "mystery": {"movie": "9648", "tv": "9648"},
+            "romance": {"movie": "10749", "tv": "10749"},
+            "scifi": {"movie": "878", "tv": "10765"},
+            "thriller": {"movie": "53", "tv": "80"},
+            "war": {"movie": "10752", "tv": "10768"},
+        }
+        sort_map = {
+            "popularity": {
+                "movie": "popularity.desc",
+                "tv": "popularity.desc",
+            },
+            "rating": {
+                "movie": "vote_average.desc",
+                "tv": "vote_average.desc",
+            },
+            "newest": {
+                "movie": "primary_release_date.desc",
+                "tv": "first_air_date.desc",
+            },
+        }
+        if sort not in sort_map:
+            sort = "popularity"
+        wanted_types = ["movie", "tv"] if media_type == "all" else [media_type]
+        combined: list[dict] = []
+        for item_type in wanted_types:
+            params: dict[str, Any] = {
+                "language": language,
+                "include_adult": "false",
+                "page": 1,
+                "sort_by": sort_map[sort][item_type],
+            }
+            if sort == "rating":
+                params["vote_count.gte"] = 50
+            if genre and genre in genre_map:
+                params["with_genres"] = genre_map[genre][item_type]
+            if country:
+                params["with_origin_country"] = country
+            if year:
+                if re.fullmatch(r"(?:19|20)\d{2}-(?:19|20)\d{2}", year):
+                    start, end = year.split("-", 1)
+                    if item_type == "movie":
+                        params["primary_release_date.gte"] = f"{start}-01-01"
+                        params["primary_release_date.lte"] = f"{end}-12-31"
+                    else:
+                        params["first_air_date.gte"] = f"{start}-01-01"
+                        params["first_air_date.lte"] = f"{end}-12-31"
+                elif re.fullmatch(r"(?:19|20)\d{2}", year):
+                    params[
+                        "primary_release_year" if item_type == "movie" else "first_air_date_year"
+                    ] = year
+            try:
+                data = organizer._tmdb_request(
+                    f"/discover/{item_type}", params, settings, proxy
+                )
+            except organizer.OrganizerError as exc:
+                raise ServiceError(
+                    f"TMDB 分类筛选失败：{exc}",
+                    502,
+                    "tmdb_discover_failed",
+                ) from exc
+            for raw in data.get("results") or []:
+                normalized = self._subscription_item_payload(raw, item_type, image_base)
+                if normalized:
+                    combined.append(normalized)
+        if sort == "rating":
+            combined.sort(key=lambda item: item.get("rating") or 0, reverse=True)
+        elif sort == "newest":
+            combined.sort(key=lambda item: item.get("year") or "", reverse=True)
+        else:
+            combined.sort(key=lambda item: item.get("popularity") or 0, reverse=True)
+        return {
+            "results": combined[:30],
+            "total": len(combined[:30]),
+            "media_type": media_type,
+            "filters": {
+                "genre": genre,
+                "country": country,
+                "year": year,
+                "sort": sort,
+            },
         }
 
     def get_subscriptions(self) -> dict:

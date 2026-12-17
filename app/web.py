@@ -597,6 +597,15 @@ class WebHandler(BaseHTTPRequestHandler):
             return allow({"POST": WebHandler._api_subscriptions_search})
         if path == "/api/subscriptions/trending":
             return allow({"GET": WebHandler._api_subscriptions_trending})
+        if path == "/api/subscriptions/settings":
+            return allow(
+                {
+                    "GET": WebHandler._api_subscriptions_settings_get,
+                    "POST": WebHandler._api_subscriptions_settings_update,
+                }
+            )
+        if path == "/api/subscriptions/discover":
+            return allow({"POST": WebHandler._api_subscriptions_discover})
         if path == "/api/subscriptions/add":
             return allow({"POST": WebHandler._api_subscriptions_add})
         if path == "/api/subscriptions/remove":
@@ -985,6 +994,21 @@ class WebHandler(BaseHTTPRequestHandler):
         self, service, session, token, method, path, query
     ) -> None:
         self._send_json(200, service.get_subscription_trending())
+
+    def _api_subscriptions_settings_get(
+        self, service, session, token, method, path, query
+    ) -> None:
+        self._send_json(200, service.get_subscription_settings())
+
+    def _api_subscriptions_settings_update(
+        self, service, session, token, method, path, query
+    ) -> None:
+        self._send_json(200, service.update_subscription_settings(self._read_json()))
+
+    def _api_subscriptions_discover(
+        self, service, session, token, method, path, query
+    ) -> None:
+        self._send_json(200, service.discover_subscriptions(self._read_json()))
 
     def _api_subscriptions_add(
         self, service, session, token, method, path, query
