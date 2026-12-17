@@ -3852,41 +3852,33 @@ adult:
     };
     const lastStatus = statusLabels[config.last_status] || "尚未签到";
     const lastTime = config.last_run_at ? formatDateTime(config.last_run_at) : "—";
-    return `<div class="p115-checkin-inline">
-      <div class="card-title-row p115-checkin-inline-head">
-        <div class="card-title">
-          <span class="card-title-icon">${icon("check", 19)}</span>
-          <div><h2>115 每日签到</h2><p>设置每天自动签到时间，也可以随时手动签到</p></div>
+    const extraMessage = config.last_message && config.last_message !== lastStatus
+      ? ` · ${String(config.last_message).slice(0, 48)}`
+      : "";
+    return `<div class="p115-checkin-compact">
+      <div class="p115-checkin-compact-head">
+        <div class="p115-checkin-compact-title">
+          ${icon("check", 15)}
+          <strong>115 每日签到</strong>
+          <span class="badge ${config.enabled ? "badge-success" : "badge-muted"}">${config.enabled ? "已开启" : "已关闭"}</span>
         </div>
-        <span class="badge ${config.enabled ? "badge-success" : "badge-muted"}">${config.enabled ? "已开启" : "已关闭"}</span>
+        <span class="p115-checkin-compact-last">上次：${esc(lastStatus)} · ${esc(lastTime)}${esc(extraMessage)}</span>
       </div>
-      <form id="p115-checkin-form" class="form-stack" novalidate>
-        <div class="toggle-group">
-          <label class="toggle-row">
-            <span class="toggle-copy"><strong>启用每日自动签到</strong><small>开启后每天到达设定时间自动调用 115 签到，每天最多执行一次。</small></span>
-            <input id="p115-checkin-enabled" name="enabled" type="checkbox" ${config.enabled ? "checked" : ""}>
-            <span class="switch" aria-hidden="true"></span>
-          </label>
-        </div>
-        <div class="p115-checkin-grid">
-          <div class="field">
-            <label for="p115-checkin-time">每天签到时间</label>
-            <input id="p115-checkin-time" name="time" type="time" value="${esc(config.time || "08:00")}" autocomplete="off">
-            <span class="help">使用服务器本地时区，例如 08:00 表示每天早上八点签到。</span>
-          </div>
-          <div class="p115-checkin-last">
-            <span class="eyebrow">上次签到</span>
-            <strong>${esc(lastStatus)}</strong>
-            <span>${esc(lastTime)}</span>
-            ${config.last_message ? `<small>${esc(config.last_message)}</small>` : ""}
-          </div>
-        </div>
-        <div class="form-error" id="p115-checkin-error" role="alert" hidden></div>
-        <div class="form-actions">
-          <button class="btn btn-secondary" type="button" data-action="run-p115-checkin">${icon("check", 16)}手动签到</button>
-          <button class="btn btn-primary" type="submit">${icon("save", 16)}保存签到设置</button>
-        </div>
+      <form id="p115-checkin-form" class="p115-checkin-form" novalidate>
+        <label class="p115-checkin-toggle" title="每天到达设置时间自动签到一次">
+          <input id="p115-checkin-enabled" name="enabled" type="checkbox" ${config.enabled ? "checked" : ""}>
+          <span class="switch" aria-hidden="true"></span>
+          <span>每日自动签到</span>
+        </label>
+        <label class="p115-checkin-time-field" for="p115-checkin-time">
+          <span>签到时间</span>
+          <input id="p115-checkin-time" name="time" type="time" value="${esc(config.time || "08:00")}" autocomplete="off" title="使用服务器本地时区">
+        </label>
+        <span class="p115-checkin-spacer"></span>
+        <button class="btn btn-secondary btn-sm" type="button" data-action="run-p115-checkin">${icon("check", 14)}手动签到</button>
+        <button class="btn btn-primary btn-sm" type="submit">保存</button>
       </form>
+      <div class="form-error" id="p115-checkin-error" role="alert" hidden></div>
     </div>`;
   }
 
