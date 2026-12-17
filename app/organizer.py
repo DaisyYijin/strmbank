@@ -609,6 +609,7 @@ def parse_category_yaml(text: object) -> list[dict]:
                         "series",
                         "tags",
                         "meta_provider",
+                        "meta_id",
                     }:
                         raise ValueError(f"二级分类 YAML 不支持条件：{raw_key}")
                     _yaml_condition_tokens(key, raw_value)
@@ -759,6 +760,11 @@ def _select_category_yaml(item: dict, rules: list[dict]) -> str:
             elif key == "meta_provider":
                 ok = _yaml_value_matches(
                     {str(item.get("meta_provider") or "").lower()},
+                    spec,
+                )
+            elif key == "meta_id":
+                ok = _yaml_value_matches(
+                    {str(item.get("meta_id") or "").lower()},
                     spec,
                 )
             else:
