@@ -21,7 +21,9 @@ SHARE_RE = re.compile(r"https?://(?:115\.com|115cdn\.com|anxia\.com)/s/[A-Za-z0-
 
 
 def _get(url: str, *, headers: dict | None = None, opener=None, data: bytes | None = None, timeout: int = 15) -> tuple[int, bytes]:
-    req_headers = {"User-Agent": USER_AGENT, "Accept": "*/*"}
+    # Keep the request header shape minimal. Guanying binds its anti-bot
+    # clearance to the exact header shape; adding Accept there breaks it.
+    req_headers = {"User-Agent": USER_AGENT}
     if headers:
         req_headers.update(headers)
     request = urllib.request.Request(url, data=data, headers=req_headers, method="POST" if data is not None else "GET")
@@ -177,32 +179,41 @@ def _guanying_opener(base: str) -> urllib.request.OpenerDirector:
 
 def _guanying_pow(opener: urllib.request.OpenerDirector, base: str) -> tuple[bool, str]:
     """Solve the site's RSW proof-of-work challenge and store its cookie."""
-    try:
-        status, raw = _get(base + "/res/pow", opener=opener, timeout=15)
-        if status != 200:
-            return False, f"获取观影浏览器验证挑战失败（HTTP {status}）"
-        challenge = json.loads(raw.decode("utf-8", errors="replace"))
-        modulus = int(str(challenge.get("N") or ""), 16)
-        value = int(str(challenge.get("x") or ""), 16)
-        rounds = int(challenge.get("t") or 0)
-        if not modulus or not value or rounds <= 0 or rounds > 10000000:
-            return False, "观影浏览器验证挑战格式异常"
-        for _ in range(rounds):
-            value = (value * value) % modulus
-        form = urllib.parse.urlencode({"y": format(value, "x")}).encode()
-        status2, raw2 = _get(
-            base + "/res/pow",
-            data=form,
-            opener=opener,
-            headers={"Content-Type": "application/x-www-form-urlencoded"},
-            timeout=15,
-        )
-        payload = json.loads(raw2.decode("utf-8", errors="replace"))
-        if status2 == 200 and payload.get("success"):
-            return True, ""
-        return False, "观影浏览器验证提交被站点拒绝，请稍后重试"
-    except Exception as exc:  # noqa: BLE001
-        return False, f"观影浏览器验证处理失败：{exc}"
+    last_message = "观影浏览器验证提交被站点拒绝，请稍后重试"
+    for _ in range(2):
+        try:
+            status, raw = _get(base + "/res/pow", opener=opener, timeout=15)
+            if status != 200:
+                last_message = f"获取观影浏览器验证挑战失败（HTTP {status}）"
+                continue
+            challenge = json.loads(raw.decode("utf-8", errors="replace"))
+            modulus = int(str(challenge.get("N") or ""), 16)
+            value = int(str(challenge.get("x") or ""), 16)
+            rounds = int(challenge.get("t") or 0)
+            if not modulus or not value or rounds <= 0 or rounds > 10000000:
+                last_message = "观影浏览器验证挑战格式异常"
+                continue
+            for _ in range(rounds):
+                value = (value * value) % modulus
+            form = urllib.parse.urlencode({"y": format(value, "x")}).encode()
+            status2, raw2 = _get(
+                base + "/res/pow",
+                data=form,
+                opener=opener,
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+                timeout=15,
+            )
+            text2 = raw2.decode("utf-8", errors="replace")
+            try:
+                payload = json.loads(text2)
+            except json.JSONDecodeError:
+                payload = {}
+            if status2 == 200 and isinstance(payload, dict) and payload.get("success"):
+                return True, ""
+            last_message = f"观影浏览器验证提交被站点拒绝（HTTP {status2}）：{text2[:120]}"
+        except Exception as exc:  # noqa: BLE001
+            last_message = f"观影浏览器验证处理失败：{exc}"
+    return False, last_message
 
 
 def _guanying_login(base: str, username: str, password: str) -> tuple[bool, str, urllib.request.OpenerDirector | None]:
