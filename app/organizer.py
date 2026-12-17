@@ -170,7 +170,31 @@ CLOUD_JUNK_KEYWORDS = (
     "sample",
     "trailer",
     "预告",
+    "苍老师",
+    "强力推荐",
+    "官方指定",
+    "官方网站",
+    "全网最",
+    "体育平台",
+    "电竞平台",
+    "直播平台",
+    "棋牌",
+    "博彩",
+    "彩票",
+    "免费观看",
+    "在线观看",
+    "高清影院",
+    "影视大全",
+    "永久地址",
+    "点击进入",
+    "下载app",
+    "加微信",
+    "加qq",
+    "qq群",
+    "网址",
 )
+CLOUD_JUNK_MAX_VIDEO_BYTES = 30 * 1024 * 1024
+CLOUD_JUNK_MIN_VIDEO_BYTES = 1024
 
 TEMPLATE_VARIABLES = {
     "title": "识别后的片名",
@@ -1655,6 +1679,8 @@ ADULT_CODE_PREFIXES = {
     "REBD", "ROE", "ROYD", "RVH", "SAVR", "SIMM", "SIRO", "SIVR", "SNIS",
     "SONE", "SSIS", "SSNI", "STARS", "START", "TOKYOHOT", "TPPN", "VRKM",
     "WAAA", "CARIBBEANCOM", "1PONDO",
+    "IDPC", "DVAJ", "GARE", "MIZD", "MKN", "NACR", "NKKD", "NSPS", "PMP",
+    "SHKD", "SGA", "URE", "VEC", "VEMA", "YMDD",
 }
 ADULT_CODE_EXCLUDED = {
     "X264", "X265", "H264", "H265", "HEVC", "AVC", "AV1", "AAC", "AC3",
@@ -1681,9 +1707,14 @@ def _find_adult_code(stem: str) -> tuple[str, str, str, int, int] | None:
         number = fc2.group(1)
         return f"FC2-PPV-{number}", "FC2", number, fc2.start(), fc2.end()
     for match in re.finditer(
-        r"(?i)(?:^|[^a-z0-9])([a-z0-9]{2,10})-(\d{2,6})(?![a-z0-9])", stem
+        r"(?i)(?:^|[^a-z0-9])([a-z0-9]{2,10})-(\d{2,6})([a-z]{0,4})?(?![a-z0-9])",
+        stem,
     ):
-        raw_prefix, number = match.group(1), match.group(2)
+        raw_prefix, number, raw_suffix = (
+            match.group(1),
+            match.group(2),
+            match.group(3) or "",
+        )
         prefix = raw_prefix.upper()
         if prefix in ADULT_CODE_EXCLUDED or not re.search(r"[A-Z]", prefix):
             continue
@@ -1693,7 +1724,9 @@ def _find_adult_code(stem: str) -> tuple[str, str, str, int, int] | None:
             or number.startswith("0")
         ):
             continue
-        return f"{prefix}-{number}", prefix, number, match.start(), match.end()
+        suffix = raw_suffix.upper()
+        full_number = f"{number}{suffix}"
+        return f"{prefix}-{full_number}", prefix, full_number, match.start(), match.end()
     return None
 
 
@@ -3204,7 +3237,23 @@ def _cloud_junk(entry: dict) -> bool:
     suffix = PurePosixPath(name).suffix.lower()
     if suffix in CLOUD_JUNK_EXTENSIONS:
         return True
-    return any(keyword in lowered for keyword in CLOUD_JUNK_KEYWORDS)
+    compact = re.sub(r"[^0-9a-z\u4e00-\u9fff]+", "", lowered)
+    for keyword in CLOUD_JUNK_KEYWORDS:
+        normalized_keyword = re.sub(r"[^0-9a-z\u4e00-\u9fff]+", "", keyword.lower())
+        if keyword in lowered or (normalized_keyword and normalized_keyword in compact):
+            return True
+    if suffix in {
+        ".mp4", ".mkv", ".avi", ".mov", ".wmv", ".ts", ".m2ts", ".flv",
+        ".webm", ".rmvb", ".rm", ".mpg", ".mpeg", ".3gp", ".vob", ".iso",
+        ".m4v",
+    }:
+        try:
+            size = int(entry.get("size") or 0)
+        except (TypeError, ValueError):
+            size = 0
+        if CLOUD_JUNK_MIN_VIDEO_BYTES < size < CLOUD_JUNK_MAX_VIDEO_BYTES:
+            return True
+    return False
 
 
 class P115OrganizerBackend:
@@ -3796,6 +3845,13 @@ def run_p115_organizer(
                 continue
             counts["scanned"] += 1
             sidecars = _cloud_sidecars(entry, waiting_entries)
+            if _cloud_junk(entry):
+                counts["unrecognized"] += 1
+                rel = unique_rel(entry["rel_path"], redundant_used)
+                dest = move_group(entry, sidecars, redundant_root, rel)
+                redundant_used.add(rel)
+                add_item(entry, dest, "unrecognized", {}, "广告或垃圾视频")
+                continue
             try:
                 entry_sha1 = str(entry.get("sha1") or "").strip().lower()
                 if entry_sha1 and entry_sha1 in known_sha1:
@@ -3810,13 +3866,6 @@ def run_p115_organizer(
                         {"title": entry.get("name") or "", "original_name": entry.get("name") or ""},
                         "SHA1 已存在于媒体库现有文件",
                     )
-                    continue
-                if _cloud_junk(entry):
-                    counts["unrecognized"] += 1
-                    rel = unique_rel(entry["rel_path"], redundant_used)
-                    dest = move_group(entry, sidecars, redundant_root, rel)
-                    redundant_used.add(rel)
-                    add_item(entry, dest, "unrecognized", {}, "广告或垃圾视频")
                     continue
                 parsed = parse_media_filename(entry["name"])
                 metadata = dict(parsed)

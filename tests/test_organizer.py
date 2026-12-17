@@ -705,6 +705,42 @@ class OrganizerModuleTests(unittest.TestCase):
         self.assertEqual(normal["media_type"], "movie")
         self.assertFalse(normal.get("code"))
 
+    def test_adult_code_supports_lowercase_and_letter_suffix(self) -> None:
+        parsed = organizer.parse_media_filename("idpc-018ch.1080p.mp4")
+        self.assertEqual(parsed["media_type"], "adult")
+        self.assertEqual(parsed["code"], "IDPC-018CH")
+        self.assertEqual(parsed["studio"], "IDPC")
+        self.assertEqual(parsed["number"], "018CH")
+        rules = organizer.parse_category_yaml(organizer.DEFAULT_CATEGORY_YAML)
+        adult_rules = [rule for rule in rules if rule["media_type"] == "adult"]
+        category = organizer._select_category_yaml(parsed, adult_rules)
+        self.assertTrue(category.startswith("小姐姐/"))
+
+    def test_cloud_junk_rejects_promotional_and_tiny_videos(self) -> None:
+        self.assertTrue(
+            organizer._cloud_junk(
+                {"name": "苍老师强力推荐.mp4", "size": 5 * 1024 * 1024}
+            )
+        )
+        self.assertTrue(
+            organizer._cloud_junk(
+                {
+                    "name": "全 网 最 劲 体 育 电 竞 直 播 平 台.url",
+                    "size": 100,
+                }
+            )
+        )
+        self.assertTrue(
+            organizer._cloud_junk(
+                {"name": "Unknown.Clip.mp4", "size": 5 * 1024 * 1024}
+            )
+        )
+        self.assertFalse(
+            organizer._cloud_junk(
+                {"name": "Normal.Movie.2026.1080p.mkv", "size": 2 * 1024 * 1024 * 1024}
+            )
+        )
+
     def test_existing_yaml_gets_adult_scheme(self) -> None:
         self.assertIn("  /电影/动画电影:", organizer.DEFAULT_CATEGORY_YAML)
         self.assertIn("  /电视剧/国漫:", organizer.DEFAULT_CATEGORY_YAML)
@@ -1842,8 +1878,8 @@ class P115OrganizerTests(unittest.TestCase):
             [
                 {
                     "id": "1",
-                    "name": "完全不认识的广告名.mkv",
-                    "path": "/waiting/完全不认识的广告名.mkv",
+                    "name": "完全不认识的名称.mkv",
+                    "path": "/waiting/完全不认识的名称.mkv",
                     "pickcode": "newpick",
                     "size": 100,
                     "sha1": "ABCDEF123456",
@@ -1883,7 +1919,7 @@ class P115OrganizerTests(unittest.TestCase):
         self.assertEqual(result["unrecognized"], 0)
         self.assertEqual(
             backend.files["1"]["path"],
-            "/existing/完全不认识的广告名.mkv",
+            "/existing/完全不认识的名称.mkv",
         )
         self.assertEqual(result["items"][0]["action"], "existing")
 
