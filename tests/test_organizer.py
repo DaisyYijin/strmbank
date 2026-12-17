@@ -561,10 +561,37 @@ class OrganizerModuleTests(unittest.TestCase):
                 "http://metatube.local:8080/v1", "meta-token", ""
             )
         self.assertTrue(result["ok"])
-        self.assertEqual(calls[0][0], "http://metatube.local:8080/healthz")
-        self.assertIn("/v1/movies/search?", calls[1][0])
-        self.assertIn("q=SSIS-123", calls[1][0])
-        self.assertEqual(calls[1][1], "Bearer meta-token")
+        self.assertEqual(calls[0][0], "http://metatube.local:8080/")
+        self.assertEqual(calls[1][0], "http://metatube.local:8080/healthz")
+        self.assertIn("/v1/movies/search?", calls[2][0])
+        self.assertIn("q=SSIS-123", calls[2][0])
+        self.assertEqual(calls[2][1], "Bearer meta-token")
+
+        def root_identity_only(request, **kwargs):
+            if request.full_url in {
+                "http://metatube.local:8080",
+                "http://metatube.local:8080/",
+            }:
+                return {
+                    "data": {
+                        "app": "metatube",
+                        "version": "v1.4.1-d530c13",
+                    }
+                }
+            if request.full_url.endswith("/healthz"):
+                raise organizer.OrganizerError(
+                    "MetaTube 服务请求失败（HTTP 404）"
+                )
+            return {"data": []}
+
+        with patch.object(
+            organizer, "_request_json", side_effect=root_identity_only
+        ):
+            result = organizer.test_metatube(
+                "http://metatube.local:8080", "", ""
+            )
+        self.assertTrue(result["ok"])
+        self.assertIn("v1.4.1-d530c13", result["message"])
 
         def unauthorized(request, **kwargs):
             if request.full_url.endswith("/healthz"):

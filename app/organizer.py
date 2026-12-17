@@ -1451,17 +1451,35 @@ def test_metatube(server: str, token: str = "", proxy: str = "") -> dict:
     if token:
         headers["Authorization"] = f"Bearer {token}"
     effective_proxy = _proxy_for_url(base, proxy)
-    try:
-        health = _request_json(
-            urllib.request.Request(f"{base}/healthz", headers=headers),
-            proxy=effective_proxy,
-            label="MetaTube 服务",
-            timeout=10,
-        )
-    except Exception as exc:  # noqa: BLE001
-        raise OrganizerError(_p115_error(exc)) from exc
-    if not isinstance(health, dict):
-        raise OrganizerError("MetaTube 服务返回格式有误")
+    identity_verified = False
+    version = ""
+    probe_errors: list[str] = []
+    # Different MetaTube versions expose their identity at /, /healthz or /v1/providers.
+    for probe_url in (f"{base}/", f"{base}/healthz", f"{base}/v1/providers"):
+        try:
+            probe = _request_json(
+                urllib.request.Request(probe_url, headers=headers),
+                proxy=effective_proxy,
+                label="MetaTube 服务",
+                timeout=8,
+            )
+        except Exception as exc:  # noqa: BLE001
+            probe_errors.append(_p115_error(exc))
+            continue
+        if not isinstance(probe, dict):
+            probe_errors.append("服务返回内容格式有误")
+            continue
+        data = probe.get("data")
+        if isinstance(data, dict) and str(data.get("app") or "").lower() == "metatube":
+            identity_verified = True
+            version = str(data.get("version") or "")
+            break
+        if probe_url.endswith("/healthz") and (probe.get("status") or probe.get("ok")):
+            identity_verified = True
+            break
+        if probe_url.endswith("/v1/providers"):
+            identity_verified = True
+            break
     try:
         _request_json(
             urllib.request.Request(
@@ -1478,7 +1496,15 @@ def test_metatube(server: str, token: str = "", proxy: str = "") -> dict:
             raise OrganizerError("MetaTube Token 认证失败，请检查 Token") from exc
         if "HTTP 404" not in message:
             raise OrganizerError(f"MetaTube 搜索接口测试失败：{message}") from exc
-    return {"ok": True, "message": "MetaTube 连接成功"}
+        if not identity_verified:
+            detail = probe_errors[-1] if probe_errors else "搜索接口返回 404"
+            raise OrganizerError(
+                f"MetaTube 搜索接口返回 404，请检查服务地址是否正确（{detail}）"
+            ) from exc
+    message = "MetaTube 连接成功"
+    if version:
+        message += f"（{version}）"
+    return {"ok": True, "message": message}
 
 
 def _tmdb_request(
