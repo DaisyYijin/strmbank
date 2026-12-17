@@ -18,7 +18,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import notifications, organizer, p115_auth, p115_store, p115_sync
+from . import notifications, organizer, p115_auth, p115_store, p115_sync, scraper
 from .cloud import (
     SourceError,
     browse_p115_directories as browse_p115_directories_in_cloud,
@@ -160,6 +160,9 @@ class AppService:
         self._scheduler_thread: threading.Thread | None = None
         self._notification_thread: threading.Thread | None = None
         self.organizer_lock = threading.Lock()
+        self.scraper_lock = threading.Lock()
+        self._scraper_state_lock = threading.Lock()
+        self._scraper_state: dict = {"running": False, "progress": {}}
         self._recover_interrupted()
         self._auto_initialize()
 
@@ -1798,6 +1801,208 @@ class AppService:
                 ) from exc
         self.add_log(f"整理目录已准备完成：新建 {created} 个，复用 {reused} 个", "info", "organizer")
         return result
+
+    # ------------------------------------------------------------------ scraper
+
+    def _default_scraper_directory(self) -> Path:
+        sync_config = self.get_sync_config()
+        if sync_config.get("saved") and str(sync_config.get("output_dir") or "").strip():
+            try:
+                return self._resolve_sync_output_directory(sync_config.get("output_dir"))
+            except GenerationError:
+                pass
+        return (self.config.media_root / "Sync").resolve()
+
+    def get_scraper(self) -> dict:
+        settings = self.get_settings()
+        default_dir = self._default_scraper_directory()
+        with self.db() as conn:
+            raw_last = _meta(conn).get("scraper_last_run", "")
+        last_run = None
+        if raw_last:
+            try:
+                parsed = json.loads(raw_last)
+                if isinstance(parsed, dict):
+                    last_run = parsed
+            except json.JSONDecodeError:
+                last_run = None
+        with self._scraper_state_lock:
+            state = dict(self._scraper_state)
+            state["progress"] = dict(state.get("progress") or {})
+        return {
+            "default_dir": str(default_dir),
+            "media_dir": str(state.get("media_dir") or default_dir),
+            "running": bool(state.get("running")),
+            "stage": state.get("stage") or ("running" if state.get("running") else "idle"),
+            "progress": state.get("progress") or {},
+            "options": state.get("options") or {},
+            "error": state.get("error") or "",
+            "last_run": last_run,
+            "tmdb_configured": bool(str(settings.get("tmdb_api_key") or "").strip()),
+        }
+
+    def start_scrape(self, payload: object) -> dict:
+        if not isinstance(payload, dict):
+            raise ServiceError("提交的数据格式有误")
+        if not self.scraper_lock.acquire(blocking=False):
+            raise ServiceError("已有影视刮削任务在运行，请稍候", 409, "scraper_busy")
+        try:
+            settings = self.get_settings()
+            if not str(settings.get("tmdb_api_key") or "").strip():
+                raise ServiceError(
+                    "请先在设置 → TMDB 中配置 API Key",
+                    409,
+                    "scraper_tmdb_required",
+                )
+            raw_dir = str(payload.get("media_dir") or "").strip()
+            candidate = Path(raw_dir or self._default_scraper_directory()).expanduser()
+            if not candidate.is_absolute():
+                candidate = self.config.media_root / candidate
+            try:
+                media_dir = candidate.resolve()
+            except OSError as exc:
+                raise ServiceError(f"媒体目录不可用：{exc}") from exc
+            if not media_dir.is_dir():
+                raise ServiceError(f"媒体目录不存在：{media_dir}", 400, "scraper_dir_missing")
+
+            def flag(key: str, default: bool) -> bool:
+                value = payload.get(key, default)
+                if isinstance(value, bool):
+                    return value
+                if isinstance(value, str):
+                    lowered = value.strip().lower()
+                    if lowered in {"1", "true", "yes", "on"}:
+                        return True
+                    if lowered in {"0", "false", "no", "off", ""}:
+                        return False
+                return bool(value)
+
+            try:
+                limit = int(payload.get("limit", 200) or 200)
+            except (TypeError, ValueError):
+                limit = 200
+            limit = max(1, min(limit, 5000))
+            options = {
+                "overwrite": flag("overwrite", True),
+                "download_images": flag("download_images", True),
+                "write_nfo": flag("write_nfo", True),
+                "limit": limit,
+            }
+            now = utc_now()
+            with self._scraper_state_lock:
+                self._scraper_state = {
+                    "running": True,
+                    "stage": "starting",
+                    "media_dir": str(media_dir),
+                    "options": options,
+                    "progress": {
+                        "scanned": 0,
+                        "scraped": 0,
+                        "skipped": 0,
+                        "failed": 0,
+                        "total": 0,
+                        "found": 0,
+                        "current": "",
+                    },
+                    "started_at": now,
+                    "error": "",
+                }
+            self.add_log(
+                f"开始影视刮削：{media_dir}（"
+                f"{'覆盖' if options['overwrite'] else '仅补缺'}，"
+                f"生成 NFO {'是' if options['write_nfo'] else '否'}，"
+                f"下载图片 {'是' if options['download_images'] else '否'}，"
+                f"数量上限 {limit or '全部'}）",
+                "info",
+                "scraper",
+            )
+            worker = threading.Thread(
+                target=self._scraper_worker,
+                args=(media_dir, settings, options),
+                name="strmbank-scraper",
+                daemon=True,
+            )
+            worker.start()
+            return self.get_scraper()
+        except Exception:
+            if self.scraper_lock.locked():
+                self.scraper_lock.release()
+            with self._scraper_state_lock:
+                self._scraper_state["running"] = False
+            raise
+
+    def _scraper_worker(
+        self, media_dir: Path, settings: dict, options: dict
+    ) -> None:
+        last_progress_log = [0.0]
+
+        def report(progress_data: dict) -> None:
+            with self._scraper_state_lock:
+                self._scraper_state["progress"] = dict(progress_data)
+                self._scraper_state["stage"] = "scraping"
+            now = time.monotonic()
+            if now - last_progress_log[0] >= 10.0:
+                last_progress_log[0] = now
+                self.add_log(
+                    "刮削进度：已扫描 "
+                    f"{progress_data.get('scanned', 0)}/{progress_data.get('total', 0)}，"
+                    f"完成 {progress_data.get('scraped', 0)}，"
+                    f"跳过 {progress_data.get('skipped', 0)}，"
+                    f"失败 {progress_data.get('failed', 0)}",
+                    "info",
+                    "scraper",
+                )
+
+        try:
+            result = scraper.scrape_directory(
+                media_dir,
+                settings,
+                str(settings.get("project_proxy") or ""),
+                overwrite=bool(options.get("overwrite", True)),
+                download_images=bool(options.get("download_images", True)),
+                write_nfo=bool(options.get("write_nfo", True)),
+                limit=int(options.get("limit") or 200),
+                progress=report,
+            )
+            with self.db() as conn:
+                _set_meta(
+                    conn,
+                    "scraper_last_run",
+                    json.dumps(result, ensure_ascii=False),
+                )
+            with self._scraper_state_lock:
+                self._scraper_state.update(
+                    {
+                        "running": False,
+                        "stage": "finished",
+                        "progress": dict(result.get("progress") or {}),
+                        "error": "",
+                    }
+                )
+            self.add_log(
+                f"影视刮削完成：发现 {result.get('videos_found', 0)} 个视频，"
+                f"扫描 {result.get('scanned', 0)}，完成 {result.get('scraped', 0)}，"
+                f"跳过 {result.get('skipped', 0)}，失败 {result.get('failed', 0)}",
+                "success" if not result.get("failed") else "warning",
+                "scraper",
+            )
+            for issue in (result.get("issues") or [])[:5]:
+                self.add_log(f"刮削提示：{issue}", "warning", "scraper")
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("影视刮削失败")
+            message = str(exc).strip() or exc.__class__.__name__
+            with self._scraper_state_lock:
+                self._scraper_state.update(
+                    {
+                        "running": False,
+                        "stage": "failed",
+                        "error": message,
+                    }
+                )
+            self.add_log(f"影视刮削失败：{message}", "error", "scraper")
+        finally:
+            if self.scraper_lock.locked():
+                self.scraper_lock.release()
 
     def run_organizer(self, dry_run: bool = False) -> dict:
         if not self.organizer_lock.acquire(blocking=False):

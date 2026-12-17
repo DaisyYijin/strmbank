@@ -10,6 +10,7 @@
     sync: { title: "媒体同步", subtitle: "依托 115 生活日志同步媒体并生成 STRM" },
     p115: { title: "账号登陆", subtitle: "扫码登录 115 网盘，查看会员与存储容量" },
     organizer: { title: "媒体整理", subtitle: "整理目录、重命名、二级分类、洗版策略与 AI 增强" },
+    scraper: { title: "影视刮削", subtitle: "项目直接匹配 TMDB，生成 NFO 与海报、背景图" },
   notifications: { title: "消息通知", subtitle: "Telegram、企业微信、QQ 与 Emby 通知" },
     settings: { title: "设置", subtitle: "TMDB、项目代理、STRM 域名与管理员安全" },
     logs: { title: "项目日志", subtitle: "媒体整理、同步、生成和接口处理记录" },
@@ -94,6 +95,8 @@
     notifications: null,
     notificationsTab: "telegram",
     organizer: null,
+    scraper: null,
+    scraperTimer: null,
     logs: null,
     organizerTab: "directories",
     runs: [],
@@ -611,6 +614,7 @@
     const items = [
       ["dashboard", "dashboard", "概览"],
       ["organizer", "folder", "媒体整理"],
+      ["scraper", "sparkles", "影视刮削"],
       ["sync", "refresh", "媒体同步"],
       ["p115", "user", "账号登陆"],
       ["notifications", "bell", "消息通知"],
@@ -686,6 +690,7 @@
     if (state.view === "sync") return syncViewHtml();
     if (state.view === "p115") return p115ViewHtml();
     if (state.view === "organizer") return organizerViewHtml();
+    if (state.view === "scraper") return scraperViewHtml();
     if (state.view === "notifications") return notificationsViewHtml();
     if (state.view === "settings") return settingsViewHtml();
     if (state.view === "logs") return logsViewHtml();
@@ -1434,6 +1439,151 @@
       return;
     }
     applyCronExpression(value === 60 ? "0 * * * *" : `*/${value} * * * *`);
+  }
+
+  function scraperItemHtml(item) {
+    const status = item.status || "";
+    const label =
+      status === "scraped"
+        ? "已刮削"
+        : status === "skipped"
+          ? "跳过"
+          : status === "failed"
+            ? "失败"
+            : status || "处理";
+    const type = item.media_type === "tv" ? "剧集" : item.media_type === "movie" ? "电影" : "";
+    const bits = [];
+    if (item.year) bits.push(item.year);
+    if (type) bits.push(type);
+    if (item.tmdb_id) bits.push(`TMDB ${item.tmdb_id}`);
+    if (item.message) bits.push(item.message);
+    return `<div class="mini-item">
+      <span class="mini-icon">${icon("film", 18)}</span>
+      <div class="mini-main">
+        <div class="mini-title"><strong>${esc(item.title || item.file || "刮削项目")}</strong><span class="badge badge-muted">${esc(label)}</span></div>
+        <div class="mini-sub">${bits.map(esc).join(" · ")}</div>
+      </div>
+    </div>`;
+  }
+
+  function scraperViewHtml() {
+    const data = state.scraper;
+    if (!data) return loadingPanelHtml("正在读取刮削状态…");
+    const running = Boolean(data.running);
+    const progress = data.progress || {};
+    const last = data.last_run || {};
+    const options = data.options || {};
+    const items = Array.isArray(last.items) ? last.items.slice(-100).reverse() : [];
+    const checked = (key, fallback) =>
+      options[key] === undefined ? fallback : Boolean(options[key]);
+    const disabled = running ? "disabled" : "";
+    const progressHtml = running || data.error
+      ? `<section class="panel settings-card settings-card-wide">
+          <div class="card-title-row">
+            <div class="card-title"><span class="card-title-icon">${icon("sparkles", 19)}</span><div><h2>${running ? "刮削进行中" : "最近一次刮削失败"}</h2><p>${running ? "后台正在匹配 TMDB 并写入媒体目录，可离开本页稍后回来查看" : esc(data.error || "请查看项目日志")}</p></div></div>
+          </div>
+          <div class="mini-list">
+            <div class="mini-item"><span class="mini-icon">${icon("search", 18)}</span><div class="mini-main"><div class="mini-title"><strong>扫描进度</strong></div><div class="mini-sub">已扫描 ${esc(progress.scanned || 0)} / ${esc(progress.total || 0)}，发现 ${esc(progress.found || 0)} 个视频</div></div></div>
+            <div class="mini-item"><span class="mini-icon">${icon("check", 18)}</span><div class="mini-main"><div class="mini-title"><strong>处理结果</strong></div><div class="mini-sub">完成 ${esc(progress.scraped || 0)}，跳过 ${esc(progress.skipped || 0)}，失败 ${esc(progress.failed || 0)}</div></div></div>
+            ${progress.current ? `<div class="mini-item"><span class="mini-icon">${icon("film", 18)}</span><div class="mini-main"><div class="mini-title"><strong>当前文件</strong></div><div class="mini-sub">${esc(progress.current)}</div></div></div>` : ""}
+          </div>
+        </section>`
+      : "";
+    const lastHtml = last.finished_at
+      ? `<section class="panel settings-card settings-card-wide">
+          <div class="card-title-row">
+            <div class="card-title"><span class="card-title-icon">${icon("film", 19)}</span><div><h2>最近一次刮削结果</h2><p>${esc(last.media_dir || "")} · 完成 ${esc(last.scraped || 0)}，跳过 ${esc(last.skipped || 0)}，失败 ${esc(last.failed || 0)}</p></div></div>
+          </div>
+          <div class="mini-list">${items.length ? items.map(scraperItemHtml).join("") : `<p class="mini-sub">本次没有可显示的媒体项目。</p>`}</div>
+        </section>`
+      : `<section class="panel settings-card settings-card-wide"><h2>还没有刮削记录</h2><p class="help">选择媒体目录后点击「开始刮削」。项目会直接使用 TMDB 生成 NFO、海报和背景图，不依赖 Emby 刮削。</p></section>`;
+    return `<div class="settings-page">
+      <section class="panel settings-card settings-card-wide">
+        <div class="card-title-row">
+          <div class="card-title"><span class="card-title-icon">${icon("sparkles", 19)}</span><div><h2>项目影视刮削</h2><p>扫描本地媒体目录，匹配 TMDB，生成 Kodi / Emby / Jellyfin 兼容的 NFO 和海报、背景图。</p></div></div>
+        </div>
+        ${data.tmdb_configured ? "" : `<div class="inline-note spaced">${icon("info", 15)}<span>请先在 <a href="#/settings">设置 → TMDB</a> 中填写 API Key，刮削才能匹配影视信息。</span></div>`}
+        <form id="scraper-form" class="form-stack" novalidate>
+          <div class="field">
+            <label for="scraper-media-dir">媒体目录</label>
+            <input id="scraper-media-dir" name="media_dir" type="text" value="${esc(data.media_dir || data.default_dir || "")}" placeholder="${esc(data.default_dir || "/media/Sync")}" spellcheck="false" autocomplete="off" ${disabled}>
+            <span class="help">默认使用「媒体同步」的本地输出目录；也可以填写其他包含视频或 STRM 的目录。</span>
+          </div>
+          <div class="form-grid two">
+            <div class="field">
+              <label for="scraper-limit">最大处理数量</label>
+              <input id="scraper-limit" name="limit" type="number" min="1" max="5000" step="1" value="${esc(options.limit || 200)}" ${disabled}>
+              <span class="help">单次最多处理的视频数量，默认 200，避免一次性等待过久。</span>
+            </div>
+            <div class="field">
+              <label>功能预览</label>
+              <div class="inline-note">${icon("info", 15)}<span>电影生成同名 NFO 与 poster.jpg / fanart.jpg；剧集生成 tvshow.nfo、分集 NFO 与剧集海报。</span></div>
+            </div>
+          </div>
+          <div class="form-stack">
+            <label class="toggle-row"><span class="toggle-copy"><strong>覆盖已有 NFO 和图片</strong><small>关闭后只补全缺失的文件。</small></span><input type="checkbox" name="overwrite" ${checked("overwrite", true) ? "checked" : ""} ${disabled}><span class="switch" aria-hidden="true"></span></label>
+            <label class="toggle-row"><span class="toggle-copy"><strong>生成 NFO</strong><small>写入片名、年份、TMDB 编号、简介、类型、演员和评分。</small></span><input type="checkbox" name="write_nfo" ${checked("write_nfo", true) ? "checked" : ""} ${disabled}><span class="switch" aria-hidden="true"></span></label>
+            <label class="toggle-row"><span class="toggle-copy"><strong>下载海报和背景图</strong><small>保存 poster.jpg 与 fanart.jpg，图片来自 TMDB。</small></span><input type="checkbox" name="download_images" ${checked("download_images", true) ? "checked" : ""} ${disabled}><span class="switch" aria-hidden="true"></span></label>
+          </div>
+          <div class="form-actions">
+            <button class="btn btn-primary" type="submit" ${disabled}>${icon("sparkles", 16)}${running ? "刮削中…" : "开始刮削"}</button>
+          </div>
+        </form>
+      </section>
+      ${progressHtml}
+      ${lastHtml}
+    </div>`;
+  }
+
+  function watchScraper() {
+    window.clearTimeout(state.scraperTimer);
+    state.scraperTimer = window.setTimeout(async () => {
+      if (state.view !== "scraper") return;
+      try {
+        const data = await api("/api/scraper");
+        state.scraper = data;
+        if (data.running) {
+          render();
+          watchScraper();
+        } else {
+          render();
+          if (data.last_run?.finished_at && !data.error) {
+            showToast("影视刮削已完成", data.last_run.failed ? "warning" : "success");
+          }
+        }
+      } catch (error) {
+        if (error.status !== 401) showToast(error.message, "error");
+      }
+    }, 1500);
+  }
+
+  async function startScraperRun(form, button) {
+    if (!form) return;
+    const mediaDir = form.elements.media_dir.value.trim();
+    if (!mediaDir) {
+      showToast("请填写媒体目录", "warning");
+      return;
+    }
+    if (button) setButtonBusy(button, true, "启动中…");
+    try {
+      const data = await api("/api/scraper/run", {
+        method: "POST",
+        body: {
+          media_dir: mediaDir,
+          limit: Number(form.elements.limit.value || 200),
+          overwrite: form.elements.overwrite.checked,
+          write_nfo: form.elements.write_nfo.checked,
+          download_images: form.elements.download_images.checked,
+        },
+      });
+      state.scraper = data;
+      showToast("影视刮削已开始", "info");
+      render();
+      watchScraper();
+    } catch (error) {
+      if (error.status !== 401) showToast(error.message, "error");
+      if (button && document.body.contains(button)) setButtonBusy(button, false);
+    }
   }
 
   function syncViewHtml() {
@@ -3299,6 +3449,10 @@ adult:
     } else if (view === "organizer") {
       const data = await api("/api/organizer");
       state.organizer = data;
+    } else if (view === "scraper") {
+      const data = await api("/api/scraper");
+      state.scraper = data;
+      if (data.running) watchScraper();
     } else if (view === "logs") {
       const data = await api("/api/logs?limit=300");
       state.logs = data;
@@ -4190,6 +4344,7 @@ adult:
     const logs = Array.isArray(data.logs) ? data.logs : [];
     const sourceLabels = {
       organizer: "媒体整理",
+      scraper: "影视刮削",
       generate: "生成任务",
       sync: "媒体同步",
       notifications: "消息通知",
@@ -4370,6 +4525,12 @@ adult:
         break;
       case "start-sync-run":
         await startSyncRun(actionEl);
+        break;
+      case "start-scraper":
+        await startScraperRun(
+          document.getElementById("scraper-form"),
+          actionEl
+        );
         break;
       case "remove-tag": {
         const editor = actionEl.closest(".tag-editor");
@@ -4577,6 +4738,8 @@ adult:
         "organizer-ai-error",
         "AI 增强配置已保存"
       );
+    else if (form.id === "scraper-form")
+      await startScraperRun(form, form.querySelector('button[type="submit"]'));
     else if (form.id === "password-form") await submitPassword(form);
     else if (form.id === "p115-qr-form") await submitP115Qr(form);
   });
@@ -4744,7 +4907,7 @@ adult:
   window.addEventListener("hashchange", () => {
     if (!state.user) return;
     const raw = location.hash;
-    if (raw && !/^#\/(dashboard|organizer|sync|p115|notifications|settings|logs)$/.test(raw)) {
+    if (raw && !/^#\/(dashboard|organizer|scraper|sync|p115|notifications|settings|logs)$/.test(raw)) {
       history.replaceState(null, "", "#/dashboard");
     }
     const next = viewFromHash();
