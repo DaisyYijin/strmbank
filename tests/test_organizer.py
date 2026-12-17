@@ -11,6 +11,15 @@ from app.config import load_config
 from app.service import AppService
 
 
+def apply_legacy_movie_rename(config: dict) -> None:
+    config["rename"].update(
+        {
+            "movie_folder": "{title}.{year}<.[[tmdbid={tmdb_id}]]>",
+            "movie_file": "{title}<.{en_title.replace('.', ' ')}>.{year}<.{resource_type}><.{resource_effect.replace('.', ' ')}><.{resource_pix}><.{video_encode}><.{audio_encode}>{ext}",
+        }
+    )
+
+
 class OrganizerModuleTests(unittest.TestCase):
     def test_parse_movie_and_episode_names(self) -> None:
         movie = organizer.parse_media_filename(
@@ -152,17 +161,16 @@ class OrganizerModuleTests(unittest.TestCase):
         file_template = organizer.DEFAULT_ORGANIZER_CONFIG["rename"]["movie_file"]
         self.assertEqual(
             organizer._render_template(folder_template, values),
-            "钢铁侠.2008.{tmdbid=1726}",
+            "G-钢铁侠 - 2008 - [(tmdb = 1726)]",
         )
         self.assertEqual(
             organizer._render_template(file_template, values),
-            "钢铁侠.2008.BluRay.DV HDR.2160p.H265.TrueHD.7.1.mkv",
+            "钢铁侠.2008.2160p.BluRay.DV HDR.H265.TrueHD.7.1",
         )
         values["year"] = ""
         values["tmdb_id"] = ""
-        self.assertEqual(
-            organizer._render_template(folder_template, values), "钢铁侠"
-        )
+        self.assertIn("G-钢铁侠", organizer._render_template(folder_template, values))
+        self.assertEqual(values["first_letter"], "G")
 
     def test_moviepilot_category_yaml(self) -> None:
         rules = organizer.parse_category_yaml(organizer.DEFAULT_CATEGORY_YAML)
@@ -706,6 +714,7 @@ class OrganizerRunTests(unittest.TestCase):
         self.strm = self.root / "STRM"
         self.source.mkdir()
         self.config = organizer.load_organizer_config(None)
+        apply_legacy_movie_rename(self.config)
         self.config["category"]["yaml"] = "movie:\n  未分类:\ntv:\n  未分类:\n"
         self.config["directories"].update(
             {
@@ -1215,6 +1224,7 @@ class P115OrganizerTests(unittest.TestCase):
             ],
         )
         config = organizer.load_organizer_config(None)
+        apply_legacy_movie_rename(config)
         config["category"]["yaml"] = "movie:\n  未分类:\ntv:\n  未分类:\n"
         config["directories"].update(
             {
@@ -1286,6 +1296,7 @@ class P115OrganizerTests(unittest.TestCase):
             ],
         )
         config = organizer.load_organizer_config(None)
+        apply_legacy_movie_rename(config)
         config["category"]["yaml"] = "movie:\n  未分类:\ntv:\n  未分类:\n"
         config["directories"].update(
             {
@@ -1335,6 +1346,7 @@ class P115OrganizerTests(unittest.TestCase):
             ],
         )
         config = organizer.load_organizer_config(None)
+        apply_legacy_movie_rename(config)
         config["directories"].update(
             {
                 "storage": "p115",

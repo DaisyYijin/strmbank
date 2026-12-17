@@ -116,8 +116,8 @@ DEFAULT_ORGANIZER_CONFIG = {
         "recursive": True,
     },
     "rename": {
-        "movie_folder": "{title}.{year}<.[[tmdbid={tmdb_id}]]>",
-        "movie_file": "{title}<.{en_title.replace('.', ' ')}>.{year}<.{resource_type}><.{resource_effect.replace('.', ' ')}><.{resource_pix}><.{video_encode}><.{audio_encode}>{ext}",
+        "movie_folder": "{first_letter}-{title} - {year} - [(tmdb = {tmdb_id})]",
+        "movie_file": "{title}.{year}<.{resource_pix}><.{fps}><.{resource_version}><.{resource_source}><.{resource_type}><.{resource_effect}><.{video_encode}><.{audio_encode}><-{resource_team}>",
         "tv_folder": "{title}.{year}<.[[tmdbid={tmdb_id}]]>/Season {season_num}",
         "tv_file": "{title}<.{en_title.replace('.', ' ')}>.{season_episode}<.{resource_pix}><.{fps}><.{resource_version}><.{resource_source}><.{resource_type}><.{resource_effect}><.{video_encode}><.{audio_encode}>{ext}",
         "adult_folder": "{code}",
@@ -173,6 +173,7 @@ CLOUD_JUNK_KEYWORDS = (
 
 TEMPLATE_VARIABLES = {
     "title": "识别后的片名",
+    "first_letter": "片名首字母（中文按拼音）",
     "year": "上映年份",
     "season": "季号，可写 {season:02d}",
     "episode": "集号，可写 {episode:02d}",
@@ -180,6 +181,7 @@ TEMPLATE_VARIABLES = {
     "source": "片源，如 BluRay / WEB-DL",
     "codec": "视频编码，如 x265",
     "group": "发布组",
+    "resource_team": "制作或发布团队",
     "tmdb_id": "TMDB ID",
     "code": "小姐姐番号，例如 SSIS-123 / FC2-PPV-1234567",
     "studio": "番号前缀，例如 SSIS / FC2",
@@ -1270,6 +1272,25 @@ def parse_media_filename(filename: str) -> dict:
     }
 
 
+def _first_letter(title: object) -> str:
+    text = str(title or "").strip()
+    if not text:
+        return ""
+    try:
+        from pypinyin import lazy_pinyin
+
+        for part in lazy_pinyin(text):
+            for char in str(part):
+                if char.isascii() and char.isalpha():
+                    return char.upper()
+    except Exception:  # noqa: BLE001 - fall back to a plain ASCII initial
+        pass
+    for char in text:
+        if char.isascii() and char.isalpha():
+            return char.upper()
+    return "#"
+
+
 def _rename_values(metadata: dict) -> dict[str, Any]:
     resolution = str(metadata.get("resolution") or "")
     source_key = str(metadata.get("source") or "")
@@ -1304,6 +1325,7 @@ def _rename_values(metadata: dict) -> dict[str, Any]:
         title_value = ""
     return {
         "title": title_value,
+        "first_letter": _first_letter(title_value),
         "year": metadata.get("year") or "",
         "season": season or "",
         "episode": episode or "",
@@ -1318,6 +1340,7 @@ def _rename_values(metadata: dict) -> dict[str, Any]:
         "audio_encode": metadata.get("audio") or "",
         "group": metadata.get("group") or "",
         "resource_source": metadata.get("group") or "",
+        "resource_team": metadata.get("group") or "",
         "resource_effect": effect,
         "resource_version": metadata.get("resource_version") or "",
         "fps": metadata.get("fps") or "",

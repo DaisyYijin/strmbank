@@ -2599,6 +2599,27 @@ code.inline {
   border-color: var(--accent);
 }
 
+.token-chip:disabled,
+.token-chip.is-used {
+  color: var(--muted);
+  cursor: not-allowed;
+  opacity: 0.48;
+  background: rgba(127, 127, 127, 0.08);
+  border-color: var(--line);
+}
+
+.token-chip:disabled:hover,
+.token-chip.is-used:hover {
+  border-color: var(--line);
+}
+
+.token-chip:disabled .token-name,
+.token-chip.is-used .token-name,
+.token-chip:disabled code,
+.token-chip.is-used code {
+  color: var(--muted);
+}
+
 .token-chip code {
   color: var(--muted);
   font-family: var(--mono);

@@ -1932,6 +1932,7 @@
 
 ﻿  const ORGANIZER_SAMPLE = {
     title: "钢铁侠",
+    first_letter: "G",
     en_title: "",
     year: 2008,
     season: 1,
@@ -1951,6 +1952,7 @@
     fps: "60FPS",
     group: "TnT",
     tmdb_id: "1726",
+    resource_team: "TnT",
     code: "",
     studio: "",
     number: "",
@@ -1960,8 +1962,8 @@
   };
 
   const ORGANIZER_RENAME_DEFAULTS = {
-    "organizer-movie-folder": "{title}.{year}<.[[tmdbid={tmdb_id}]]>",
-    "organizer-movie-file": "{title}<.{en_title.replace('.', ' ')}>.{year}<.{resource_type}><.{resource_effect.replace('.', ' ')}><.{resource_pix}><.{video_encode}><.{audio_encode}>{ext}",
+    "organizer-movie-folder": "{first_letter}-{title} - {year} - [(tmdb = {tmdb_id})]",
+    "organizer-movie-file": "{title}.{year}<.{resource_pix}><.{fps}><.{resource_version}><.{resource_source}><.{resource_type}><.{resource_effect}><.{video_encode}><.{audio_encode}><-{resource_team}>",
     "organizer-tv-folder": "{title}.{year}<.[[tmdbid={tmdb_id}]]>/Season {season_num}",
     "organizer-tv-file": "{title}<.{en_title.replace('.', ' ')}>.{season_episode}<.{resource_pix}><.{fps}><.{resource_version}><.{resource_source}><.{resource_type}><.{resource_effect}><.{video_encode}><.{audio_encode}>{ext}",
     "organizer-adult-folder": "{code}",
@@ -1970,6 +1972,7 @@
 
   const ORGANIZER_RENAME_TOKENS = [
     ["{title}", "片名", "钢铁侠"],
+    ["{first_letter}", "片名首字母", "G"],
     ["{en_title}", "英文片名", "Iron Man"],
     ["{year}", "上映年份", "2008"],
     ["{season:02d}", "季号（两位数）", "01"],
@@ -1988,6 +1991,7 @@
     ["{audio_encode}", "音频编码", "TrueHD.7.1"],
     ["{group}", "发布组", "TnT"],
     ["{resource_source}", "发布组或来源", "TnT"],
+    ["{resource_team}", "制作或发布团队", "TnT"],
     ["{fps}", "帧率", "60FPS"],
     ["{original_name}", "原文件名", "钢铁侠.Iron.Man.2008.1080p.BluRay.x264-TnT"],
     ["{ext}", "扩展名", ".mkv"],
@@ -2159,12 +2163,15 @@
     return rendered || "(空)";
   }
 
-  function organizerTokenMenu(targetId, isAdult = false) {
+  function organizerTokenMenu(targetId, isAdult = false, value = "") {
     const tokens = isAdult ? ORGANIZER_ADULT_RENAME_TOKENS : ORGANIZER_RENAME_TOKENS;
-    const buttons = tokens.map(
-      ([token, label, example]) =>
-        `<button type="button" class="token-chip" data-action="insert-rename-token" data-target="${targetId}" data-token="${esc(token)}" title="插入${esc(label)}（${esc(token)}）"><span class="token-name">${esc(label)}</span><code>${esc(token)}</code><small>示例：${esc(example)}</small></button>`
-    ).join("");
+    const currentValue = String(value || "");
+    const buttons = tokens
+      .map(([token, label, example]) => {
+        const exists = currentValue.includes(token);
+        return `<button type="button" class="token-chip${exists ? " is-used" : ""}" data-action="insert-rename-token" data-target="${targetId}" data-token="${esc(token)}" data-example="示例：${esc(example)}" title="${exists ? `已存在：${esc(label)}（${esc(token)}）` : `插入${esc(label)}（${esc(token)}）`}" ${exists ? "disabled" : ""}><span class="token-name">${esc(label)}</span><code>${esc(token)}</code><small>${exists ? "已添加" : `示例：${esc(example)}`}</small></button>`;
+      })
+      .join("");
     return `<details class="insert-variable">
       <summary>${icon("plus", 14)}插入变量</summary>
       <div class="insert-variable-panel">
@@ -2182,13 +2189,30 @@
       </div>
       <input id="${id}" class="rename-template-input" name="${id.replace("organizer-", "").replace(/-/g, "_")}" type="text" value="${esc(value || "")}" spellcheck="false" autocomplete="off">
       <div class="rename-toolbar">
-        ${organizerTokenMenu(id, isAdult)}
+        ${organizerTokenMenu(id, isAdult, value)}
         <button class="rename-reset" type="button" data-action="reset-rename-template" data-target="${id}">恢复默认</button>
       </div>
       <div class="rename-preview-list" data-preview-for="${id}">
         <div class="rename-preview"><span class="rename-preview-label">示例</span><code>${esc(example)}</code></div>
       </div>
     </div>`;
+  }
+
+  function updateRenameTokenAvailability(input) {
+    const field = input.closest(".rename-field") || input.closest(".field");
+    if (!field) return;
+    field.querySelectorAll(".token-chip").forEach((button) => {
+      const token = button.dataset.token || "";
+      const exists = Boolean(token) && input.value.includes(token);
+      button.disabled = exists;
+      button.classList.toggle("is-used", exists);
+      const label = button.querySelector(".token-name")?.textContent || "";
+      button.title = exists
+        ? `已存在：${label}（${token}）`
+        : `插入${label}（${token}）`;
+      const small = button.querySelector("small");
+      if (small) small.textContent = exists ? "已添加" : button.dataset.example || "";
+    });
   }
 
   function updateOrganizerRenamePreviews() {
@@ -2204,6 +2228,7 @@
       const input = document.getElementById(id);
       const preview = document.querySelector(`[data-preview-for="${id}"] .rename-preview code`);
       if (input && preview) preview.textContent = organizerRenamePreview(input.value, isTv, isFile, false, isAdult);
+      if (input) updateRenameTokenAvailability(input);
     }
   }
 
@@ -4093,6 +4118,7 @@ adult:
   }
 
   function recordRenameTyping(input) {
+    updateRenameTokenAvailability(input);
     const history = getRenameHistory(input);
     if (history.applying) {
       history.applying = false;
@@ -4139,6 +4165,7 @@ adult:
     const target = document.getElementById(button.dataset.target || "");
     const token = button.dataset.token || "";
     if (!target || !token) return;
+    if (target.value.includes(token)) return;
     const start = target.selectionStart ?? target.value.length;
     const end = target.selectionEnd ?? start;
     const nextValue = target.value.slice(0, start) + token + target.value.slice(end);
