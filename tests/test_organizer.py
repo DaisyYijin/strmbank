@@ -593,6 +593,53 @@ class OrganizerModuleTests(unittest.TestCase):
         self.assertEqual(metadata["year"], 2024)
         self.assertEqual(metadata["genres"], ["科幻"])
 
+    def test_ai_modes_and_deepseek_defaults(self) -> None:
+        config = organizer.load_organizer_config(None)
+        self.assertEqual(config["ai"]["mode"], "off")
+        self.assertEqual(config["ai"]["api_url"], "https://api.deepseek.com")
+        self.assertEqual(config["ai"]["model"], "deepseek-flash")
+        legacy = organizer.load_organizer_config(
+            {
+                "ai": {
+                    "enabled": True,
+                    "api_url": "https://api.openai.com/v1",
+                    "model": "",
+                }
+            }
+        )
+        self.assertEqual(legacy["ai"]["mode"], "assist")
+        self.assertEqual(legacy["ai"]["api_url"], "https://api.deepseek.com")
+        self.assertEqual(legacy["ai"]["model"], "deepseek-flash")
+        forced = organizer.merge_organizer_config(
+            config, {"ai": {"mode": "force", "api_key": "sk-test"}}
+        )
+        self.assertEqual(forced["ai"]["mode"], "force")
+        self.assertEqual(forced["ai"]["model"], "deepseek-flash")
+        with self.assertRaises(ValueError):
+            organizer.merge_organizer_config(config, {"ai": {"mode": "unknown"}})
+        with self.assertRaises(ValueError):
+            organizer.merge_organizer_config(
+                config, {"ai": {"mode": "assist", "model": ""}}
+            )
+        parsed = organizer.parse_media_filename("钢铁侠.2008.1080p.BluRay.mkv")
+        with patch.object(organizer, "_request_json") as request:
+            self.assertIsNone(organizer._ai_identify(parsed, config["ai"], ""))
+        request.assert_not_called()
+        metadata = {"title": "旧标题", "genres": [], "original_language": ""}
+        organizer._merge_ai_metadata(
+            metadata,
+            {
+                "title": "AI 标题",
+                "year": 2008,
+                "genres": ["动作"],
+                "original_language": "en",
+            },
+            fill_only=True,
+        )
+        self.assertEqual(metadata["title"], "旧标题")
+        self.assertEqual(metadata["year"], 2008)
+        self.assertEqual(metadata["genres"], ["动作"])
+
 
 class OrganizerRunTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -648,6 +695,67 @@ class OrganizerRunTests(unittest.TestCase):
         )
         self.assertTrue(target.exists())
         self.assertEqual(result["items"][0]["source_type"], "filename_code")
+
+    def test_ai_force_uses_ai_before_tmdb(self) -> None:
+        video = self.source / "神秘片名.mkv"
+        video.write_bytes(b"x" * 100)
+        self.config["ai"].update(
+            {"mode": "force", "api_key": "sk-test", "model": "deepseek-flash"}
+        )
+        ai_meta = {
+            "title": "AI 识别片名",
+            "year": 2024,
+            "media_type": "movie",
+            "genres": ["动作"],
+            "original_language": "ja",
+        }
+        with (
+            patch.object(organizer, "_ai_identify", return_value=ai_meta) as ai,
+            patch.object(
+                organizer,
+                "_tmdb_lookup",
+                side_effect=AssertionError("强制 AI 模式应先使用 AI"),
+            ) as tmdb,
+        ):
+            result = organizer.run_organizer(
+                self.config,
+                settings={"tmdb_api_key": "key"},
+                dry_run=False,
+            )
+        ai.assert_called_once()
+        tmdb.assert_not_called()
+        self.assertEqual(result["moved"], 1)
+        self.assertEqual(result["items"][0]["title"], "AI 识别片名")
+        self.assertEqual(result["items"][0]["source_type"], "ai_force")
+
+    def test_ai_assist_skips_ai_when_tmdb_is_complete(self) -> None:
+        video = self.source / "钢铁侠.2008.1080p.BluRay.mkv"
+        video.write_bytes(b"x" * 100)
+        self.config["ai"].update(
+            {"mode": "assist", "api_key": "sk-test", "model": "deepseek-flash"}
+        )
+        with (
+            patch.object(organizer, "_ai_identify") as ai,
+            patch.object(
+                organizer,
+                "_tmdb_lookup",
+                return_value={
+                    "title": "钢铁侠",
+                    "year": 2008,
+                    "media_type": "movie",
+                    "genres": ["动作"],
+                    "original_language": "en",
+                    "tmdb_id": "1726",
+                },
+            ),
+        ):
+            result = organizer.run_organizer(
+                self.config,
+                settings={"tmdb_api_key": "key"},
+                dry_run=False,
+            )
+        ai.assert_not_called()
+        self.assertEqual(result["items"][0]["source_type"], "tmdb")
 
     def test_dry_run_and_actual_move_with_sidecars(self) -> None:
         movie = self.source / "钢铁侠.2008.1080p.BluRay.x264-TnT.mkv"

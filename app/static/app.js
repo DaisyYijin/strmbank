@@ -10,10 +10,11 @@
     libraries: { title: "媒体库", subtitle: "管理网盘来源、STRM 输出位置与链接模式" },
     sync: { title: "媒体同步", subtitle: "依托 115 生活日志同步媒体并生成 STRM" },
     p115: { title: "账号登陆", subtitle: "扫码登录 115 网盘，查看会员与存储容量" },
-  runs: { title: "任务记录", subtitle: "每一次生成、同步与整理都有迹可循" },
+    runs: { title: "任务记录", subtitle: "每一次生成、同步与整理都有迹可循" },
     organizer: { title: "媒体整理", subtitle: "整理目录、重命名、二级分类、洗版策略与 AI 增强" },
   notifications: { title: "消息通知", subtitle: "Telegram、企业微信、QQ 与 Emby 通知" },
     settings: { title: "设置", subtitle: "TMDB、项目代理、STRM 域名与管理员安全" },
+    logs: { title: "项目日志", subtitle: "媒体整理、同步、生成和接口处理记录" },
   };
 
   const ICONS = {
@@ -95,6 +96,7 @@
     notifications: null,
     notificationsTab: "telegram",
     organizer: null,
+    logs: null,
     organizerTab: "directories",
     runs: [],
     librarySearch: "",
@@ -456,7 +458,6 @@
     else if (state.modal.type === "p115-devices") inner = p115DevicesModalHtml(state.modal);
     else if (state.modal.type === "directory-browser") inner = directoryBrowserModalHtml(state.modal);
     else if (state.modal.type === "organizer-rules") inner = organizerRulesModalHtml(state.modal);
-    else if (state.modal.type === "logs") inner = logsModalHtml(state.modal);
     const backdropClass =
       state.modal.type === "directory-browser"
         ? "modal-backdrop dir-browser-backdrop"
@@ -905,7 +906,7 @@
       state.view === "dashboard" || state.view === "libraries"
         ? `<button class="btn btn-primary" type="button" data-action="new-library">${icon("plus", 17)}新建媒体库</button>`
         : "";
-    const logs = `<button class="btn btn-secondary btn-sm log-button" type="button" data-action="show-logs" title="项目日志" aria-label="项目日志">${icon("clock", 16)}<span>日志</span></button>`;
+    const logs = `<a href="#/logs" class="btn btn-secondary btn-sm log-button" title="项目日志" aria-label="项目日志">${icon("clock", 16)}<span>日志</span></a>`;
     return `${refresh}${add}${logs}${themeToggleHtml()}`;
   }
 
@@ -969,6 +970,7 @@
     if (state.view === "organizer") return organizerViewHtml();
     if (state.view === "notifications") return notificationsViewHtml();
     if (state.view === "settings") return settingsViewHtml();
+    if (state.view === "logs") return logsViewHtml();
     return dashboardViewHtml();
   }
 
@@ -2652,8 +2654,7 @@
   }
 
   function organizerRenameFieldHtml({ id, label, value, isTv, isFile, help, isAdult = false }) {
-    const complete = organizerRenamePreview(value, isTv, isFile, false, isAdult);
-    const missing = organizerRenamePreview(value, isTv, isFile, true, isAdult);
+    const example = organizerRenamePreview(value, isTv, isFile, false, isAdult);
     return `<div class="field rename-field">
       <div class="rename-label-line">
         <span class="rename-label-left"><label for="${id}">${esc(label)}</label><span class="rename-help-icon" title="${esc(help)}">?</span></span>
@@ -2664,8 +2665,7 @@
         <button class="rename-reset" type="button" data-action="reset-rename-template" data-target="${id}">恢复默认</button>
       </div>
       <div class="rename-preview-list" data-preview-for="${id}">
-        <div class="rename-preview complete"><span class="rename-preview-label">信息齐全</span><code>${esc(complete)}</code></div>
-        <div class="rename-preview missing"><span class="rename-preview-label">信息缺失</span><code>${esc(missing)}</code></div>
+        <div class="rename-preview"><span class="rename-preview-label">示例</span><code>${esc(example)}</code></div>
       </div>
     </div>`;
   }
@@ -2681,10 +2681,8 @@
     ];
     for (const [id, isTv, isFile, isAdult = false] of fields) {
       const input = document.getElementById(id);
-      const complete = document.querySelector(`[data-preview-for="${id}"] .complete code`);
-      const missing = document.querySelector(`[data-preview-for="${id}"] .missing code`);
-      if (input && complete) complete.textContent = organizerRenamePreview(input.value, isTv, isFile, false, isAdult);
-      if (input && missing) missing.textContent = organizerRenamePreview(input.value, isTv, isFile, true, isAdult);
+      const preview = document.querySelector(`[data-preview-for="${id}"] .rename-preview code`);
+      if (input && preview) preview.textContent = organizerRenamePreview(input.value, isTv, isFile, false, isAdult);
     }
   }
 
@@ -2719,7 +2717,7 @@
         <section><h3>变量写法</h3><p>在模板中输入 <code>{变量名}</code>，整理时会替换成识别结果。季号和集号可以写成 <code>{season:02d}</code>、<code>{episode:02d}</code> 保留两位数字。</p><p>「插入变量」菜单以中文名称显示用途，点击中文名称会插入等价的模板变量；电影和剧集共用一套变量，小姐姐使用独立的一套番号、女优和片商变量。点击菜单外的空白处会关闭菜单；输入框支持 Ctrl+Z 撤销，Ctrl+Y 或 Ctrl+Shift+Z 重做。</p>
         <h3>电影与剧集变量</h3><div class="rule-token-table">${ORGANIZER_RENAME_TOKENS.map(([token, label, example]) => `<div><code>${esc(token)}</code><span>${esc(label)}</span><em>${esc(example)}</em></div>`).join("")}</div>
         <h3>小姐姐专用变量</h3><div class="rule-token-table">${ORGANIZER_ADULT_RENAME_TOKENS.map(([token, label, example]) => `<div><code>${esc(token)}</code><span>${esc(label)}</span><em>${esc(example)}</em></div>`).join("")}</div></section>
-        <section><h3>可选块与字面花括号</h3><ul><li><code>&lt;...&gt;</code> 是可选块：块内变量全部有值时保留，任一变量缺失时整块省略。</li><li>例如 <code>{title}.{year}&lt;.[[tmdbid={tmdb_id}]]&gt;</code>：信息齐全时输出 <code>钢铁侠.2008.{tmdbid=1726}</code>；年份或 TMDB ID 缺失时输出 <code>钢铁侠</code>。</li><li><code>[[</code> 和 <code>]]</code> 用于在最终名称中保留字面花括号，必须包在可选块里使用也可以直接书写。</li></ul></section>
+        <section><h3>可选块与字面花括号</h3><ul><li><code>&lt;...&gt;</code> 是可选块：块内变量全部有值时保留，任一变量缺失时整块省略。</li><li>例如 <code>{title}.{year}&lt;.[[tmdbid={tmdb_id}]]&gt;</code>：变量都有值时输出 <code>钢铁侠.2008.{tmdbid=1726}</code>；年份或 TMDB ID 缺失时输出 <code>钢铁侠</code>。</li><li><code>[[</code> 和 <code>]]</code> 用于在最终名称中保留字面花括号，必须包在可选块里使用也可以直接书写。</li></ul></section>
         <section><h3>函数写法</h3><p>函数可以直接接在变量后面，也可以连续使用多个函数，例如 <code>{title.lower().replace(' ', '.')}</code>。</p>
         <ul><li><code>.upper()</code>：转成大写。</li><li><code>.lower()</code>：转成小写。</li><li><code>.replace('旧', '新')</code>：替换字符，例如把空格换成点。</li></ul></section>
         <section><h3>电影与剧集方案</h3><ul><li>电影、剧集和小姐姐分别有文件夹规则与文件规则；文件扩展名由 <code>{ext}</code> 输出。</li><li>电影和剧集使用 TMDB 识别片名、年份、季集、国家和题材；模板会自动清理缺失变量留下的重复点、空括号和首尾分隔符。</li><li>文件夹模板可以用 <code>/</code> 创建子目录；文件模板只填写文件名。</li><li>示例：<code>{title}.{year}</code> → <code>钢铁侠.2008</code>；<code>{season_episode}</code> → <code>S01E01</code>。</li></ul></section>
@@ -2819,6 +2817,11 @@ adult:
     const category = config.category || {};
     const wash = config.wash || {};
     const ai = config.ai || {};
+    const AIMode = ["off", "assist", "force"].includes(ai.mode)
+      ? ai.mode
+      : ai.enabled
+        ? "assist"
+        : "off";
     const tabs = [
       ["directories", "整理目录"],
       ["rename", "重命名规则"],
@@ -2888,7 +2891,7 @@ adult:
         <div class="card-title-row">
           <div class="card-title">
             <span class="card-title-icon">${icon("pencil", 19)}</span>
-            <div><h2>重命名规则</h2><p>按电影、剧集和小姐姐分别设置文件夹与文件命名规则，实时预览信息齐全和信息缺失时的结果。</p></div>
+            <div><h2>重命名规则</h2><p>按电影、剧集和小姐姐分别设置文件夹与文件命名规则，实时显示当前模板的示例结果。</p></div>
           </div>
         </div>
         <form id="organizer-rename-form" class="form-stack" novalidate>
@@ -2969,7 +2972,7 @@ adult:
           <div class="organizer-variable-box">
             <strong>模板说明</strong>
             <p><code>&lt;...&gt;</code> 是可选块：块内所有变量都有值时保留，任一变量缺失时整块省略；<code>[[...]]</code> 用于保留需要显示的字面花括号。</p>
-            <p>每个规则下方点击「插入变量」可直接把变量或函数插入输入框光标位置，点击「恢复默认」恢复内置规则；输入时实时显示信息齐全与信息缺失示例。电影和剧集共用一套变量，小姐姐使用独立变量；点击菜单外的空白处会关闭菜单。输入框支持 Ctrl+Z 撤销，Ctrl+Y 或 Ctrl+Shift+Z 重做。</p>
+            <p>每个规则下方点击「插入变量」可直接把变量或函数插入输入框光标位置，点击「恢复默认」恢复内置规则；输入时实时显示当前模板示例。电影和剧集共用一套变量，小姐姐使用独立变量；点击菜单外的空白处会关闭菜单。输入框支持 Ctrl+Z 撤销，Ctrl+Y 或 Ctrl+Shift+Z 重做。</p>
             <p><strong>小姐姐方案：</strong>正常影视使用 TMDB 识别；小姐姐不查 TMDB，而是从文件名提取番号（例如 <code>SSIS-123</code>、<code>FC2-PPV-1234567</code>），用番号作为同一作品的比较依据，并解析清晰度、片源、编码、特效和体积。标题取番号之外的文字；没有番号的视频会按普通影视流程识别。纯文件名不够用时，可在「设置 → MetaTube」页配置自建 MetaTube Server，按番号补全标题、女优、片商、发行日期和标签，接口失败时继续使用文件名结果。</p>
           </div>
           <div class="form-error" id="organizer-rename-error" role="alert" hidden></div>
@@ -3032,36 +3035,47 @@ adult:
         <div class="card-title-row">
           <div class="card-title">
             <span class="card-title-icon">${icon("sparkles", 19)}</span>
-            <div><h2>AI 增强</h2><p>规则和 TMDB 都没拿到信息时，用 OpenAI 兼容接口补全片名、年份、类型与分类依据。</p></div>
+            <div><h2>AI 增强</h2><p>选择禁用、辅助或强制三种方式；默认使用 DeepSeek API 和 deepseek-flash 模型。</p></div>
           </div>
         </div>
         <form id="organizer-ai-form" class="form-stack" novalidate>
           <div class="field">
-            <label for="organizer-ai-enabled">启用 AI 增强</label>
-            <select id="organizer-ai-enabled" name="enabled">
-              <option value="true" ${ai.enabled ? "selected" : ""}>启用</option>
-              <option value="false" ${!ai.enabled ? "selected" : ""}>关闭</option>
-            </select>
-            <span class="help">只有开启后，整理流程才会调用模型；AI 结果用于补全识别信息，不会直接跳过洗版。</span>
+            <label>AI 使用方式</label>
+            <div class="ai-mode-switch" role="radiogroup" aria-label="AI 使用方式">
+              <label class="ai-mode-option">
+                <input type="radio" name="mode" value="off" ${AIMode === "off" ? "checked" : ""}>
+                <span><strong>禁用</strong><small>不使用 AI，只按 TMDB 和文件名规则识别。</small></span>
+              </label>
+              <label class="ai-mode-option">
+                <input type="radio" name="mode" value="assist" ${AIMode === "assist" ? "checked" : ""}>
+                <span><strong>辅助</strong><small>TMDB 识别失败或信息不完整时，再用 AI 补全。</small></span>
+              </label>
+              <label class="ai-mode-option">
+                <input type="radio" name="mode" value="force" ${AIMode === "force" ? "checked" : ""}>
+                <span><strong>强制</strong><small>直接使用 AI 识别片名、年份、类型和分类依据。</small></span>
+              </label>
+            </div>
+            <span class="help">辅助模式优先使用项目本身和 TMDB 的识别结果，识别不准时由 AI 补全；强制模式直接调用 AI 识别，AI 请求失败时才回退到文件名或 TMDB。小姐姐内容仍使用番号识别和 MetaTube。</span>
           </div>
           <div class="form-grid two">
             <div class="field">
               <label for="organizer-ai-api-url">API 地址</label>
-              <input id="organizer-ai-api-url" name="api_url" type="url" value="${esc(ai.api_url || "")}" placeholder="https://api.openai.com/v1" spellcheck="false" autocomplete="off">
-              <span class="help">填写 OpenAI 兼容接口的 base URL，或完整的 <code>/chat/completions</code> 地址。</span>
+              <input id="organizer-ai-api-url" name="api_url" type="url" value="${esc(ai.api_url || "https://api.deepseek.com")}" placeholder="https://api.deepseek.com" spellcheck="false" autocomplete="off">
+              <span class="help">默认 DeepSeek API：<code>https://api.deepseek.com</code>；也支持其他 OpenAI 兼容接口或完整的 <code>/chat/completions</code> 地址。</span>
             </div>
             <div class="field">
               <label for="organizer-ai-model">模型名称</label>
-              <input id="organizer-ai-model" name="model" type="text" value="${esc(ai.model || "")}" placeholder="如 gpt-4o-mini / deepseek-chat / qwen-plus" spellcheck="false" autocomplete="off">
+              <input id="organizer-ai-model" name="model" type="text" value="${esc(ai.model || "deepseek-flash")}" placeholder="deepseek-flash" spellcheck="false" autocomplete="off">
+              <span class="help">默认使用 DeepSeek 的 <code>deepseek-flash</code> 模型，也可以填写其他兼容模型名称。</span>
             </div>
           </div>
           <div class="field">
             <label for="organizer-ai-api-key">API 密钥</label>
             <div class="input-wrap">
-              <input id="organizer-ai-api-key" name="api_key" type="password" maxlength="512" value="${esc(ai.api_key || "")}" autocomplete="off" placeholder="sk-... 或本地模型的占位串">
+              <input id="organizer-ai-api-key" name="api_key" type="password" maxlength="512" value="${esc(ai.api_key || "")}" autocomplete="off" placeholder="DeepSeek API Key">
               <button class="input-affix" type="button" data-action="toggle-password" data-target="organizer-ai-api-key" aria-label="显示 AI API 密钥">${icon("eye", 17)}</button>
             </div>
-            <span class="help">本地 Ollama / vLLM 等服务可以不填密钥，或填一个占位串。</span>
+            <span class="help">填写 DeepSeek 控制台创建的 API Key；使用本地 Ollama / vLLM 时可以留空或填写占位串。</span>
           </div>
           <div class="form-error" id="organizer-ai-error" role="alert" hidden></div>
           <div class="form-actions">
@@ -3752,6 +3766,9 @@ adult:
     } else if (view === "organizer") {
       const data = await api("/api/organizer");
       state.organizer = data;
+    } else if (view === "logs") {
+      const data = await api("/api/logs?limit=300");
+      state.logs = data;
     }
   }
 
@@ -4520,7 +4537,7 @@ adult:
       return { yaml: form.elements.yaml?.value || "" };
     }
     return {
-      enabled: form.elements.enabled?.value === "true",
+      mode: form.querySelector('input[name="mode"]:checked')?.value || "off",
       api_url: value("api_url"),
       api_key: value("api_key"),
       model: value("model"),
@@ -4724,36 +4741,28 @@ adult:
     if (details) details.open = false;
   }
 
-  async function openLogs(button = null) {
-    if (button) setButtonBusy(button, true, "");
-    try {
-      const data = await api("/api/logs?limit=300");
-      openModal({
-        type: "logs",
-        logs: data.logs || [],
-        total: data.total || 0,
-      });
-    } catch (error) {
-      if (error.status !== 401) showToast(error.message, "error");
-    } finally {
-      if (button && document.body.contains(button)) setButtonBusy(button, false);
+  async function openLogs() {
+    if (state.view === "logs") {
+      await refreshCurrentView(true);
+      return;
     }
+    location.hash = "#/logs";
   }
 
-  async function refreshLogsModal() {
+  async function refreshLogsPage() {
     try {
       const data = await api("/api/logs?limit=300");
-      if (!state.modal || state.modal.type !== "logs") return;
-      state.modal.logs = data.logs || [];
-      state.modal.total = data.total || 0;
-      renderModal();
+      state.logs = data;
+      render();
     } catch (error) {
       if (error.status !== 401) showToast(error.message, "error");
     }
   }
 
-  function logsModalHtml(modal) {
-    const logs = Array.isArray(modal.logs) ? modal.logs : [];
+  function logsViewHtml() {
+    const data = state.logs;
+    if (!data) return loadingPanelHtml("正在加载项目日志…");
+    const logs = Array.isArray(data.logs) ? data.logs : [];
     const sourceLabels = {
       organizer: "媒体整理",
       generate: "生成任务",
@@ -4762,48 +4771,41 @@ adult:
       emby: "Emby",
       settings: "系统设置",
       system: "系统",
+      web: "接口",
+      api: "接口",
     };
     const levelLabels = {
       info: "信息",
       success: "成功",
-      warning: "提醒",
-      error: "失败",
+      warning: "警告",
+      error: "错误",
     };
-    const rows = logs
-      .map((log) => {
-        const level = ["info", "success", "warning", "error"].includes(log.level)
-          ? log.level
-          : "info";
-        const source = sourceLabels[log.source] || log.source || "系统";
-        const detail = String(log.detail || "").trim();
-        return `<div class="log-row log-${level}">
-          <span class="log-dot" aria-hidden="true"></span>
-          <div class="log-main">
-            <div class="log-head">
-              <strong>${esc(source)}</strong>
-              <span class="log-level">${esc(levelLabels[level] || level)}</span>
-              <time>${esc(formatDateTime(log.created_at))}</time>
-            </div>
-            <div class="log-message">${esc(log.message || "")}</div>
-            ${detail ? `<details class="log-detail"><summary>查看详情</summary><pre>${esc(detail)}</pre></details>` : ""}
-          </div>
-        </div>`;
-      })
-      .join("");
-    return `<div class="modal modal-lg log-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
-      ${modalHeader("ACTIVITY LOG", "项目日志", "整理、STRM 生成、同步、通知和系统设置等处理记录")}
-      <div class="modal-body">
-        ${
-          rows
-            ? `<div class="log-list">${rows}</div>`
-            : `<div class="empty-state compact"><span class="empty-icon">${icon("clock", 22)}</span><h3>暂无日志</h3><p>项目的处理开始后会显示在这里。</p></div>`
-        }
+    const lines = logs.map((log) => {
+      const level = ["info", "success", "warning", "error"].includes(log.level)
+        ? log.level
+        : "info";
+      const source = sourceLabels[log.source] || log.source || "系统";
+      const head = `${formatDateTime(log.created_at)} [${levelLabels[level] || level}] [${source}] ${log.message || ""}`;
+      const detail = String(log.detail || "").trim();
+      if (!detail) return head;
+      return `${head}\n${detail
+        .split(/\r?\n/)
+        .map((line) => `    ${line}`)
+        .join("\n")}`;
+    });
+    const text = lines.length
+      ? lines.join("\n")
+      : "暂无日志，项目的处理开始后会显示在这里。";
+    return `<section class="panel settings-card settings-card-wide logs-page">
+      <div class="card-title-row">
+        <div class="card-title">
+          <span class="card-title-icon">${icon("clock", 19)}</span>
+          <div><h2>项目日志</h2><p>共 ${esc(data.total ?? logs.length)} 条，页面显示最近 ${esc(logs.length)} 条，最新在前</p></div>
+        </div>
+        <button class="btn btn-secondary btn-sm" type="button" data-action="refresh-logs">${icon("refresh", 14)}刷新</button>
       </div>
-      <div class="modal-footer">
-        <button class="btn btn-secondary" type="button" data-action="refresh-logs">${icon("refresh", 16)}刷新</button>
-        <button class="btn btn-secondary" type="button" data-autofocus data-action="close-modal">关闭</button>
-      </div>
-    </div>`;
+      <pre class="log-text" id="logs-text">${esc(text)}</pre>
+    </section>`;
   }
 
   function readFileAsDataUrl(file) {
@@ -5093,7 +5095,7 @@ adult:
         await openLogs(actionEl);
         break;
       case "refresh-logs":
-        await refreshLogsModal();
+        await refreshLogsPage();
         break;
       default:
         break;
@@ -5355,7 +5357,7 @@ adult:
   window.addEventListener("hashchange", () => {
     if (!state.user) return;
     const raw = location.hash;
-    if (raw && !/^#\/(dashboard|libraries|organizer|sync|p115|runs|notifications|settings)$/.test(raw)) {
+    if (raw && !/^#\/(dashboard|libraries|organizer|sync|p115|runs|notifications|settings|logs)$/.test(raw)) {
       history.replaceState(null, "", "#/dashboard");
     }
     const next = viewFromHash();

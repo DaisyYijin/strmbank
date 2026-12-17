@@ -134,10 +134,10 @@ DEFAULT_ORGANIZER_CONFIG = {
         "tie_size": "small",
     },
     "ai": {
-        "enabled": False,
-        "api_url": "https://api.openai.com/v1",
+        "mode": "off",
+        "api_url": "https://api.deepseek.com",
         "api_key": "",
-        "model": "",
+        "model": "deepseek-flash",
     },
 }
 
@@ -302,6 +302,24 @@ def load_organizer_config(raw: str | dict | None) -> dict:
         )
     ):
         config["wash"]["yaml"] = DEFAULT_ADULT_WASH_YAML + "\n" + wash_yaml
+    raw_ai = raw.get("ai")
+    if isinstance(raw_ai, dict):
+        ai_section = config["ai"]
+        if "mode" not in raw_ai:
+            enabled_raw = raw_ai.get("enabled")
+            enabled = (
+                enabled_raw
+                if isinstance(enabled_raw, bool)
+                else str(enabled_raw or "").strip().lower() in {"1", "true", "yes", "on"}
+            )
+            ai_section["mode"] = "assist" if enabled else "off"
+        if ai_section.get("mode") not in {"off", "assist", "force"}:
+            ai_section["mode"] = "off"
+        legacy_url = str(raw_ai.get("api_url") or "").strip()
+        if not legacy_url or legacy_url.rstrip("/") == "https://api.openai.com/v1":
+            ai_section["api_url"] = DEFAULT_ORGANIZER_CONFIG["ai"]["api_url"]
+        if not str(raw_ai.get("model") or "").strip():
+            ai_section["model"] = DEFAULT_ORGANIZER_CONFIG["ai"]["model"]
     if not isinstance(config["directories"].get("source_dirs"), list):
         config["directories"]["source_dirs"] = []
     return config
@@ -885,10 +903,16 @@ def merge_organizer_config(current: dict | None, payload: object) -> dict:
                 raise ValueError(str(exc)) from exc
         else:
             section["api_url"] = DEFAULT_ORGANIZER_CONFIG["ai"]["api_url"]
-        if "enabled" in update:
-            section["enabled"] = _as_bool(update["enabled"], "AI 启用状态")
-        if section["enabled"] and not section["model"]:
-            raise ValueError("启用 AI 增强后请填写模型名称")
+        if "mode" in update:
+            mode = _clean_text(update["mode"], 16, "AI 使用方式")
+            if mode not in {"off", "assist", "force"}:
+                raise ValueError("AI 使用方式选项有误")
+            section["mode"] = mode
+        elif "enabled" in update:
+            enabled = _as_bool(update["enabled"], "AI 启用状态")
+            section["mode"] = "assist" if enabled else "off"
+        if _ai_mode(section) in {"assist", "force"} and not section["model"]:
+            raise ValueError("使用 AI 辅助或强制识别时请填写模型名称")
     return config
 
 
@@ -1611,7 +1635,7 @@ def test_ai(config: dict, proxy: str = "") -> dict:
 
 
 def _ai_identify(parsed: dict, config: dict, proxy: str = "") -> dict | None:
-    if not config.get("enabled"):
+    if _ai_mode(config) not in {"assist", "force"}:
         return None
     api_url = str(config.get("api_url") or "").strip()
     model = str(config.get("model") or "").strip()
@@ -1649,22 +1673,51 @@ def _ai_identify(parsed: dict, config: dict, proxy: str = "") -> dict | None:
             timeout=35,
         )
         content = data["choices"][0]["message"]["content"]
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("AI 识别请求失败：%s", _p115_error(exc))
         return None
     text = str(content or "").strip()
     text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.I | re.S).strip()
     match = re.search(r"\{.*\}", text, flags=re.S)
     if not match:
+        logger.warning("AI 识别返回内容中没有 JSON：%s", text[:200])
         return None
     try:
         result = json.loads(match.group(0))
     except json.JSONDecodeError:
+        logger.warning("AI 识别返回的 JSON 解析失败：%s", text[:200])
         return None
     if not isinstance(result, dict) or not str(result.get("title") or "").strip():
+        logger.warning("AI 识别返回的 JSON 缺少片名：%s", text[:200])
         return None
     if result.get("media_type") not in {"movie", "tv"}:
         result["media_type"] = parsed.get("media_type") or "movie"
     return result
+
+
+def _ai_mode(config: dict) -> str:
+    mode = str(config.get("mode") or "").strip().lower()
+    if mode in {"off", "assist", "force"}:
+        return mode
+    return "assist" if config.get("enabled") else "off"
+
+
+def _merge_ai_metadata(
+    metadata: dict, ai_meta: dict, *, fill_only: bool = False
+) -> None:
+    for key in ("title", "year", "media_type", "season", "episode"):
+        value = ai_meta.get(key)
+        if value in (None, ""):
+            continue
+        if fill_only and metadata.get(key) not in (None, ""):
+            continue
+        metadata[key] = value
+    genres = [str(value) for value in ai_meta.get("genres") or [] if value]
+    if genres and (not fill_only or not metadata.get("genres")):
+        metadata["genres"] = genres
+    language = str(ai_meta.get("original_language") or "").lower()
+    if language and (not fill_only or not metadata.get("original_language")):
+        metadata["original_language"] = language
 
 
 def _needs_ai(parsed: dict) -> bool:
@@ -2005,32 +2058,34 @@ def run_organizer(
             metadata = dict(parsed)
             source_type = "filename"
             is_adult = metadata.get("media_type") == "adult"
-            tmdb_meta = (
-                _tmdb_lookup(parsed, settings, proxy, genre_cache)
-                if tmdb_enabled and not is_adult
-                else None
-            )
-            if tmdb_meta:
-                metadata.update(tmdb_meta)
-                source_type = "tmdb"
-            elif ai_config.get("enabled") and not is_adult:
+            ai_mode = _ai_mode(ai_config)
+            if not is_adult and ai_mode == "force":
                 ai_meta = _ai_identify(parsed, ai_config, proxy)
                 if ai_meta:
-                    for key in ("title", "year", "media_type", "season", "episode"):
-                        if ai_meta.get(key) not in (None, ""):
-                            metadata[key] = ai_meta[key]
-                    metadata["genres"] = [
-                        str(value) for value in ai_meta.get("genres") or [] if value
-                    ]
-                    metadata["original_language"] = str(
-                        ai_meta.get("original_language") or ""
-                    ).lower()
-                    source_type = "ai"
-                    if tmdb_enabled:
-                        retry = _tmdb_lookup(metadata, settings, proxy, genre_cache)
-                        if retry:
-                            metadata.update(retry)
-                            source_type = "tmdb"
+                    _merge_ai_metadata(metadata, ai_meta)
+                    source_type = "ai_force"
+            tmdb_meta = None
+            if not is_adult and source_type == "filename" and tmdb_enabled:
+                tmdb_meta = _tmdb_lookup(parsed, settings, proxy, genre_cache)
+                if tmdb_meta:
+                    metadata.update(tmdb_meta)
+                    source_type = "tmdb"
+            if not is_adult and ai_mode == "assist" and (
+                not tmdb_meta or _needs_ai(parsed)
+            ):
+                ai_meta = _ai_identify(parsed, ai_config, proxy)
+                if ai_meta:
+                    if tmdb_meta:
+                        _merge_ai_metadata(metadata, ai_meta, fill_only=True)
+                        source_type = "tmdb+ai"
+                    else:
+                        _merge_ai_metadata(metadata, ai_meta)
+                        source_type = "ai"
+                        if tmdb_enabled:
+                            retry = _tmdb_lookup(metadata, settings, proxy, genre_cache)
+                            if retry:
+                                metadata.update(retry)
+                                source_type = "tmdb"
             if is_adult:
                 source_type = "filename_code"
             if is_adult and metatube_enabled:
@@ -2837,27 +2892,36 @@ def run_p115_organizer(
                 metadata = dict(parsed)
                 source_type = "filename"
                 is_adult = metadata.get("media_type") == "adult"
-                tmdb_meta = (
-                    _tmdb_lookup(parsed, settings, proxy, genre_cache)
-                    if tmdb_enabled and not is_adult
-                    else None
-                )
-                if tmdb_meta:
-                    metadata.update(tmdb_meta)
-                    source_type = "tmdb"
-                elif ai_config.get("enabled") and not is_adult:
+                ai_mode = _ai_mode(ai_config)
+                if not is_adult and ai_mode == "force":
                     ai_meta = _ai_identify(parsed, ai_config, proxy)
                     if ai_meta:
-                        for key in ("title", "year", "media_type", "season", "episode"):
-                            if ai_meta.get(key) not in (None, ""):
-                                metadata[key] = ai_meta[key]
-                        metadata["genres"] = [
-                            str(value) for value in ai_meta.get("genres") or [] if value
-                        ]
-                        metadata["original_language"] = str(
-                            ai_meta.get("original_language") or ""
-                            ).lower()
-                        source_type = "ai"
+                        _merge_ai_metadata(metadata, ai_meta)
+                        source_type = "ai_force"
+                tmdb_meta = None
+                if not is_adult and source_type == "filename" and tmdb_enabled:
+                    tmdb_meta = _tmdb_lookup(parsed, settings, proxy, genre_cache)
+                    if tmdb_meta:
+                        metadata.update(tmdb_meta)
+                        source_type = "tmdb"
+                if not is_adult and ai_mode == "assist" and (
+                    not tmdb_meta or _needs_ai(parsed)
+                ):
+                    ai_meta = _ai_identify(parsed, ai_config, proxy)
+                    if ai_meta:
+                        if tmdb_meta:
+                            _merge_ai_metadata(metadata, ai_meta, fill_only=True)
+                            source_type = "tmdb+ai"
+                        else:
+                            _merge_ai_metadata(metadata, ai_meta)
+                            source_type = "ai"
+                            if tmdb_enabled:
+                                retry = _tmdb_lookup(
+                                    metadata, settings, proxy, genre_cache
+                                )
+                                if retry:
+                                    metadata.update(retry)
+                                    source_type = "tmdb"
                 if is_adult:
                     source_type = "filename_code"
                 if is_adult and metatube_enabled:

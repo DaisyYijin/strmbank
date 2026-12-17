@@ -1789,6 +1789,8 @@ class AppService:
                     detail_parts.append(f"来源：{item['source']}")
                 if item.get("target"):
                     detail_parts.append(f"目标：{item['target']}")
+                if item.get("source_type"):
+                    detail_parts.append(f"识别来源：{item['source_type']}")
                 if item.get("message"):
                     detail_parts.append(f"说明：{item['message']}")
                 level = (
