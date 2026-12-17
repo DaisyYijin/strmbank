@@ -23,7 +23,21 @@ class OrganizerError(Exception):
     """A local media organizing operation failed."""
 
 
-DEFAULT_CATEGORY_YAML = """movie:
+DEFAULT_ADULT_CATEGORY_YAML = """# 小姐姐方案：不查 TMDB，按文件名中的番号识别，再按番号前缀和关键词二级分类
+adult:
+  FC2:
+    code_prefix: 'FC2'
+  无码:
+    title_keywords: '无码,無碼,uncensored,无修正'
+  日本有码:
+    code_prefix: 'SSIS,SSNI,SONE,IPX,IPZZ,STARS,START,MIAA,SNIS,CAWD,MEYD,PRED,FSDSS,JUFE,JUL,ROE'
+  其他小姐姐:
+"""
+
+DEFAULT_CATEGORY_YAML = """# 正常影视使用 TMDB：movie 为电影，tv 为剧集；广告等正常影视之外的视频按文件名识别
+# 同一分类下多个条件需要同时满足；同一条件多个值用英文逗号分隔；条件值前加 ! 表示排除
+# movie 下的分类会自动创建并放到 媒体库/电影/分类名；tv 对应 媒体库/电视剧/分类名
+movie:
   动画电影:
     genre_ids: '16'
   华语电影:
@@ -50,9 +64,26 @@ tv:
   日韩剧:
     origin_country: 'JP,KP,KR,TH,IN,SG'
   未分类:
+
+""" + DEFAULT_ADULT_CATEGORY_YAML
+
+DEFAULT_ADULT_WASH_YAML = """# 小姐姐方案：按番号识别同一部作品，再比较清晰度、片源、特效和体积
+小姐姐高清优先:
+  media_type: adult
+  mode: replace
+  prefer:
+    max_pix: max
+    dv: prefer
+    size: small
+  old_version_target: existing
 """
 
-DEFAULT_WASH_YAML = """默认洗版:
+DEFAULT_WASH_YAML = """# 洗版策略使用 YAML；按从上到下顺序匹配第一条策略
+# mode 支持 replace / always / coexist / skip；max_pix 支持 max / 1080p
+# dv 支持 prefer / any / avoid；size 支持 small / large / any
+# old_version_target 支持 existing（存在目录）或 redundant（冗余目录）
+""" + DEFAULT_ADULT_WASH_YAML + """
+默认洗版:
   mode: replace
   prefer:
     max_pix: max
@@ -79,6 +110,8 @@ DEFAULT_ORGANIZER_CONFIG = {
         "movie_file": "{title}<.{en_title.replace('.', ' ')}>.{year}<.{resource_type}><.{resource_effect.replace('.', ' ')}><.{resource_pix}><.{video_encode}><.{audio_encode}>{ext}",
         "tv_folder": "{title}.{year}<.[[tmdbid={tmdb_id}]]>/Season {season_num}",
         "tv_file": "{title}<.{en_title.replace('.', ' ')}>.{season_episode}<.{resource_pix}><.{fps}><.{resource_version}><.{resource_source}><.{resource_type}><.{resource_effect}><.{video_encode}><.{audio_encode}>{ext}",
+        "adult_folder": "{code}",
+        "adult_file": "{code}<.{title}><.{resource_type}><.{resource_pix}><.{video_encode}>{ext}",
     },
     "category": {
         "yaml": DEFAULT_CATEGORY_YAML,
@@ -138,6 +171,9 @@ TEMPLATE_VARIABLES = {
     "codec": "视频编码，如 x265",
     "group": "发布组",
     "tmdb_id": "TMDB ID",
+    "code": "小姐姐番号，例如 SSIS-123 / FC2-PPV-1234567",
+    "studio": "番号前缀，例如 SSIS / FC2",
+    "number": "番号数字部分",
     "original_name": "原文件名（不含扩展名）",
     "ext": "扩展名，含点",
 }
@@ -189,6 +225,21 @@ def load_organizer_config(raw: str | dict | None) -> dict:
         and any(key in raw_wash for key in ("mode", "prefer_resolution", "tie_size"))
     ):
         config["wash"]["yaml"] = _legacy_wash_to_yaml(raw_wash)
+    category_yaml = str(config["category"].get("yaml") or "")
+    if category_yaml.strip() and not re.search(r"(?m)^adult\s*:", category_yaml):
+        config["category"]["yaml"] = (
+            category_yaml.rstrip() + "\n\n" + DEFAULT_ADULT_CATEGORY_YAML
+        )
+    wash_yaml = str(config["wash"].get("yaml") or "")
+    if (
+        wash_yaml.strip()
+        and not re.search(r"(?m)^\s*media_type:\s*adult\s*$", wash_yaml)
+        and not re.search(
+            r"(?m)^(?:mode|prefer|media_type|category|old_version_target|scope|priority_level)\s*:",
+            wash_yaml,
+        )
+    ):
+        config["wash"]["yaml"] = DEFAULT_ADULT_WASH_YAML + "\n" + wash_yaml
     if not isinstance(config["directories"].get("source_dirs"), list):
         config["directories"]["source_dirs"] = []
     return config
@@ -304,8 +355,10 @@ def _yaml_condition_tokens(key: str, value: object) -> list[str]:
 
 
 def _yaml_category_path(media_type: str, raw_name: object) -> str:
-    prefix = "电影" if media_type == "movie" else "电视剧"
-    other_prefixes = ["电影", "电视剧", "movie", "tv"]
+    prefix = {"movie": "电影", "tv": "电视剧", "adult": "小姐姐"}.get(
+        media_type, "电影"
+    )
+    other_prefixes = ["电影", "电视剧", "小姐姐", "movie", "tv", "adult"]
     name = _safe_category(str(raw_name)).lstrip("/")
     for candidate in other_prefixes:
         if name == candidate:
@@ -326,12 +379,12 @@ def parse_category_yaml(text: object) -> list[dict]:
     except Exception as exc:  # noqa: BLE001
         raise ValueError(f"二级分类 YAML 格式有误：{exc}") from exc
     if not isinstance(data, dict):
-        raise ValueError("二级分类 YAML 顶层需为 movie / tv 映射")
-    unknown_top = [str(key) for key in data if key not in {"movie", "tv"}]
+        raise ValueError("二级分类 YAML 顶层需为 movie / tv / adult 映射")
+    unknown_top = [str(key) for key in data if key not in {"movie", "tv", "adult"}]
     if unknown_top:
-        raise ValueError("二级分类 YAML 顶层只支持 movie 和 tv")
+        raise ValueError("二级分类 YAML 顶层只支持 movie、tv 和 adult")
     rules: list[dict] = []
-    for media_type, prefix in (("movie", "电影"), ("tv", "电视剧")):
+    for media_type, prefix in (("movie", "电影"), ("tv", "电视剧"), ("adult", "小姐姐")):
         section = data.get(media_type)
         if section is None:
             continue
@@ -352,6 +405,8 @@ def parse_category_yaml(text: object) -> list[dict]:
                         "genre": "genres",
                         "country": "origin_country",
                         "countries": "origin_country",
+                        "code": "code_prefix",
+                        "keywords": "title_keywords",
                     }
                     key = aliases.get(key, key)
                     if key not in {
@@ -361,6 +416,8 @@ def parse_category_yaml(text: object) -> list[dict]:
                         "production_countries",
                         "release_year",
                         "genres",
+                        "code_prefix",
+                        "title_keywords",
                     }:
                         raise ValueError(f"二级分类 YAML 不支持条件：{raw_key}")
                     _yaml_condition_tokens(key, raw_value)
@@ -428,6 +485,25 @@ def _yaml_year_matches(year: object, spec: object) -> bool:
     return True
 
 
+def _yaml_keyword_matches(text: str, spec: object) -> bool:
+    raw_spec = str(spec).strip() if isinstance(spec, str) else None
+    if raw_spec and raw_spec.startswith("!"):
+        tokens = ["!" + token for token in _yaml_tokens(raw_spec[1:])]
+    else:
+        tokens = _yaml_tokens(spec)
+    includes: list[str] = []
+    excludes: list[str] = []
+    for token in tokens:
+        target = excludes if token.startswith("!") else includes
+        target.append((token[1:] if token.startswith("!") else token).lower())
+    haystack = str(text or "").lower()
+    if includes and not any(token in haystack for token in includes):
+        return False
+    if excludes and any(token in haystack for token in excludes):
+        return False
+    return True
+
+
 def _select_category_yaml(item: dict, rules: list[dict]) -> str:
     media_type = item.get("media_type") or "movie"
     genre_ids = {
@@ -440,6 +516,12 @@ def _select_category_yaml(item: dict, rules: list[dict]) -> str:
         for value in (item.get("origin_country") or []) + (item.get("production_countries") or [])
         if value
     }
+    code = str(item.get("code") or "").upper()
+    code_prefixes = {
+        part for part in (code.split("-")[0] if code else "", str(item.get("studio") or "").upper())
+        if part
+    }
+    keyword_text = f"{item.get('title') or ''} {item.get('original_name') or ''}"
     for rule in rules:
         if rule.get("media_type") != media_type:
             continue
@@ -455,6 +537,10 @@ def _select_category_yaml(item: dict, rules: list[dict]) -> str:
                 ok = _yaml_year_matches(item.get("year"), spec)
             elif key in {"genres", "genre"}:
                 ok = _yaml_value_matches(genres, spec)
+            elif key in {"code_prefix", "code"}:
+                ok = _yaml_value_matches(code_prefixes, spec)
+            elif key in {"title_keywords", "keywords"}:
+                ok = _yaml_keyword_matches(keyword_text, spec)
             else:
                 ok = False
             if not ok:
@@ -462,7 +548,9 @@ def _select_category_yaml(item: dict, rules: list[dict]) -> str:
                 break
         if matched:
             return rule["category"]
-    return "电影/未分类" if media_type == "movie" else "电视剧/未分类"
+    return {"movie": "电影/未分类", "tv": "电视剧/未分类", "adult": "小姐姐/未分类"}.get(
+        media_type, "电影/未分类"
+    )
 
 
 def _legacy_wash_strategy(wash: dict) -> dict:
@@ -529,8 +617,8 @@ def parse_wash_yaml(text: object) -> list[dict]:
         media_type = str(raw_body.get("media_type") or "").strip().lower()
         if media_type in {"all", "全部"}:
             media_type = ""
-        if media_type not in {"", "movie", "tv"}:
-            raise ValueError(f"洗版策略「{name}」的 media_type 需为 movie 或 tv")
+        if media_type not in {"", "movie", "tv", "adult"}:
+            raise ValueError(f"洗版策略「{name}」的 media_type 需为 movie、tv 或 adult")
         category_raw = raw_body.get("category") or ""
         if isinstance(category_raw, (list, tuple)):
             categories = [str(item).strip() for item in category_raw if str(item).strip()]
@@ -662,6 +750,8 @@ def merge_organizer_config(current: dict | None, payload: object) -> dict:
             ("movie_file", "电影文件模板"),
             ("tv_folder", "剧集文件夹模板"),
             ("tv_file", "剧集文件模板"),
+            ("adult_folder", "小姐姐文件夹模板"),
+            ("adult_file", "小姐姐文件模板"),
         ):
             if key in update:
                 config["rename"][key] = _clean_template(
@@ -912,6 +1002,115 @@ def _clean_title(text: str) -> str:
     return cleaned or "未识别"
 
 
+ADULT_CODE_PREFIXES = {
+    "ABP", "ABW", "ADN", "AGAV", "ATID", "BF", "CAWD", "DASD", "DASS",
+    "DSVR", "EBOD", "EBWH", "FNS", "FSDSS", "GACHINCO", "GANA", "HEYZO",
+    "HMN", "HODV", "IPX", "IPZZ", "JUFE", "JUL", "KAWD", "KIN8", "KIWVR",
+    "LUXU", "MESUB", "MEYD", "MIAA", "MIAB", "MIDA", "MIDE", "MIUM", "MKMP",
+    "MMGH", "MMUS", "NAO", "NDRA", "NSFS", "PACOPACOMAMA", "PRED", "REAL",
+    "REBD", "ROE", "ROYD", "RVH", "SAVR", "SIMM", "SIRO", "SIVR", "SNIS",
+    "SONE", "SSIS", "SSNI", "STARS", "START", "TOKYOHOT", "TPPN", "VRKM",
+    "WAAA", "CARIBBEANCOM", "1PONDO",
+}
+ADULT_CODE_EXCLUDED = {
+    "X264", "X265", "H264", "H265", "HEVC", "AVC", "AV1", "AAC", "AC3",
+    "EAC3", "DTS", "DDP", "DDP5", "HD", "FHD", "UHD", "HDR", "HDR10", "DV",
+    "DOVI", "REMUX", "BLURAY", "WEBRIP", "WEBDL", "HDTV", "DVDRIP", "10BIT",
+    "8BIT", "60FPS", "30FPS", "AAC2", "TRUEHD", "ATMOS", "IMAX",
+}
+
+
+def _normalize_adult_code(code: str) -> str:
+    raw = re.sub(r"[^A-Z0-9]+", "-", str(code or "").upper()).strip("-")
+    parts = raw.split("-")
+    if len(parts) >= 2 and parts[-1].isdigit():
+        parts[-1] = str(int(parts[-1]))
+    return "-".join(parts)
+
+
+def _find_adult_code(stem: str) -> tuple[str, str, str, int, int] | None:
+    fc2 = re.search(
+        r"(?i)(?:^|[^a-z0-9])fc2[-_ ]?(?:ppv)?[-_ ]?(\d{5,8})(?![a-z0-9])",
+        stem,
+    )
+    if fc2:
+        number = fc2.group(1)
+        return f"FC2-PPV-{number}", "FC2", number, fc2.start(), fc2.end()
+    for match in re.finditer(
+        r"(?i)(?:^|[^a-z0-9])([a-z0-9]{2,10})-(\d{2,6})(?![a-z0-9])", stem
+    ):
+        raw_prefix, number = match.group(1), match.group(2)
+        prefix = raw_prefix.upper()
+        if prefix in ADULT_CODE_EXCLUDED or not re.search(r"[A-Z]", prefix):
+            continue
+        if not (
+            raw_prefix.isupper()
+            or prefix in ADULT_CODE_PREFIXES
+            or number.startswith("0")
+        ):
+            continue
+        return f"{prefix}-{number}", prefix, number, match.start(), match.end()
+    return None
+
+
+def _parse_adult_filename(filename: str) -> dict | None:
+    original_name = Path(filename).name
+    stem = Path(original_name).stem
+    found = _find_adult_code(stem)
+    if not found:
+        return None
+    code, studio, number, start, end = found
+    rest = stem[:start] + " " + stem[end:]
+    rest = re.sub(
+        r"(?i)(?:www\.\S+|[\w-]+\.(?:com|net|org|tv|cc|me|xyz|la|info))@?",
+        " ",
+        rest,
+    )
+    rest = re.sub(
+        r"(?i)(?:中文字幕|中英字幕|中字|字幕|高清|超清|无码|無碼|uncensored|无修正|无水印|leaked)",
+        " ",
+        rest,
+    )
+    rest = re.sub(
+        r"(?i)(?:^|[\s._-])(?:2160p|1080p|720p|480p|4k|remux|blu-?ray|web-?dl|webrip|hdtv|dvdrip|x264|x265|h264|h265|hevc|avc|av1|hdr(?:10)?|dv|dovi|atmos|truehd|dts|aac|ac3|eac3|ddp?|10bit|8bit|60fps|30fps)(?=$|[\s._-])",
+        " ",
+        rest,
+    )
+    rest = re.sub(r"[\[\]【】()（）{}<>《》]", " ", rest)
+    rest = re.sub(r"[._]+", " ", rest)
+    title = re.sub(r"\s+", " ", rest).strip(" -_.")
+    if len(title) < 2:
+        title = code
+    year_match = re.search(r"(?<!\d)((?:19|20)\d{2})(?!\d)", title)
+    year = int(year_match.group(1)) if year_match else None
+    info = _quality_info(stem)
+    return {
+        "title": title[:200],
+        "year": year,
+        "media_type": "adult",
+        "season": None,
+        "episode": None,
+        "code": code,
+        "studio": studio,
+        "number": number,
+        "resolution": info["resolution"],
+        "source": info["source"],
+        "codec": info["codec"],
+        "group": info["group"],
+        "dv": info["dv"],
+        "hdr": info["hdr"],
+        "audio": info["audio"],
+        "fps": info["fps"],
+        "resource_version": info["resource_version"],
+        "original_name": stem,
+        "ext": Path(original_name).suffix,
+        "genres": [],
+        "original_language": "",
+        "origin_country": [],
+        "tmdb_id": "",
+    }
+
+
 def parse_media_filename(filename: str) -> dict:
     original_name = Path(filename).name
     stem = Path(original_name).stem
@@ -934,6 +1133,10 @@ def parse_media_filename(filename: str) -> dict:
                 season = int(tv_match.group(1))
                 episode = int(tv_match.group(2))
             break
+    if not tv_match:
+        adult = _parse_adult_filename(original_name)
+        if adult:
+            return adult
     media_type = "tv" if tv_match else "movie"
     if tv_match:
         prefix = stem[: tv_match.start()]
@@ -1006,8 +1209,15 @@ def _rename_values(metadata: dict) -> dict[str, Any]:
     season_episode = ""
     if str(season or "").isdigit() and str(episode or "").isdigit():
         season_episode = f"S{int(season):02d}E{int(episode):02d}"
+    title_value = metadata.get("title") or ""
+    if (
+        metadata.get("media_type") == "adult"
+        and _normalize_adult_code(str(title_value))
+        == _normalize_adult_code(str(metadata.get("code") or ""))
+    ):
+        title_value = ""
     return {
-        "title": metadata.get("title") or "",
+        "title": title_value,
         "year": metadata.get("year") or "",
         "season": season or "",
         "episode": episode or "",
@@ -1026,6 +1236,9 @@ def _rename_values(metadata: dict) -> dict[str, Any]:
         "resource_version": metadata.get("resource_version") or "",
         "fps": metadata.get("fps") or "",
         "tmdb_id": metadata.get("tmdb_id") or "",
+        "code": metadata.get("code") or "",
+        "studio": metadata.get("studio") or "",
+        "number": metadata.get("number") or "",
         "original_name": metadata.get("original_name") or "",
         "ext": metadata.get("ext") or "",
         "en_title": metadata.get("en_title") or "",
@@ -1378,6 +1591,11 @@ def _decide_wash(
 def _media_identity(item: dict) -> tuple:
     media_type = str(item.get("media_type") or "movie")
     title = re.sub(r"\s+", " ", str(item.get("title") or "").strip().lower())
+    if media_type == "adult":
+        code = _normalize_adult_code(str(item.get("code") or ""))
+        if code:
+            return ("adult", code)
+        return ("adult", title, str(item.get("year") or ""))
     if media_type == "tv":
         return (
             "tv",
@@ -1532,6 +1750,11 @@ def run_organizer(
         if wash_yaml_text
         else [_legacy_wash_strategy(wash_config)]
     )
+    if not any(strategy.get("media_type") == "adult" for strategy in wash_strategies):
+        wash_strategies = parse_wash_yaml(DEFAULT_ADULT_WASH_YAML) + wash_strategies
+    adult_category_rules = [
+        rule for rule in category_yaml_rules if rule.get("media_type") == "adult"
+    ] or parse_category_yaml(DEFAULT_ADULT_CATEGORY_YAML)
     ai_config = config.get("ai") or {}
     tmdb_enabled = bool(str(settings.get("tmdb_api_key") or "").strip())
     genre_cache: dict[str, dict[int, str]] = {}
@@ -1613,11 +1836,16 @@ def run_organizer(
             parsed = parse_media_filename(video.name)
             metadata = dict(parsed)
             source_type = "filename"
-            tmdb_meta = _tmdb_lookup(parsed, settings, proxy, genre_cache) if tmdb_enabled else None
+            is_adult = metadata.get("media_type") == "adult"
+            tmdb_meta = (
+                _tmdb_lookup(parsed, settings, proxy, genre_cache)
+                if tmdb_enabled and not is_adult
+                else None
+            )
             if tmdb_meta:
                 metadata.update(tmdb_meta)
                 source_type = "tmdb"
-            elif ai_config.get("enabled"):
+            elif ai_config.get("enabled") and not is_adult:
                 ai_meta = _ai_identify(parsed, ai_config, proxy)
                 if ai_meta:
                     for key in ("title", "year", "media_type", "season", "episode"):
@@ -1635,12 +1863,15 @@ def run_organizer(
                         if retry:
                             metadata.update(retry)
                             source_type = "tmdb"
+            if is_adult:
+                source_type = "filename_code"
             metadata["source_type"] = source_type
-            category = (
-                _select_category_yaml(metadata, category_yaml_rules)
-                if category_yaml_rules
-                else _select_category(metadata, rules)
-            )
+            if is_adult:
+                category = _select_category_yaml(metadata, adult_category_rules)
+            elif category_yaml_rules:
+                category = _select_category_yaml(metadata, category_yaml_rules)
+            else:
+                category = _select_category(metadata, rules)
             metadata["category"] = category
             wash = _select_wash_strategy(wash_strategies, metadata, category)
             title = str(metadata.get("title") or "").strip()
@@ -1660,9 +1891,13 @@ def run_organizer(
             values = _rename_values(metadata)
             if not values["ext"]:
                 values["ext"] = video.suffix
-            is_tv = metadata.get("media_type") == "tv"
-            folder_template = rename.get("tv_folder" if is_tv else "movie_folder") or ""
-            file_template = rename.get("tv_file" if is_tv else "movie_file") or ""
+            rename_prefix = (
+                "adult"
+                if metadata.get("media_type") == "adult"
+                else ("tv" if metadata.get("media_type") == "tv" else "movie")
+            )
+            folder_template = rename.get(f"{rename_prefix}_folder") or ""
+            file_template = rename.get(f"{rename_prefix}_file") or ""
             folder = _render_template(folder_template, values)
             filename_stem = _render_template(file_template, values)
             extension = video.suffix
@@ -2157,6 +2392,11 @@ def run_p115_organizer(
         if wash_yaml_text
         else [_legacy_wash_strategy(wash_config)]
     )
+    if not any(strategy.get("media_type") == "adult" for strategy in wash_strategies):
+        wash_strategies = parse_wash_yaml(DEFAULT_ADULT_WASH_YAML) + wash_strategies
+    adult_category_rules = [
+        rule for rule in category_yaml_rules if rule.get("media_type") == "adult"
+    ] or parse_category_yaml(DEFAULT_ADULT_CATEGORY_YAML)
     ai_config = config.get("ai") or {}
     tmdb_enabled = bool(str(settings.get("tmdb_api_key") or "").strip())
     genre_cache: dict[str, dict[int, str]] = {}
@@ -2309,11 +2549,16 @@ def run_p115_organizer(
                 parsed = parse_media_filename(entry["name"])
                 metadata = dict(parsed)
                 source_type = "filename"
-                tmdb_meta = _tmdb_lookup(parsed, settings, proxy, genre_cache) if tmdb_enabled else None
+                is_adult = metadata.get("media_type") == "adult"
+                tmdb_meta = (
+                    _tmdb_lookup(parsed, settings, proxy, genre_cache)
+                    if tmdb_enabled and not is_adult
+                    else None
+                )
                 if tmdb_meta:
                     metadata.update(tmdb_meta)
                     source_type = "tmdb"
-                elif ai_config.get("enabled"):
+                elif ai_config.get("enabled") and not is_adult:
                     ai_meta = _ai_identify(parsed, ai_config, proxy)
                     if ai_meta:
                         for key in ("title", "year", "media_type", "season", "episode"):
@@ -2324,14 +2569,17 @@ def run_p115_organizer(
                         ]
                         metadata["original_language"] = str(
                             ai_meta.get("original_language") or ""
-                        ).lower()
+                            ).lower()
                         source_type = "ai"
+                if is_adult:
+                    source_type = "filename_code"
                 metadata["source_type"] = source_type
-                category = (
-                    _select_category_yaml(metadata, category_yaml_rules)
-                    if category_yaml_rules
-                    else _select_category(metadata, rules)
-                )
+                if is_adult:
+                    category = _select_category_yaml(metadata, adult_category_rules)
+                elif category_yaml_rules:
+                    category = _select_category_yaml(metadata, category_yaml_rules)
+                else:
+                    category = _select_category(metadata, rules)
                 metadata["category"] = category
                 wash = _select_wash_strategy(wash_strategies, metadata, category)
                 loser_root = (
@@ -2352,9 +2600,13 @@ def run_p115_organizer(
                 values = _rename_values(metadata)
                 if not values["ext"]:
                     values["ext"] = PurePosixPath(entry["name"]).suffix
-                is_tv = metadata.get("media_type") == "tv"
-                folder_template = rename.get("tv_folder" if is_tv else "movie_folder") or ""
-                file_template = rename.get("tv_file" if is_tv else "movie_file") or ""
+                rename_prefix = (
+                    "adult"
+                    if metadata.get("media_type") == "adult"
+                    else ("tv" if metadata.get("media_type") == "tv" else "movie")
+                )
+                folder_template = rename.get(f"{rename_prefix}_folder") or ""
+                file_template = rename.get(f"{rename_prefix}_file") or ""
                 folder = _render_template(folder_template, values)
                 filename_stem = _render_template(file_template, values)
                 extension = PurePosixPath(entry["name"]).suffix

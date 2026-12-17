@@ -359,6 +359,72 @@ class OrganizerModuleTests(unittest.TestCase):
             ],
         )
 
+    def test_adult_filename_scheme_category_and_wash(self) -> None:
+        parsed = organizer.parse_media_filename(
+            "SSIS-123.三上悠亚.作品名.1080p.WEB-DL.x264.mkv"
+        )
+        self.assertEqual(parsed["media_type"], "adult")
+        self.assertEqual(parsed["code"], "SSIS-123")
+        self.assertEqual(parsed["studio"], "SSIS")
+        self.assertEqual(parsed["number"], "123")
+        self.assertIn("三上悠亚", parsed["title"])
+        values = organizer._rename_values(parsed)
+        self.assertEqual(
+            organizer._render_template("{code}", values), "SSIS-123"
+        )
+        self.assertEqual(
+            organizer._render_template(
+                organizer.DEFAULT_ORGANIZER_CONFIG["rename"]["adult_file"], values
+            ),
+            "SSIS-123.三上悠亚 作品名.WEB-DL.1080p.x264.mkv",
+        )
+        category_rules = organizer.parse_category_yaml(
+            organizer.DEFAULT_CATEGORY_YAML
+        )
+        adult_rules = [
+            rule for rule in category_rules if rule["media_type"] == "adult"
+        ]
+        category = organizer._select_category_yaml(parsed, adult_rules)
+        self.assertEqual(category, "小姐姐/日本有码")
+        fc2 = organizer.parse_media_filename(
+            "FC2-PPV-1234567.素人.无码.1080p.mp4"
+        )
+        self.assertEqual(
+            organizer._select_category_yaml(fc2, adult_rules), "小姐姐/FC2"
+        )
+        self.assertEqual(
+            organizer._media_identity(organizer.parse_media_filename("ssis-001.mp4")),
+            organizer._media_identity(organizer.parse_media_filename("SSIS-001.mp4")),
+        )
+        strategies = organizer.parse_wash_yaml(organizer.DEFAULT_WASH_YAML)
+        selected = organizer._select_wash_strategy(
+            strategies, parsed, category
+        )
+        self.assertEqual(selected["name"], "小姐姐高清优先")
+        self.assertEqual(selected["media_type"], "adult")
+        self.assertEqual(selected["mode"], "better")
+        self.assertEqual(selected["prefer_dv"], "prefer")
+        normal = organizer.parse_media_filename(
+            "The.Movie.2024.1080p.BluRay.mkv"
+        )
+        self.assertEqual(normal["media_type"], "movie")
+        self.assertFalse(normal.get("code"))
+
+    def test_existing_yaml_gets_adult_scheme(self) -> None:
+        config = organizer.load_organizer_config(
+            {
+                "category": {"yaml": "movie:\n  外语电影:\n"},
+                "wash": {"yaml": "默认洗版:\n  mode: skip\n"},
+            }
+        )
+        self.assertIn("adult:", config["category"]["yaml"])
+        strategies = organizer.parse_wash_yaml(config["wash"]["yaml"])
+        self.assertTrue(any(item.get("media_type") == "adult" for item in strategies))
+        self.assertEqual(
+            config["rename"]["adult_folder"],
+            organizer.DEFAULT_ORGANIZER_CONFIG["rename"]["adult_folder"],
+        )
+
     def test_ai_response_parsing(self) -> None:
         parsed = organizer.parse_media_filename("Unknown.Movie.mkv")
         response = {
@@ -412,6 +478,33 @@ class OrganizerRunTests(unittest.TestCase):
 
     def tearDown(self) -> None:
         self._tmp.cleanup()
+
+    def test_adult_scheme_recognizes_code_without_tmdb(self) -> None:
+        video = self.source / "SSIS-123.三上悠亚.作品名.1080p.WEB-DL.x264.mkv"
+        video.write_bytes(b"x" * 100)
+        self.config["category"]["yaml"] = organizer.DEFAULT_CATEGORY_YAML
+        self.config["category"]["rules"] = ""
+        self.config["wash"]["yaml"] = organizer.DEFAULT_WASH_YAML
+        with patch.object(
+            organizer,
+            "_tmdb_lookup",
+            side_effect=AssertionError("小姐姐不应调用 TMDB"),
+        ):
+            result = organizer.run_organizer(
+                self.config,
+                settings={"tmdb_api_key": "fake-key"},
+                dry_run=False,
+            )
+        self.assertEqual(result["moved"], 1)
+        target = (
+            self.target
+            / "小姐姐"
+            / "日本有码"
+            / "SSIS-123"
+            / "SSIS-123.三上悠亚 作品名.WEB-DL.1080p.x264.mkv"
+        )
+        self.assertTrue(target.exists())
+        self.assertEqual(result["items"][0]["source_type"], "filename_code")
 
     def test_dry_run_and_actual_move_with_sidecars(self) -> None:
         movie = self.source / "钢铁侠.2008.1080p.BluRay.x264-TnT.mkv"

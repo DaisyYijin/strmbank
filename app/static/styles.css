@@ -2544,10 +2544,17 @@ code.inline {
 }
 
 .token-chip code {
-  color: var(--text);
+  color: var(--muted);
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: 10.5px;
   overflow-wrap: anywhere;
+}
+
+.token-chip .token-name {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
 }
 
 .token-chip small {

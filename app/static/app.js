@@ -2389,6 +2389,9 @@
     fps: "60FPS",
     group: "TnT",
     tmdb_id: "1726",
+    code: "",
+    studio: "",
+    number: "",
     original_name: "钢铁侠.Iron.Man.2008.BluRay.DV.HDR.2160p.H265.10bit.TrueHD.7.1.mkv",
     ext: ".mkv",
   };
@@ -2398,34 +2401,39 @@
     "organizer-movie-file": "{title}<.{en_title.replace('.', ' ')}>.{year}<.{resource_type}><.{resource_effect.replace('.', ' ')}><.{resource_pix}><.{video_encode}><.{audio_encode}>{ext}",
     "organizer-tv-folder": "{title}.{year}<.[[tmdbid={tmdb_id}]]>/Season {season_num}",
     "organizer-tv-file": "{title}<.{en_title.replace('.', ' ')}>.{season_episode}<.{resource_pix}><.{fps}><.{resource_version}><.{resource_source}><.{resource_type}><.{resource_effect}><.{video_encode}><.{audio_encode}>{ext}",
+    "organizer-adult-folder": "{code}",
+    "organizer-adult-file": "{code}<.{title}><.{resource_type}><.{resource_pix}><.{video_encode}>{ext}",
   };
 
   const ORGANIZER_RENAME_TOKENS = [
     ["{title}", "片名", "钢铁侠"],
     ["{en_title}", "英文片名", "Iron Man"],
     ["{year}", "上映年份", "2008"],
-    ["{season:02d}", "两位季号", "01"],
-    ["{episode:02d}", "两位集号", "01"],
-    ["{season_episode}", "季集 SxxExx", "S01E01"],
+    ["{code}", "小姐姐番号", "SSIS-123"],
+    ["{studio}", "番号前缀", "SSIS"],
+    ["{number}", "番号数字部分", "123"],
+    ["{season:02d}", "季号（两位数）", "01"],
+    ["{episode:02d}", "集号（两位数）", "01"],
+    ["{season_episode}", "季集编号", "S01E01"],
     ["{season_num}", "季号", "1"],
-    ["{tmdb_id}", "TMDB ID", "1726"],
-    ["{resolution}", "分辨率", "2160"],
-    ["{resource_pix}", "带 p 分辨率", "2160p"],
-    ["{source}", "片源", "bluray"],
-    ["{resource_type}", "规范片源", "BluRay"],
-    ["{resource_effect}", "特效", "DV HDR"],
-    ["{resource_version}", "资源版本", "IMAX"],
+    ["{tmdb_id}", "TMDB 编号", "1726"],
+    ["{resolution}", "清晰度（数字）", "2160"],
+    ["{resource_pix}", "清晰度（带 p）", "2160p"],
+    ["{source}", "片源原始值", "bluray"],
+    ["{resource_type}", "片源类型", "BluRay"],
+    ["{resource_effect}", "画面特效", "DV HDR"],
+    ["{resource_version}", "剪辑版本", "IMAX"],
     ["{codec}", "视频编码", "H265"],
-    ["{video_encode}", "规范视频编码", "H265"],
+    ["{video_encode}", "视频编码（规范）", "H265"],
     ["{audio_encode}", "音频编码", "TrueHD.7.1"],
     ["{group}", "发布组", "TnT"],
-    ["{resource_source}", "资源来源", "TnT"],
+    ["{resource_source}", "发布组或来源", "TnT"],
     ["{fps}", "帧率", "60FPS"],
     ["{original_name}", "原文件名", "钢铁侠.Iron.Man.2008.1080p.BluRay.x264-TnT"],
     ["{ext}", "扩展名", ".mkv"],
-    ["{title.upper()}", "转大写", "IRON MAN"],
-    ["{title.lower()}", "转小写", "iron man"],
-    ["{title.replace(' ', '.')}", "替换字符", "Iron.Man"],
+    ["{title.upper()}", "把片名转为大写", "IRON MAN"],
+    ["{title.lower()}", "把片名转为小写", "iron man"],
+    ["{title.replace(' ', '.')}", "把片名中的空格换成点", "Iron.Man"],
   ];
 
   function organizerRenderTemplateText(text, values) {
@@ -2487,8 +2495,33 @@
     return rendered;
   }
 
-  function organizerRenameSample(isTv, missing) {
-    const values = isTv
+  function organizerRenameSample(isTv, missing, isAdult = false) {
+    const values = isAdult
+      ? {
+          ...ORGANIZER_SAMPLE,
+          title: "三上悠亚 作品名",
+          year: 2024,
+          code: "SSIS-123",
+          studio: "SSIS",
+          number: "123",
+          tmdb_id: "",
+          en_title: "",
+          resolution: "1080",
+          resource_pix: "1080p",
+          source: "web-dl",
+          resource_type: "WEB-DL",
+          codec: "x264",
+          video_encode: "x264",
+          audio_encode: "AAC",
+          resource_effect: "",
+          resource_version: "",
+          resource_source: "",
+          fps: "",
+          group: "",
+          original_name: "SSIS-123.三上悠亚.作品名.1080p.WEB-DL.x264.mkv",
+          ext: ".mkv",
+        }
+      : isTv
       ? {
           ...ORGANIZER_SAMPLE,
           title: "绝命毒师",
@@ -2514,6 +2547,7 @@
         }
       : { ...ORGANIZER_SAMPLE };
     if (missing) {
+      if (isAdult) values.title = "";
       for (const key of [
         "en_title",
         "year",
@@ -2538,8 +2572,8 @@
     return values;
   }
 
-  function organizerRenamePreview(template, isTv, isFile, missing = false) {
-    let rendered = organizerPreviewTemplate(template, organizerRenameSample(isTv, missing));
+  function organizerRenamePreview(template, isTv, isFile, missing = false, isAdult = false) {
+    let rendered = organizerPreviewTemplate(template, organizerRenameSample(isTv, missing, isAdult));
     if (isFile && rendered && !rendered.toLowerCase().endsWith(".mkv")) rendered += ".mkv";
     return rendered || "(空)";
   }
@@ -2547,7 +2581,7 @@
   function organizerTokenMenu(targetId) {
     const buttons = ORGANIZER_RENAME_TOKENS.map(
       ([token, label, example]) =>
-        `<button type="button" class="token-chip" data-action="insert-rename-token" data-target="${targetId}" data-token="${esc(token)}" title="${esc(label)}"><code>${esc(token)}</code><small>${esc(example)}</small></button>`
+        `<button type="button" class="token-chip" data-action="insert-rename-token" data-target="${targetId}" data-token="${esc(token)}" title="插入${esc(label)}（${esc(token)}）"><span class="token-name">${esc(label)}</span><code>${esc(token)}</code><small>示例：${esc(example)}</small></button>`
     ).join("");
     return `<details class="insert-variable">
       <summary>${icon("plus", 14)}插入变量</summary>
@@ -2558,9 +2592,9 @@
     </details>`;
   }
 
-  function organizerRenameFieldHtml({ id, label, value, isTv, isFile, help }) {
-    const complete = organizerRenamePreview(value, isTv, isFile, false);
-    const missing = organizerRenamePreview(value, isTv, isFile, true);
+  function organizerRenameFieldHtml({ id, label, value, isTv, isFile, help, isAdult = false }) {
+    const complete = organizerRenamePreview(value, isTv, isFile, false, isAdult);
+    const missing = organizerRenamePreview(value, isTv, isFile, true, isAdult);
     return `<div class="field rename-field">
       <div class="rename-label-line">
         <span class="rename-label-left"><label for="${id}">${esc(label)}</label><span class="rename-help-icon" title="${esc(help)}">?</span></span>
@@ -2583,13 +2617,15 @@
       ["organizer-movie-file", false, true],
       ["organizer-tv-folder", true, false],
       ["organizer-tv-file", true, true],
+      ["organizer-adult-folder", false, false, true],
+      ["organizer-adult-file", false, true, true],
     ];
-    for (const [id, isTv, isFile] of fields) {
+    for (const [id, isTv, isFile, isAdult = false] of fields) {
       const input = document.getElementById(id);
       const complete = document.querySelector(`[data-preview-for="${id}"] .complete code`);
       const missing = document.querySelector(`[data-preview-for="${id}"] .missing code`);
-      if (input && complete) complete.textContent = organizerRenamePreview(input.value, isTv, isFile, false);
-      if (input && missing) missing.textContent = organizerRenamePreview(input.value, isTv, isFile, true);
+      if (input && complete) complete.textContent = organizerRenamePreview(input.value, isTv, isFile, false, isAdult);
+      if (input && missing) missing.textContent = organizerRenamePreview(input.value, isTv, isFile, true, isAdult);
     }
   }
 
@@ -2621,18 +2657,21 @@
       title = "重命名规则说明";
       subtitle = "变量、可选块、格式化函数与示例";
       body = `<div class="rule-doc">
-        <section><h3>变量写法</h3><p>在模板中输入 <code>{变量名}</code>，整理时会替换成识别结果。季号和集号可以写成 <code>{season:02d}</code>、<code>{episode:02d}</code> 保留两位数字。</p>
+        <section><h3>变量写法</h3><p>在模板中输入 <code>{变量名}</code>，整理时会替换成识别结果。季号和集号可以写成 <code>{season:02d}</code>、<code>{episode:02d}</code> 保留两位数字。</p><p>「插入变量」菜单以中文名称显示用途，点击中文名称会插入等价的模板变量，不需要先记住英文写法；鼠标悬停也能看到变量和示例。</p>
         <div class="rule-token-table">${ORGANIZER_RENAME_TOKENS.map(([token, label, example]) => `<div><code>${esc(token)}</code><span>${esc(label)}</span><em>${esc(example)}</em></div>`).join("")}</div></section>
         <section><h3>可选块与字面花括号</h3><ul><li><code>&lt;...&gt;</code> 是可选块：块内变量全部有值时保留，任一变量缺失时整块省略。</li><li>例如 <code>{title}.{year}&lt;.[[tmdbid={tmdb_id}]]&gt;</code>：信息齐全时输出 <code>钢铁侠.2008.{tmdbid=1726}</code>；年份或 TMDB ID 缺失时输出 <code>钢铁侠</code>。</li><li><code>[[</code> 和 <code>]]</code> 用于在最终名称中保留字面花括号，必须包在可选块里使用也可以直接书写。</li></ul></section>
         <section><h3>函数写法</h3><p>函数可以直接接在变量后面，也可以连续使用多个函数，例如 <code>{title.lower().replace(' ', '.')}</code>。</p>
         <ul><li><code>.upper()</code>：转成大写。</li><li><code>.lower()</code>：转成小写。</li><li><code>.replace('旧', '新')</code>：替换字符，例如把空格换成点。</li></ul></section>
-        <section><h3>规则与示例</h3><ul><li>电影和剧集分别有文件夹规则与文件规则；文件扩展名由 <code>{ext}</code> 输出。</li><li>模板会清理缺失变量留下的重复点、空括号和首尾分隔符，例如 <code>{title}.{year}</code> 在年份缺失时输出片名。</li><li>文件夹模板可以用 <code>/</code> 创建子目录；文件模板只填写文件名。</li><li>示例：<code>{title}.{year}</code> → <code>钢铁侠.2008</code>；<code>{season_episode}</code> → <code>S01E01</code>。</li></ul></section>
+        <section><h3>电影与剧集方案</h3><ul><li>电影、剧集和小姐姐分别有文件夹规则与文件规则；文件扩展名由 <code>{ext}</code> 输出。</li><li>电影和剧集使用 TMDB 识别片名、年份、季集、国家和题材；模板会自动清理缺失变量留下的重复点、空括号和首尾分隔符。</li><li>文件夹模板可以用 <code>/</code> 创建子目录；文件模板只填写文件名。</li><li>示例：<code>{title}.{year}</code> → <code>钢铁侠.2008</code>；<code>{season_episode}</code> → <code>S01E01</code>。</li></ul></section>
+        <section><h3>小姐姐方案</h3><p>正常影视用 TMDB 识别最合适；小姐姐内容使用文件名里的番号识别最稳定，不需要 TMDB 或 AI。支持 <code>SSIS-123</code>、<code>IPX-456</code>、<code>FC2-PPV-1234567</code>、<code>300MIUM-123</code> 等格式；番号统一大写并去掉尾号前导零，用作同一部作品的比较和洗版依据。</p><pre><code>文件夹：{code}
+文件：  {code}&lt;.{title}&gt;&lt;.{resource_type}&gt;&lt;.{resource_pix}&gt;&lt;.{video_encode}&gt;{ext}</code></pre><p>示例：<code>SSIS-123.三上悠亚.作品名.1080p.WEB-DL.x264.mkv</code> 会识别出番号 <code>SSIS-123</code>、标题文字「三上悠亚 作品名」和清晰度、片源信息；默认整理为 <code>SSIS-123/SSIS-123.三上悠亚 作品名.WEB-DL.1080p.x264.mkv</code>。标题缺失时可选块自动省略，只保留番号。</p></section>
       </div>`;
     } else if (rule === "wash") {
       title = "洗版策略 YAML 说明";
       subtitle = "策略匹配、字段含义与示例";
       body = `<div class="rule-doc">
-        <section><h3>YAML 示例</h3><pre><code>默认洗版:
+        <section><h3>YAML 示例</h3><pre><code>小姐姐高清优先:
+  media_type: adult
   mode: replace
   prefer:
     max_pix: max
@@ -2647,10 +2686,26 @@
   prefer:
     max_pix: 1080p
     size: small
-  old_version_target: existing</code></pre><p>顶层可以写多个带名字的策略，按从上到下顺序匹配；也可以写一条只包含 mode / prefer 的默认策略。media_type 支持 movie 或 tv；category 可用逗号写多个分类；省略 media_type 和 category 表示适用于全部。</p></section>
+  old_version_target: existing
+
+默认洗版:
+  mode: replace
+  prefer:
+    max_pix: max
+    dv: prefer
+    size: small
+  old_version_target: existing</code></pre><p>顶层可以写多个带名字的策略，按从上到下顺序匹配；也可以写一条只包含 mode / prefer 的默认策略。media_type 支持 movie、tv 或 adult（小姐姐）；category 可用逗号写多个分类；省略 media_type 和 category 表示适用于全部。</p></section>
         <section><h3>mode 字段</h3><ul><li><code>replace</code> / <code>better</code>：比较画质，新版更好才替换。</li><li><code>always</code>：总是用新版替换旧版。</li><li><code>coexist</code>：两份都保留，新版存入旧版去向目录。</li><li><code>skip</code>：总是保留旧版，新版存入旧版去向目录。</li></ul></section>
         <section><h3>prefer 字段</h3><ul><li><code>max_pix</code>：<code>max</code> 表示分辨率越高越好；<code>1080p</code> 表示最高 1080p，4K 排在后面。</li><li><code>dv</code>：<code>prefer</code> 优先杜比视界，<code>any</code> 不比较，<code>avoid</code> 避开杜比视界。</li><li><code>size</code>：主要画质和片源相同时，<code>small</code> 优先小体积，<code>large</code> 优先大体积，<code>any</code> 不看体积并保留旧版。</li></ul></section>
         <section><h3>其他字段</h3><ul><li><code>old_version_target</code>：<code>existing</code> 移到存在目录，<code>redundant</code> 移到冗余目录。</li><li>画质比较顺序：分辨率 → 片源 → DV → 同画质时体积；片源顺序为 REMUX &gt; BluRay &gt; WEB-DL &gt; WEBRip &gt; HDTV / DVDRip &gt; CAM。</li><li>同片或同集按全量同步媒体库中的文件名识别：电影按片名 + 年份，剧集按片名 + 季集匹配。</li></ul></section>
+        <section><h3>小姐姐洗版方案</h3><p>默认内置一条 <code>media_type: adult</code> 的策略。小姐姐不通过 TMDB 识别，而是按文件名番号判重：<code>SSIS-123</code>、<code>ssis-001</code> 会归一为同一个番号，番号相同才进入洗版比较；分辨率、片源、DV、编码和体积从文件名中的 <code>1080p</code>、<code>WEB-DL</code>、<code>x264</code> 等信息解析。</p><pre><code>小姐姐高清优先:
+  media_type: adult
+  mode: replace
+  prefer:
+    max_pix: max
+    dv: prefer
+    size: small
+  old_version_target: existing</code></pre><p>这个方案默认保留清晰度更高、片源更好的版本；画质相同时优先体积较小的版本；被替换的旧版和被挡下的新版进入存在目录。</p></section>
       </div>`;
     } else {
       title = "二级分类 YAML 说明";
@@ -2672,9 +2727,18 @@ tv:
     origin_country: 'JP'
   国产剧:
     origin_country: 'CN,TW,HK'
-  未分类:</code></pre><p>顶层固定为 <code>movie</code> 和 <code>tv</code>。例如 <code>movie</code> 下的 <code>动画电影</code> 会自动创建 <code>电影</code> 和 <code>动画电影</code> 两级目录，文件进入媒体库的 <code>电影/动画电影/</code>；也可以直接写 <code>/电影/动画电影</code> 或 <code>电影/动画电影</code>，解析时会统一归一化。剧集对应 <code>电视剧/分类名</code>，从上到下匹配第一条，最后一个没有条件的分类可作为兜底。</p></section>
-        <section><h3>支持的条件</h3><ul><li><code>genre_ids</code>：TMDB 题材数字 ID，多个值用英文逗号分隔；动画是 16，纪录片是 99，儿童是 10762，综艺是 10764、10767。</li><li><code>original_language</code>：原始语言代码，例如 <code>zh</code>、<code>en</code>、<code>ja</code>、<code>ko</code>。</li><li><code>origin_country</code> / <code>production_countries</code>：出品国家或地区代码，例如 <code>CN</code>、<code>TW</code>、<code>HK</code>、<code>JP</code>、<code>US</code>。</li><li><code>release_year</code>：发行年份，支持单年份或范围，例如 <code>2020</code>、<code>2000-2010</code>。</li><li><code>genres</code>：中文题材名称，例如 <code>动画,科幻</code>，主要供 AI 识别结果使用。</li></ul></section>
-        <section><h3>匹配规则</h3><ul><li>同一分类下写多个条件时需要同时满足；一个条件写多个值时命中任意一个即可。</li><li>条件值前加 <code>!</code> 表示排除，例如 <code>original_language: '!zh'</code>。</li><li>以 <code>#</code> 开头的内容是注释，不会参与匹配。</li><li>没有对应 TMDB 或 AI 元数据时，依赖该字段的条件不会命中，文件会落到最后的兜底分类。</li></ul></section>
+  未分类:
+
+adult:
+  FC2:
+    code_prefix: 'FC2'
+  无码:
+    title_keywords: '无码,無碼,uncensored,无修正'
+  日本有码:
+    code_prefix: 'SSIS,SSNI,SONE,IPX,IPZZ,STARS,START,MIAA,SNIS,CAWD,MEYD,PRED,FSDSS,JUFE,JUL,ROE'
+  其他小姐姐:</code></pre><p>顶层支持 <code>movie</code>、<code>tv</code>、<code>adult</code>（小姐姐）。例如 <code>movie</code> 下的 <code>动画电影</code> 会自动创建 <code>电影</code> 和 <code>动画电影</code> 两级目录，文件进入媒体库的 <code>电影/动画电影/</code>；也可以直接写 <code>/电影/动画电影</code> 或 <code>电影/动画电影</code>，解析时会统一归一化。剧集对应 <code>电视剧/分类名</code>，小姐姐对应 <code>小姐姐/分类名</code>。从上到下匹配第一条，最后一个没有条件的分类可作为兜底。</p></section>
+        <section><h3>支持的条件</h3><ul><li><code>genre_ids</code>：TMDB 题材数字 ID，多个值用英文逗号分隔；动画是 16，纪录片是 99，儿童是 10762，综艺是 10764、10767。</li><li><code>original_language</code>：原始语言代码，例如 <code>zh</code>、<code>en</code>、<code>ja</code>、<code>ko</code>。</li><li><code>origin_country</code> / <code>production_countries</code>：出品国家或地区代码，例如 <code>CN</code>、<code>TW</code>、<code>HK</code>、<code>JP</code>、<code>US</code>。</li><li><code>release_year</code>：发行年份，支持单年份或范围，例如 <code>2020</code>、<code>2000-2010</code>。</li><li><code>genres</code>：中文题材名称，例如 <code>动画,科幻</code>，主要供 AI 识别结果使用。</li><li><code>code_prefix</code>：小姐姐番号前缀，例如 <code>FC2</code>、<code>SSIS,IPX,SNIS</code>；来自文件名番号识别。</li><li><code>title_keywords</code>：小姐姐标题或文件名关键词，例如 <code>无码,uncensored,中文字幕</code>；按包含关系匹配。</li></ul></section>
+        <section><h3>匹配规则</h3><ul><li>同一分类下写多个条件时需要同时满足；一个条件写多个值时命中任意一个即可。</li><li>条件值前加 <code>!</code> 表示排除，例如 <code>original_language: '!zh'</code>。</li><li>以 <code>#</code> 开头的内容是注释，不会参与匹配。</li><li>没有对应 TMDB 或 AI 元数据时，依赖该字段的正常影视条件不会命中，文件会落到最后的兜底分类。</li><li>小姐姐不使用 TMDB；先按文件名番号识别，再按 <code>code_prefix</code> 和 <code>title_keywords</code> 分类。没有匹配时进入 <code>小姐姐/未分类</code>。</li></ul></section>
       </div>`;
     }
     return `<div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="modal-title">
@@ -2684,84 +2748,6 @@ tv:
         <button class="btn btn-secondary" type="button" data-autofocus data-action="close-modal">关闭</button>
       </div>
     </div>`;
-  }
-
-  function organizerRunHtml(run) {
-    if (!run) {
-      return `<div class="empty-state"><p>还没有整理记录。</p><span>在「整理目录」填写来源与目标目录后，点击「开始整理」查看结果。</span></div>`;
-    }
-    const actionLabels = {
-      move: "已移动",
-      would_move: "待移动",
-      replace: "已替换旧版",
-      would_replace: "待替换",
-      skip: "保留旧版",
-      would_skip: "保留旧版",
-      coexist: "已并存",
-      would_coexist: "待并存",
-      unrecognized: "移到冗余目录",
-      error: "失败",
-    };
-    const itemTypeLabels = { movie: "电影", tv: "剧集" };
-    const summary = [
-      ["扫描视频", run.scanned ?? 0],
-      ["新入库", run.moved ?? 0],
-      ["替换旧版", run.replaced ?? 0],
-      ["保留旧版", run.kept_existing ?? 0],
-      ["并存", run.coexisting ?? 0],
-      ["移到冗余", run.unrecognized ?? 0],
-      ["失败", run.failed ?? 0],
-    ]
-      .map(
-        ([label, value]) =>
-          `<div class="organizer-stat"><span>${esc(label)}</span><strong>${esc(value)}</strong></div>`
-      )
-      .join("");
-    const items = (run.items || [])
-      .map((item) => {
-        const action = item.action || "move";
-        const label = actionLabels[action] || action;
-        const title =
-          item.title ||
-          (item.source ? String(item.source).split(/[\\/]/).pop() : "未识别文件");
-        const meta = [
-          itemTypeLabels[item.media_type] || "",
-          item.category || "",
-          item.year ? String(item.year) : "",
-          item.season && item.episode
-            ? `S${String(item.season).padStart(2, "0")}E${String(item.episode).padStart(2, "0")}`
-            : "",
-          item.resolution || "",
-          item.source_type ? `识别来源：${item.source_type}` : "",
-        ]
-          .filter(Boolean)
-          .join(" · ");
-        const route = item.target
-          ? `<div class="organizer-route"><span>${esc(item.source || "")}</span><b>${icon("arrowRight", 14)}</b><span>${esc(item.target || "")}</span></div>`
-          : item.message
-          ? `<div class="organizer-route organizer-error-text">${esc(item.message)}</div>`
-          : "";
-        return `<div class="organizer-result-row">
-          <span class="organizer-action ${esc(action)}">${esc(label)}</span>
-          <div class="organizer-result-main">
-            <strong>${esc(title)}</strong>
-            ${meta ? `<small>${esc(meta)}</small>` : ""}
-            ${route}
-          </div>
-        </div>`;
-      })
-      .join("");
-    const when = run.finished_at ? String(run.finished_at).replace("T", " ").replace(/\.\d+Z$/, " UTC") : "";
-    return `<section class="panel settings-card settings-card-wide">
-      <div class="card-title-row">
-        <div class="card-title">
-          <span class="card-title-icon">${icon("pulse", 19)}</span>
-          <div><h2>最近一次整理</h2><p>${esc(when)}</p></div>
-        </div>
-      </div>
-      <div class="organizer-stats">${summary}</div>
-      ${items ? `<div class="organizer-result-list">${items}</div>` : `<div class="empty-state"><p>没有需要处理的项目。</p></div>`}
-    </section>`;
   }
 
   function organizerViewHtml() {
@@ -2779,7 +2765,6 @@ tv:
       ["category", "二级分类"],
       ["wash", "洗版策略"],
       ["ai", "AI 增强"],
-      ["records", "整理记录"],
     ];
     const tab = tabs.some(([key]) => key === state.organizerTab)
       ? state.organizerTab
@@ -2843,7 +2828,7 @@ tv:
         <div class="card-title-row">
           <div class="card-title">
             <span class="card-title-icon">${icon("pencil", 19)}</span>
-            <div><h2>重命名规则</h2><p>按电影和剧集分别设置文件夹与文件命名规则，实时预览信息齐全和信息缺失时的结果。</p></div>
+            <div><h2>重命名规则</h2><p>按电影、剧集和小姐姐分别设置文件夹与文件命名规则，实时预览信息齐全和信息缺失时的结果。</p></div>
           </div>
         </div>
         <form id="organizer-rename-form" class="form-stack" novalidate>
@@ -2895,10 +2880,37 @@ tv:
               })}
             </div>
           </div>
+          <div class="rename-media-group">
+            <div class="rename-media-head">
+              <span class="rename-media-tag">${icon("film", 14)}小姐姐</span>
+              <code>SSIS-123.三上悠亚.作品名.1080p.WEB-DL.x264.mkv</code>
+            </div>
+            <div class="form-grid two">
+              ${organizerRenameFieldHtml({
+                id: "organizer-adult-folder",
+                label: "文件夹命名规则",
+                value: rename.adult_folder || ORGANIZER_RENAME_DEFAULTS["organizer-adult-folder"],
+                isTv: false,
+                isFile: false,
+                isAdult: true,
+                help: "小姐姐作品的文件夹名。默认按番号归档，例如 SSIS-123；番号从文件名自动识别。",
+              })}
+              ${organizerRenameFieldHtml({
+                id: "organizer-adult-file",
+                label: "文件命名规则",
+                value: rename.adult_file || ORGANIZER_RENAME_DEFAULTS["organizer-adult-file"],
+                isTv: false,
+                isFile: true,
+                isAdult: true,
+                help: "小姐姐文件名。番号、标题、清晰度、片源和视频编码来自文件名解析。",
+              })}
+            </div>
+          </div>
           <div class="organizer-variable-box">
             <strong>模板说明</strong>
             <p><code>&lt;...&gt;</code> 是可选块：块内所有变量都有值时保留，任一变量缺失时整块省略；<code>[[...]]</code> 用于保留需要显示的字面花括号。</p>
             <p>每个规则下方点击「插入变量」可直接把变量或函数插入输入框光标位置，点击「恢复默认」恢复内置规则；输入时实时显示信息齐全与信息缺失示例。</p>
+            <p><strong>小姐姐方案：</strong>正常影视使用 TMDB 识别；小姐姐不查 TMDB，而是从文件名提取番号（例如 <code>SSIS-123</code>、<code>FC2-PPV-1234567</code>），用番号作为同一作品的比较依据，并解析清晰度、片源、编码、特效和体积。标题取番号之外的文字；没有番号的视频会按普通影视流程识别。</p>
           </div>
           <div class="form-error" id="organizer-rename-error" role="alert" hidden></div>
           <div class="form-actions">
@@ -2913,16 +2925,16 @@ tv:
         <div class="card-title-row">
           <div class="card-title">
             <span class="card-title-icon">${icon("film", 19)}</span>
-            <div><h2>二级分类</h2><p>使用 MoviePilot 风格 YAML 配置电影和剧集的二级分类目录。</p></div>
+            <div><h2>二级分类</h2><p>使用 MoviePilot 风格 YAML 配置电影、剧集和小姐姐的二级分类目录。</p></div>
           </div>
         </div>
         <form id="organizer-category-form" class="form-stack" novalidate>
           <div class="field">
             <label for="organizer-category-yaml">二级分类规则（YAML）</label>
             <textarea id="organizer-category-yaml" class="yaml-editor" name="yaml" rows="20" spellcheck="false">${esc(category.yaml || data.defaults?.category_yaml || "")}</textarea>
-            <span class="help">顶层固定为 <code>movie</code> 和 <code>tv</code>，下一层键名就是二级分类目录名；条件支持 <code>genre_ids</code>、<code>original_language</code>、<code>origin_country</code>、<code>production_countries</code>、<code>release_year</code>。同一分类多个条件为「且」，同一条件多个值用英文逗号分隔，值前加 <code>!</code> 表示排除；从上到下命中第一条，空条件可作为兜底分类。</span>
+            <span class="help">顶层支持 <code>movie</code>、<code>tv</code>、<code>adult</code>（小姐姐），下一层键名就是二级分类目录名。正常影视条件支持 <code>genre_ids</code>、<code>original_language</code>、<code>origin_country</code>、<code>production_countries</code>、<code>release_year</code>、<code>genres</code>；小姐姐条件支持 <code>code_prefix</code>（番号前缀）和 <code>title_keywords</code>（标题关键词）。同一分类多个条件为「且」，同一条件多个值用英文逗号分隔，值前加 <code>!</code> 表示排除；从上到下命中第一条，空条件可作为兜底分类。</span>
           </div>
-          <div class="inline-note">${icon("info", 15)}<span><code>movie</code> 下的「动画电影」会自动创建 <code>电影</code> 和 <code>动画电影</code> 目录，最终路径为 <code>/媒体库/电影/动画电影/...</code>；<code>tv</code> 分类对应 <code>电视剧/分类名</code>。YAML 里写 <code>动画电影</code> 或 <code>/电影/动画电影</code> 都会归一化为同一个分类。推荐使用 TMDB 的 <code>genre_ids</code>，例如动画是 <code>16</code>：<code>genre_ids: '16'</code>。</span></div>
+          <div class="inline-note">${icon("info", 15)}<span><code>movie</code> 下的「动画电影」会自动创建 <code>电影</code> 和 <code>动画电影</code> 目录，最终路径为 <code>/媒体库/电影/动画电影/...</code>；<code>tv</code> 对应 <code>电视剧/分类名</code>；<code>adult</code> 对应 <code>小姐姐/分类名</code>。正常影视使用 TMDB 的 <code>genre_ids</code> 等字段；小姐姐不查 TMDB，按番号前缀和关键词分类，例如 FC2 会进入 <code>小姐姐/FC2</code>。</span></div>
           <div class="form-error" id="organizer-category-error" role="alert" hidden></div>
           <div class="form-actions">
             <button class="btn btn-secondary" type="button" data-action="reset-organizer-yaml" data-kind="category">恢复默认</button>
@@ -2936,14 +2948,14 @@ tv:
         <div class="card-title-row">
           <div class="card-title">
             <span class="card-title-icon">${icon("refresh", 19)}</span>
-            <div><h2>洗版策略</h2><p>使用 YAML 配置不同媒体类型或分类的洗版规则。</p></div>
+            <div><h2>洗版策略</h2><p>使用 YAML 配置电影、剧集、小姐姐或指定分类的洗版规则。</p></div>
           </div>
         </div>
         <form id="organizer-wash-form" class="form-stack" novalidate>
           <div class="field">
             <label for="organizer-wash-yaml">洗版策略（YAML）</label>
             <textarea id="organizer-wash-yaml" class="yaml-editor" name="yaml" rows="18" spellcheck="false">${esc(wash.yaml || data.defaults?.wash_yaml || "")}</textarea>
-            <span class="help">支持 <code>mode</code>：<code>replace</code> / <code>better</code>（比较画质）、<code>always</code>、<code>coexist</code>、<code>skip</code>；<code>prefer.max_pix</code>：<code>max</code> 或 <code>1080p</code>；<code>prefer.dv</code>：<code>prefer</code> / <code>any</code> / <code>avoid</code>；<code>prefer.size</code>：<code>small</code> / <code>large</code> / <code>any</code>；<code>old_version_target</code>：<code>existing</code> 或 <code>redundant</code>。可用 <code>media_type</code> 和 <code>category</code> 限定策略，按从上到下匹配第一条。</span>
+            <span class="help">支持 <code>mode</code>：<code>replace</code> / <code>better</code>（比较画质）、<code>always</code>、<code>coexist</code>、<code>skip</code>；<code>prefer.max_pix</code>：<code>max</code> 或 <code>1080p</code>；<code>prefer.dv</code>：<code>prefer</code> / <code>any</code> / <code>avoid</code>；<code>prefer.size</code>：<code>small</code> / <code>large</code> / <code>any</code>；<code>old_version_target</code>：<code>existing</code> 或 <code>redundant</code>。可用 <code>media_type</code>（<code>movie</code> / <code>tv</code> / <code>adult</code>）和 <code>category</code> 限定策略，按从上到下匹配第一条。默认已包含「小姐姐高清优先」策略。</span>
           </div>
           <div class="inline-note">${icon("info", 15)}<span>没有写 <code>mode</code> 时默认按 <code>replace</code> 比较替换；最后建议保留一条不限定媒体类型和分类的兜底策略。旧版和被挡下的新版按 <code>old_version_target</code> 移入存在目录或冗余目录。</span></div>
           <div class="form-error" id="organizer-wash-error" role="alert" hidden></div>
@@ -2998,8 +3010,6 @@ tv:
           </div>
         </form>
       </section>`;
-    } else {
-      content = organizerRunHtml(data.last_run);
     }
 
     return `<div class="settings-page">
@@ -4476,6 +4486,8 @@ tv:
         movie_file: value("movie_file"),
         tv_folder: value("tv_folder"),
         tv_file: value("tv_file"),
+        adult_folder: value("adult_folder"),
+        adult_file: value("adult_file"),
       };
     }
     if (section === "category") return { yaml: form.elements.yaml?.value || "" };
@@ -4549,7 +4561,6 @@ tv:
         config: data.config,
         last_run: data.last_run,
       };
-      state.organizerTab = "records";
       showToast("媒体整理完成", "success");
       render();
     } catch (error) {
