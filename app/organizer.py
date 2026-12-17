@@ -584,6 +584,14 @@ def parse_category_yaml(text: object) -> list[dict]:
                         "keywords": "title_keywords",
                         "censored": "adult_censored",
                         "meta_class": "adult_censored",
+                        "actors": "actress",
+                        "performer": "actress",
+                        "performers": "actress",
+                        "maker": "studio",
+                        "label": "studio",
+                        "provider": "meta_provider",
+                        "tag": "tags",
+                        "meta_tags": "tags",
                     }
                     key = aliases.get(key, key)
                     if key not in {
@@ -596,6 +604,11 @@ def parse_category_yaml(text: object) -> list[dict]:
                         "code_prefix",
                         "title_keywords",
                         "adult_censored",
+                        "actress",
+                        "studio",
+                        "series",
+                        "tags",
+                        "meta_provider",
                     }:
                         raise ValueError(f"二级分类 YAML 不支持条件：{raw_key}")
                     _yaml_condition_tokens(key, raw_value)
@@ -724,6 +737,30 @@ def _select_category_yaml(item: dict, rules: list[dict]) -> str:
                     {str(item.get("adult_censored") or "").lower()},
                     spec,
                 )
+            elif key == "actress":
+                performers = item.get("performers")
+                if isinstance(performers, list):
+                    actress_text = " ".join(str(value) for value in performers)
+                else:
+                    actress_text = str(item.get("actress") or "")
+                ok = _yaml_keyword_matches(actress_text, spec)
+            elif key == "studio":
+                ok = _yaml_keyword_matches(str(item.get("studio") or ""), spec)
+            elif key == "series":
+                ok = _yaml_keyword_matches(str(item.get("series") or ""), spec)
+            elif key == "tags":
+                tag_values = item.get("tags") or item.get("genres") or []
+                if not isinstance(tag_values, list):
+                    tag_values = [tag_values]
+                ok = _yaml_value_matches(
+                    {str(value) for value in tag_values if str(value).strip()},
+                    spec,
+                )
+            elif key == "meta_provider":
+                ok = _yaml_value_matches(
+                    {str(item.get("meta_provider") or "").lower()},
+                    spec,
+                )
             else:
                 ok = False
             if not ok:
@@ -734,6 +771,17 @@ def _select_category_yaml(item: dict, rules: list[dict]) -> str:
     return {"movie": "电影/未分类", "tv": "电视剧/未分类", "adult": "小姐姐/未分类"}.get(
         media_type, "电影/未分类"
     )
+
+
+WASH_PRIORITY_META_FIELDS = {
+    "adult_censored",
+    "series",
+    "genres",
+    "tags",
+    "meta_provider",
+    "meta_id",
+    "performers",
+}
 
 
 def _parse_wash_priority_levels(name: str, raw: object) -> list[dict[str, str]]:
@@ -750,7 +798,7 @@ def _parse_wash_priority_levels(name: str, raw: object) -> list[dict[str, str]]:
         rule: dict[str, str] = {}
         for field, condition in item.items():
             key = str(field).strip()
-            if key not in RENAME_VARIABLE_NAMES:
+            if key not in RENAME_VARIABLE_NAMES and key not in WASH_PRIORITY_META_FIELDS:
                 raise ValueError(
                     f"洗版策略「{name}」的 priority_level 变量名有误：{key}"
                 )
@@ -923,6 +971,11 @@ _YAML_FIELD_LABELS = {
     "studio": "番号前缀",
     "code": "番号",
     "actress": "女优",
+    "performers": "女优",
+    "series": "系列",
+    "tags": "标签",
+    "meta_provider": "MetaTube 来源",
+    "meta_id": "MetaTube 编号",
     "number": "番号数字",
     "resolution": "分辨率",
     "source": "片源",
@@ -1280,7 +1333,10 @@ def analyze_organizer_yaml(kind: str, text: object) -> dict:
 
 def _priority_token_matches(actual: object, token: str) -> bool:
     token_value = token.strip().lower()
-    actual_value = str(actual or "").strip().lower()
+    if isinstance(actual, (list, tuple, set)):
+        actual_value = " ".join(str(value) for value in actual if str(value).strip()).strip().lower()
+    else:
+        actual_value = str(actual or "").strip().lower()
     if not token_value or not actual_value:
         return False
     aliases = {
@@ -1331,6 +1387,10 @@ def _wash_priority_rank(wash: dict, metadata: dict) -> int:
     if not levels:
         return 0
     values = _rename_values(metadata)
+    for key in WASH_PRIORITY_META_FIELDS:
+        value = metadata.get(key)
+        if value not in (None, "", []):
+            values[key] = value
     total = len(levels)
     for index, rule in enumerate(levels):
         if _priority_rule_matches(rule, values):

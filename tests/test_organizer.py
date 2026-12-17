@@ -885,6 +885,47 @@ class OrganizerModuleTests(unittest.TestCase):
         self.assertIn("adult_censored: '无码'", yaml_text)
         self.assertIn("adult_censored: '有码'", yaml_text)
 
+    def test_metatube_fields_work_in_category_and_wash_rules(self) -> None:
+        metadata = organizer.parse_media_filename("IDPC-018CH.1080p.mp4")
+        metadata.update(
+            {
+                "performers": ["三上悠亚"],
+                "actress": "三上悠亚",
+                "studio": "S1 NO.1 STYLE",
+                "series": "测试系列",
+                "tags": ["中文字幕", "剧情"],
+                "genres": ["剧情"],
+                "adult_censored": "有码",
+                "meta_provider": "javbus",
+            }
+        )
+        rules = organizer.parse_category_yaml(
+            "adult:\n"
+            "  /小姐姐/三上悠亚:\n    actress: '三上悠亚'\n"
+            "  /小姐姐/S1:\n    studio: 'S1 NO.1 STYLE'\n"
+            "  /小姐姐/中文字幕:\n    tags: '中文字幕'\n"
+            "  /小姐姐/日本有码:\n    adult_censored: '有码'\n"
+        )
+        self.assertEqual(
+            organizer._select_category_yaml(metadata, rules), "小姐姐/三上悠亚"
+        )
+        rules2 = organizer.parse_category_yaml(
+            "adult:\n  /小姐姐/S1:\n    studio: 'S1'\n  /小姐姐/其他小姐姐:\n"
+        )
+        self.assertEqual(organizer._select_category_yaml(metadata, rules2), "小姐姐/S1")
+        strategies = organizer.parse_wash_yaml(
+            "小姐姐优先:\n"
+            "  media_type: adult\n"
+            "  mode: replace\n"
+            "  priority_level:\n"
+            "    - actress: '三上悠亚'\n"
+            "      tags: '!无码'\n"
+            "    - adult_censored: '有码'\n"
+        )
+        self.assertEqual(organizer._wash_priority_rank(strategies[0], metadata), 2)
+        metadata["tags"] = ["中文字幕", "无码"]
+        self.assertEqual(organizer._wash_priority_rank(strategies[0], metadata), 1)
+
     def test_metatube_connection_check(self) -> None:
         calls = []
 
