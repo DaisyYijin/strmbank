@@ -2820,6 +2820,191 @@ code.inline {
   white-space: pre;
 }
 
+.yaml-analysis {
+  display: grid;
+  grid-template-columns: minmax(220px, 0.72fr) minmax(0, 1.6fr);
+  gap: 14px;
+  margin-top: 10px;
+  align-items: start;
+}
+
+.yaml-analysis-loading {
+  grid-column: 1 / -1;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  color: var(--muted);
+  font-size: 13px;
+  background: var(--panel-2);
+}
+
+.yaml-analysis-card {
+  min-width: 0;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--panel-2);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.05);
+}
+
+.yaml-analysis-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.yaml-analysis-head strong {
+  font-size: 15px;
+  color: var(--text);
+}
+
+.yaml-health-note,
+.yaml-outline-empty {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.yaml-status {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.yaml-health.is-ok .yaml-status {
+  color: #16a36a;
+}
+
+.yaml-health.is-error .yaml-status {
+  color: var(--danger);
+}
+
+.yaml-summary {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.yaml-issue-list {
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 7px;
+}
+
+.yaml-issue {
+  padding: 8px 10px;
+  border-radius: 9px;
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.yaml-issue-error {
+  color: #b42318;
+  background: rgba(220, 38, 38, 0.09);
+}
+
+.yaml-issue-warning {
+  color: #a15c07;
+  background: rgba(217, 119, 6, 0.1);
+}
+
+.yaml-issue-info {
+  color: var(--muted);
+  background: rgba(100, 116, 139, 0.1);
+}
+
+.yaml-outline-section + .yaml-outline-section {
+  margin-top: 16px;
+}
+
+.yaml-outline-section-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding-bottom: 8px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.yaml-outline-section-head strong {
+  color: #2563c9;
+  font-size: 14px;
+}
+
+.yaml-outline-section-head small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.yaml-outline-item {
+  display: flex;
+  gap: 10px;
+  padding: 10px 2px;
+  border-bottom: 1px dashed var(--line);
+}
+
+.yaml-outline-item:last-child {
+  border-bottom: 0;
+}
+
+.yaml-outline-index {
+  flex: 0 0 22px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.8;
+  text-align: right;
+}
+
+.yaml-outline-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.yaml-outline-title {
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.yaml-outline-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 7px;
+}
+
+.yaml-outline-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 8px;
+  border-radius: 7px;
+  background: rgba(100, 116, 139, 0.12);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.yaml-outline-details {
+  margin-top: 7px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 920px) {
+  .yaml-analysis {
+    grid-template-columns: 1fr;
+  }
+}
+
 .rule-doc section + section {
   margin-top: 18px;
 }

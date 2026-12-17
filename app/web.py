@@ -589,6 +589,8 @@ class WebHandler(BaseHTTPRequestHandler):
             return allow({"POST": WebHandler._api_emby_libraries_generate})
         if path == "/api/organizer/ai/test":
             return allow({"POST": WebHandler._api_organizer_ai_test})
+        if path == "/api/organizer/yaml/check":
+            return allow({"POST": WebHandler._api_organizer_yaml_check})
         if path == "/api/organizer/directories/create":
             return allow({"POST": WebHandler._api_organizer_create_dirs})
         if path == "/api/organizer/run":
@@ -911,6 +913,11 @@ class WebHandler(BaseHTTPRequestHandler):
         self, service, session, token, method, path, query
     ) -> None:
         self._send_json(200, service.test_organizer_ai(self._read_json()))
+
+    def _api_organizer_yaml_check(
+        self, service, session, token, method, path, query
+    ) -> None:
+        self._send_json(200, service.analyze_organizer_yaml(self._read_json()))
 
     def _api_organizer_run(
         self, service, session, token, method, path, query

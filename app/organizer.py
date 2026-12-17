@@ -824,6 +824,390 @@ def parse_wash_yaml(text: object) -> list[dict]:
     return strategies
 
 
+_YAML_FIELD_LABELS = {
+    "genre_ids": "类型",
+    "original_language": "语言",
+    "origin_country": "国家",
+    "production_countries": "制片国家",
+    "release_year": "年份",
+    "genres": "类型名称",
+    "code_prefix": "番号前缀",
+    "title_keywords": "标题关键词",
+    "title": "片名",
+    "year": "年份",
+    "resource_pix": "分辨率",
+    "resource_type": "片源类型",
+    "resource_effect": "画质效果",
+    "video_encode": "视频编码",
+    "audio_encode": "音频编码",
+    "resource_source": "片源",
+    "resource_team": "制作组",
+    "resource_version": "版本",
+    "resource_tags": "资源标签",
+    "video_profile": "视频规格",
+    "fps": "帧率",
+    "size": "文件大小",
+    "tmdb_id": "TMDB 编号",
+    "category": "分类",
+    "first_letter": "首字母",
+    "studio": "番号前缀",
+    "code": "番号",
+    "actress": "女优",
+    "number": "番号数字",
+    "resolution": "分辨率",
+    "source": "片源",
+    "codec": "编码",
+    "group": "发布组",
+    "season": "季号",
+    "episode": "集号",
+    "season_episode": "季集",
+}
+
+_YAML_GENRE_LABELS = {
+    "12": "冒险",
+    "14": "奇幻",
+    "16": "动画",
+    "18": "剧情",
+    "27": "恐怖",
+    "28": "动作",
+    "35": "喜剧",
+    "36": "历史",
+    "37": "西部",
+    "53": "惊悚",
+    "80": "犯罪",
+    "99": "纪录片",
+    "878": "科幻",
+    "9648": "悬疑",
+    "10749": "爱情",
+    "10751": "家庭",
+    "10752": "战争",
+    "10759": "动作冒险",
+    "10762": "儿童",
+    "10763": "新闻",
+    "10764": "综艺",
+    "10765": "科幻奇幻",
+    "10766": "肥皂剧",
+    "10767": "脱口秀",
+    "10768": "战争与政治",
+    "10770": "电视电影",
+}
+
+_YAML_LANGUAGE_LABELS = {
+    "zh": "中文（普通话）",
+    "cn": "粤语",
+    "bo": "藏语",
+    "za": "壮语",
+    "en": "英语",
+    "ja": "日语",
+    "ko": "韩语",
+    "fr": "法语",
+    "de": "德语",
+    "es": "西班牙语",
+    "it": "意大利语",
+    "ru": "俄语",
+    "pt": "葡萄牙语",
+}
+
+_YAML_COUNTRY_LABELS = {
+    "CN": "中国大陆",
+    "HK": "中国香港",
+    "TW": "中国台湾",
+    "US": "美国",
+    "GB": "英国",
+    "JP": "日本",
+    "KR": "韩国",
+    "FR": "法国",
+    "DE": "德国",
+    "CA": "加拿大",
+    "AU": "澳大利亚",
+    "NZ": "新西兰",
+    "IE": "爱尔兰",
+    "ES": "西班牙",
+    "IT": "意大利",
+    "PT": "葡萄牙",
+    "NL": "荷兰",
+    "BE": "比利时",
+    "CH": "瑞士",
+    "AT": "奥地利",
+    "SE": "瑞典",
+    "NO": "挪威",
+    "DK": "丹麦",
+    "FI": "芬兰",
+    "IS": "冰岛",
+    "PL": "波兰",
+    "CZ": "捷克",
+    "HU": "匈牙利",
+    "RO": "罗马尼亚",
+    "GR": "希腊",
+    "BR": "巴西",
+    "MX": "墨西哥",
+    "RU": "俄罗斯",
+    "IN": "印度",
+    "TH": "泰国",
+}
+
+
+def _yaml_token_label(field: str, token: str) -> str:
+    excluded = token.startswith("!")
+    value = token.lstrip("!").strip()
+    if field == "genre_ids":
+        label = _YAML_GENRE_LABELS.get(value, value)
+        text = f"{label}({value})" if label != value else value
+    elif field == "original_language":
+        label = _YAML_LANGUAGE_LABELS.get(value.lower(), value)
+        text = f"{label}({value})" if label != value else value
+    elif field in {"origin_country", "production_countries"}:
+        label = _YAML_COUNTRY_LABELS.get(value.upper(), value)
+        text = f"{label}({value})" if label != value else value
+    else:
+        text = value
+    return ("排除 " if excluded else "") + text
+
+
+def _yaml_outline_tokens(field: str, value: object) -> str:
+    return "、".join(
+        _yaml_token_label(field, token) for token in _yaml_tokens(value)
+    )
+
+
+def analyze_organizer_yaml(kind: str, text: object) -> dict:
+    """Validate organizer YAML and return a human-readable outline."""
+
+    normalized_kind = str(kind or "").strip().lower()
+    label = "二级分类" if normalized_kind == "category" else "洗版策略"
+    source = str(text or "").strip()
+    issues: list[dict[str, str]] = []
+    sections: list[dict] = []
+    summary = ""
+    if normalized_kind not in {"category", "wash"}:
+        return {
+            "ok": False,
+            "issues": [{"level": "error", "message": "未知的 YAML 类型"}],
+            "summary": "",
+            "sections": [],
+        }
+    if not source:
+        return {
+            "ok": False,
+            "issues": [
+                {"level": "error", "message": f"{label} YAML 不能为空"}
+            ],
+            "summary": f"共 0 条{'规则' if normalized_kind == 'category' else '策略'}",
+            "sections": [],
+        }
+    try:
+        if normalized_kind == "category":
+            rules = parse_category_yaml(source)
+        else:
+            rules = parse_wash_yaml(source)
+    except ValueError as exc:
+        return {
+            "ok": False,
+            "issues": [{"level": "error", "message": str(exc)}],
+            "summary": f"共 0 条{'规则' if normalized_kind == 'category' else '策略'}",
+            "sections": [],
+        }
+
+    if normalized_kind == "category":
+        if not rules:
+            issues.append(
+                {"level": "warning", "message": "当前没有配置任何二级分类规则"}
+            )
+        seen_paths: dict[tuple[str, str], int] = {}
+        for index, rule in enumerate(rules, start=1):
+            key = (str(rule.get("media_type") or ""), str(rule.get("category") or ""))
+            if key in seen_paths:
+                issues.append(
+                    {
+                        "level": "warning",
+                        "message": f"第 {index} 条与第 {seen_paths[key]} 条分类路径重复：{rule.get('category')}，前面的规则会优先命中",
+                    }
+                )
+            else:
+                seen_paths[key] = index
+        media_order = ("movie", "tv", "adult")
+        media_labels = {"movie": "电影", "tv": "剧集", "adult": "小姐姐"}
+        for media_type in media_order:
+            type_rules = [rule for rule in rules if rule.get("media_type") == media_type]
+            if not type_rules:
+                continue
+            items = []
+            for index, rule in enumerate(type_rules, start=1):
+                conditions = rule.get("conditions") or {}
+                tags = []
+                for field, value in conditions.items():
+                    tokens = _yaml_outline_tokens(str(field), value)
+                    if not tokens:
+                        continue
+                    tags.append(
+                        f"{_YAML_FIELD_LABELS.get(str(field), str(field))}：{tokens}"
+                    )
+                if not tags:
+                    tags = ["无条件（兜底分类）"]
+                items.append(
+                    {
+                        "index": index,
+                        "title": str(rule.get("category") or ""),
+                        "tags": tags,
+                        "details": [],
+                    }
+                )
+            sections.append(
+                {
+                    "key": media_type,
+                    "title": media_labels.get(media_type, media_type),
+                    "subtitle": f"{len(type_rules)} 条规则，从上往下匹配",
+                    "items": items,
+                }
+            )
+        summary = f"共 {len(rules)} 条规则"
+    else:
+        if not rules:
+            issues.append({"level": "warning", "message": "当前没有配置任何洗版策略"})
+        if not any(
+            not str(rule.get("media_type") or "").strip()
+            and not (rule.get("categories") or [])
+            for rule in rules
+        ):
+            issues.append(
+                {
+                    "level": "warning",
+                    "message": "未发现不限定媒体类型和分类的兜底策略；未命中条件的文件将不执行洗版",
+                }
+            )
+        try:
+            yaml = _load_yaml_module()
+            raw_data = yaml.safe_load(source)
+            raw_entries: list[tuple[str, object]] = []
+            if isinstance(raw_data, list):
+                raw_entries = [
+                    (str(item.get("name") or f"策略 {index}"), item)
+                    for index, item in enumerate(raw_data, start=1)
+                    if isinstance(item, dict)
+                ]
+            elif isinstance(raw_data, dict):
+                strategy_keys = {
+                    "mode",
+                    "prefer",
+                    "media_type",
+                    "category",
+                    "old_version_target",
+                    "priority_level",
+                    "scope",
+                }
+                if strategy_keys.intersection(raw_data):
+                    raw_entries = [("默认洗版", raw_data)]
+                else:
+                    raw_entries = [(str(name), body) for name, body in raw_data.items()]
+            allowed_keys = {
+                "name",
+                "mode",
+                "prefer",
+                "media_type",
+                "category",
+                "old_version_target",
+                "priority_level",
+                "scope",
+            }
+            for name, body in raw_entries:
+                if not isinstance(body, dict):
+                    continue
+                unknown = sorted(str(key) for key in body if str(key) not in allowed_keys)
+                if unknown:
+                    issues.append(
+                        {
+                            "level": "warning",
+                            "message": f"策略「{name}」包含未识别字段：{', '.join(unknown)}，这些字段不会生效",
+                        }
+                    )
+                prefer = body.get("prefer")
+                if isinstance(prefer, dict):
+                    unknown_prefer = sorted(
+                        str(key)
+                        for key in prefer
+                        if str(key) not in {"max_pix", "dv", "size"}
+                    )
+                    if unknown_prefer:
+                        issues.append(
+                            {
+                                "level": "warning",
+                                "message": f"策略「{name}」的 prefer 包含未识别字段：{', '.join(unknown_prefer)}，这些字段不会生效",
+                            }
+                        )
+        except Exception:  # noqa: BLE001
+            pass
+        mode_labels = {
+            "replace": "按优先级替换",
+            "better": "按画质评分洗版",
+            "always": "总是替换",
+            "coexist": "多版本共存",
+            "skip": "跳过洗版",
+            "max_size": "保留最大体积",
+            "min_size": "保留最小体积",
+        }
+        media_labels = {"": "全部", "movie": "电影", "tv": "剧集", "adult": "小姐姐"}
+        scope_labels = {"all": "全部版本一起比较", "group": "按分辨率分组比较"}
+        target_labels = {"existing": "存在目录", "redundant": "冗余目录"}
+        prefer_resolution_labels = {"max": "最高分辨率优先", "1080p": "最高 1080p"}
+        prefer_dv_labels = {"prefer": "优先杜比视界", "any": "不限制", "avoid": "避开杜比视界"}
+        prefer_size_labels = {"small": "体积小优先", "large": "体积大优先", "any": "不限制"}
+        items = []
+        for index, strategy in enumerate(rules, start=1):
+            mode = str(strategy.get("mode") or "")
+            tags = [
+                f"模式：{mode_labels.get(mode, mode or '按画质评分洗版')}",
+                f"适用：{media_labels.get(str(strategy.get('media_type') or ''), str(strategy.get('media_type') or '全部'))}",
+            ]
+            categories = strategy.get("categories") or []
+            if categories:
+                tags.append(f"指定分类：{'、'.join(str(item) for item in categories)}")
+            scope = str(strategy.get("scope") or "all")
+            tags.append(f"范围：{scope_labels.get(scope, scope)}")
+            loser = str(strategy.get("loser_dir") or "existing")
+            tags.append(f"落选版本：{target_labels.get(loser, loser)}")
+            details = []
+            levels = strategy.get("priority_level") or []
+            for level_index, level_rule in enumerate(levels, start=1):
+                conditions = [
+                    f"{_YAML_FIELD_LABELS.get(str(field), str(field))}：{_yaml_outline_tokens(str(field), condition)}"
+                    for field, condition in level_rule.items()
+                ]
+                details.append(f"优先级 {level_index}：{' 且 '.join(conditions)}")
+            if levels:
+                details.append("同一优先级中多个字段需同时满足；同一字段多个值任选其一；值前 ! 表示排除")
+            elif mode == "better":
+                details.append("未设置 priority_level，使用内置清晰度、片源、编码和体积评分")
+            prefer_parts = [
+                f"分辨率：{prefer_resolution_labels.get(str(strategy.get('prefer_resolution') or 'max'), str(strategy.get('prefer_resolution') or ''))}",
+                f"杜比视界：{prefer_dv_labels.get(str(strategy.get('prefer_dv') or 'prefer'), str(strategy.get('prefer_dv') or ''))}",
+                f"体积：{prefer_size_labels.get(str(strategy.get('tie_size') or 'any'), str(strategy.get('tie_size') or ''))}",
+            ]
+            details.append("偏好：" + "，".join(prefer_parts))
+            items.append(
+                {
+                    "index": index,
+                    "title": str(strategy.get("name") or f"策略 {index}"),
+                    "tags": tags,
+                    "details": details,
+                }
+            )
+        sections.append(
+            {
+                "key": "wash",
+                "title": "洗版策略",
+                "subtitle": f"{len(rules)} 条策略，从上往下匹配",
+                "items": items,
+            }
+        )
+        summary = f"共 {len(rules)} 条策略"
+    return {
+        "ok": not any(issue.get("level") == "error" for issue in issues),
+        "issues": issues,
+        "summary": summary,
+        "sections": sections,
+    }
+
+
 def _priority_token_matches(actual: object, token: str) -> bool:
     token_value = token.strip().lower()
     actual_value = str(actual or "").strip().lower()

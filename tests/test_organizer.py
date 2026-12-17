@@ -941,6 +941,49 @@ class OrganizerModuleTests(unittest.TestCase):
         self.assertEqual(metadata["year"], 2008)
         self.assertEqual(metadata["genres"], ["动作"])
 
+    def test_analyze_organizer_yaml_outline_and_errors(self) -> None:
+        category = organizer.analyze_organizer_yaml(
+            "category", organizer.DEFAULT_CATEGORY_YAML
+        )
+        self.assertTrue(category["ok"])
+        self.assertEqual(category["issues"], [])
+        self.assertEqual(
+            [section["key"] for section in category["sections"]],
+            ["movie", "tv", "adult"],
+        )
+        self.assertIn("动画(16)", category["sections"][0]["items"][0]["tags"][0])
+
+        wash_text = """
+电影洗版:
+  mode: replace
+  media_type: movie
+  priority_level:
+    - resource_team: Wiki
+      resource_pix: 2160p,1080p
+    - resource_effect: '!DV'
+  old_version_target: redundant
+默认洗版:
+  mode: max_size
+"""
+        wash = organizer.analyze_organizer_yaml("wash", wash_text)
+        self.assertTrue(wash["ok"])
+        self.assertEqual(wash["summary"], "共 2 条策略")
+        first = wash["sections"][0]["items"][0]
+        self.assertEqual(first["title"], "电影洗版")
+        self.assertTrue(any("优先级 1" in detail for detail in first["details"]))
+        self.assertTrue(any("制作组：Wiki" in detail for detail in first["details"]))
+
+        warning = organizer.analyze_organizer_yaml(
+            "wash", "默认洗版:\n  mode: max_size\n  unknown_option: yes\n"
+        )
+        self.assertTrue(warning["ok"])
+        self.assertTrue(
+            any("unknown_option" in issue["message"] for issue in warning["issues"])
+        )
+        invalid = organizer.analyze_organizer_yaml("category", "movie:\n  动画:\n    genre_ids: abc\n")
+        self.assertFalse(invalid["ok"])
+        self.assertTrue(invalid["issues"])
+
 
 class OrganizerRunTests(unittest.TestCase):
     def setUp(self) -> None:

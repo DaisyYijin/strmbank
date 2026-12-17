@@ -1356,7 +1356,8 @@
     closeModal();
   }
 
-  let cronPreviewTimer = null;
+let cronPreviewTimer = null;
+const yamlAnalysisTimers = {};
 
   function cronNextRunsHtml(runs) {
     if (!Array.isArray(runs) || !runs.length) {
@@ -2513,6 +2514,98 @@
     target.dispatchEvent(new Event("input", { bubbles: true }));
   }
 
+  function yamlAnalysisHtml(result) {
+    const ok = Boolean(result && result.ok);
+    const issues = Array.isArray(result?.issues) ? result.issues : [];
+    const sections = Array.isArray(result?.sections) ? result.sections : [];
+    const issueHtml = issues.length
+      ? `<ul class="yaml-issue-list">${issues
+          .map(
+            (issue) =>
+              `<li class="yaml-issue yaml-issue-${esc(issue.level || "warning")}">${esc(issue.message || "")}</li>`
+          )
+          .join("")}</ul>`
+      : "";
+    const outlineHtml = sections.length
+      ? sections
+          .map(
+            (section) => `<div class="yaml-outline-section">
+              <div class="yaml-outline-section-head"><strong>${esc(section.title || "")}</strong><small>${esc(section.subtitle || "")}</small></div>
+              ${(section.items || [])
+                .map(
+                  (item) => `<div class="yaml-outline-item">
+                    <span class="yaml-outline-index">${esc(item.index)}.</span>
+                    <div class="yaml-outline-main">
+                      <div class="yaml-outline-title">${esc(item.title || "")}</div>
+                      ${(item.tags || []).length
+                        ? `<div class="yaml-outline-tags">${item.tags
+                            .map((tag) => `<span class="yaml-outline-tag">${esc(tag)}</span>`)
+                            .join("")}</div>`
+                        : ""}
+                      ${(item.details || []).length
+                        ? `<div class="yaml-outline-details">${item.details
+                            .map((detail) => `<div>${esc(detail)}</div>`)
+                            .join("")}</div>`
+                        : ""}
+                    </div>
+                  </div>`
+                )
+                .join("")}
+            </div>`
+          )
+          .join("")
+      : `<div class="yaml-outline-empty">保存有效规则后会在这里显示匹配顺序和条件说明。</div>`;
+    return `<div class="yaml-analysis-card yaml-health ${ok ? "is-ok" : "is-error"}">
+      <div class="yaml-analysis-head"><strong>规则体检</strong><span class="yaml-status">${ok ? "没发现问题" : "发现错误"}</span></div>
+      <p class="yaml-health-note">${issues.length ? "请根据下面的提示修正 YAML；带警告的内容可以保存，但可能不会按预期生效。" : "语法、字段名和顺序都没有发现问题。最终以保存时后端的解析结果为准。"}</p>
+      ${issueHtml}
+    </div>
+    <div class="yaml-analysis-card yaml-outline">
+      <div class="yaml-analysis-head"><strong>规则大纲</strong><span class="yaml-summary">${esc(result?.summary || "")}</span></div>
+      ${outlineHtml}
+    </div>`;
+  }
+
+  function renderYamlAnalysisError(message) {
+    return `<div class="yaml-analysis-card yaml-health is-error">
+      <div class="yaml-analysis-head"><strong>规则体检</strong><span class="yaml-status">检查失败</span></div>
+      <p class="yaml-health-note">${esc(message || "YAML 检查接口请求失败，请稍后重试")}</p>
+    </div>
+    <div class="yaml-analysis-card yaml-outline"><div class="yaml-analysis-head"><strong>规则大纲</strong></div><div class="yaml-outline-empty">暂时无法生成规则大纲。</div></div>`;
+  }
+
+  async function analyzeOrganizerYaml(kind) {
+    const normalized = kind === "wash" ? "wash" : "category";
+    const textarea = document.getElementById(`organizer-${normalized}-yaml`);
+    const container = document.getElementById(`organizer-${normalized}-analysis`);
+    if (!textarea || !container) return;
+    const source = textarea.value;
+    try {
+      const result = await api("/api/organizer/yaml/check", {
+        method: "POST",
+        body: { kind: normalized, yaml: source },
+      });
+      const current = document.getElementById(`organizer-${normalized}-yaml`);
+      const currentContainer = document.getElementById(`organizer-${normalized}-analysis`);
+      if (!current || !currentContainer || current.value !== source) return;
+      currentContainer.innerHTML = yamlAnalysisHtml(result);
+    } catch (error) {
+      const current = document.getElementById(`organizer-${normalized}-yaml`);
+      const currentContainer = document.getElementById(`organizer-${normalized}-analysis`);
+      if (!current || !currentContainer || current.value !== source) return;
+      currentContainer.innerHTML = renderYamlAnalysisError(error.message);
+    }
+  }
+
+  function scheduleOrganizerYamlAnalysis(kind, delay = 350) {
+    const normalized = kind === "wash" ? "wash" : "category";
+    window.clearTimeout(yamlAnalysisTimers[normalized]);
+    yamlAnalysisTimers[normalized] = window.setTimeout(
+      () => analyzeOrganizerYaml(normalized),
+      delay
+    );
+  }
+
 
 ﻿  function organizerRulesModalHtml(modal) {
     const rule = modal.rule || "category";
@@ -2788,6 +2881,7 @@ adult:
           <div class="field">
             <label for="organizer-category-yaml">二级分类规则（YAML）</label>
             <textarea id="organizer-category-yaml" class="yaml-editor" name="yaml" rows="20" spellcheck="false">${esc(category.yaml || data.defaults?.category_yaml || "")}</textarea>
+            <div class="yaml-analysis" id="organizer-category-analysis"><div class="yaml-analysis-loading">正在检查规则…</div></div>
             <span class="help">顶层支持 <code>movie</code>、<code>tv</code>、<code>adult</code>（小姐姐），下一层键名就是二级分类目录名。正常影视条件支持 <code>genre_ids</code>、<code>original_language</code>、<code>origin_country</code>、<code>production_countries</code>、<code>release_year</code>、<code>genres</code>；小姐姐条件支持 <code>code_prefix</code>（番号前缀）和 <code>title_keywords</code>（标题关键词）。同一分类多个条件为「且」，同一条件多个值用英文逗号分隔，值前加 <code>!</code> 表示排除；从上到下命中第一条，空条件可作为兜底分类。</span>
           </div>
           <div class="inline-note">${icon("info", 15)}<span><code>movie</code> 下的「动画电影」会自动创建 <code>电影</code> 和 <code>动画电影</code> 目录，最终路径为 <code>/媒体库/电影/动画电影/...</code>；<code>tv</code> 对应 <code>电视剧/分类名</code>；<code>adult</code> 对应 <code>小姐姐/分类名</code>。正常影视使用 TMDB 的 <code>genre_ids</code> 等字段；小姐姐不查 TMDB，按番号前缀和关键词分类，例如 FC2 会进入 <code>小姐姐/FC2</code>。</span></div>
@@ -2811,6 +2905,7 @@ adult:
           <div class="field">
             <label for="organizer-wash-yaml">洗版策略（YAML）</label>
             <textarea id="organizer-wash-yaml" class="yaml-editor" name="yaml" rows="18" spellcheck="false">${esc(wash.yaml || data.defaults?.wash_yaml || "")}</textarea>
+            <div class="yaml-analysis" id="organizer-wash-analysis"><div class="yaml-analysis-loading">正在检查规则…</div></div>
             <span class="help">支持 <code>mode</code>：<code>replace</code>（按 <code>priority_level</code> 优先级洗版）、<code>max_size</code>、<code>min_size</code>、<code>coexist</code>、<code>skip</code>；旧版 <code>better</code>、<code>always</code> 与 <code>prefer</code> 字段继续兼容。<code>priority_level</code> 从上到下匹配，同一行字段同时满足，字段值支持逗号 OR 与 <code>!</code> 排除，可使用所有重命名变量；<code>scope</code> 支持 <code>all</code> 或 <code>group</code>，<code>group</code> 按分辨率档位分组洗版。可用 <code>media_type</code> 和 <code>category</code> 限定策略。默认已包含「小姐姐高清优先」策略。</span>
           </div>
           <div class="inline-note">${icon("info", 15)}<span>没有写 <code>mode</code> 时默认按 <code>replace</code> 处理；最后建议保留一条不限定媒体类型和分类的兜底策略，例如 <code>mode: max_size</code>。旧版和被挡下的新版按 <code>old_version_target</code> 移入存在目录或冗余目录；<code>coexist</code> 会把多版本都保留在媒体库。</span></div>
@@ -4934,6 +5029,14 @@ adult:
 
   document.addEventListener("input", (event) => {
     const target = event.target;
+    if (target instanceof HTMLTextAreaElement && target.id === "organizer-category-yaml") {
+      scheduleOrganizerYamlAnalysis("category");
+      return;
+    }
+    if (target instanceof HTMLTextAreaElement && target.id === "organizer-wash-yaml") {
+      scheduleOrganizerYamlAnalysis("wash");
+      return;
+    }
     if (target instanceof HTMLInputElement && target.closest("#organizer-rename-form")) {
       updateOrganizerRenamePreviews();
       return;
@@ -5170,6 +5273,13 @@ adult:
       return;
     }
     app.innerHTML = renderApp();
+    if (
+      state.view === "organizer" &&
+      (state.organizerTab === "category" || state.organizerTab === "wash")
+    ) {
+      const yamlKind = state.organizerTab;
+      window.setTimeout(() => analyzeOrganizerYaml(yamlKind), 0);
+    }
   }
 
   boot();

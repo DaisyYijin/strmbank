@@ -1751,6 +1751,17 @@ class AppService:
         )
         return self.get_organizer()
 
+    def analyze_organizer_yaml(self, payload: object) -> dict:
+        if not isinstance(payload, dict):
+            raise ServiceError("YAML 检查参数格式有误", 400, "invalid_yaml_check")
+        kind = str(payload.get("kind") or "").strip().lower()
+        text = payload.get("yaml")
+        if kind not in {"category", "wash"}:
+            raise ServiceError("不支持的 YAML 类型", 400, "invalid_yaml_kind")
+        if len(str(text or "")) > 300000:
+            raise ServiceError("YAML 内容过长", 413, "yaml_too_large")
+        return organizer.analyze_organizer_yaml(kind, text)
+
     def test_organizer_ai(self, payload: object) -> dict:
         if not isinstance(payload, dict):
             raise ServiceError("AI 配置格式有误")
