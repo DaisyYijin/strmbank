@@ -97,6 +97,7 @@
     organizer: null,
     scraper: null,
     scraperTimer: null,
+    embyLibraries: null,
     logs: null,
     logsTimer: null,
     organizerTab: "directories",
@@ -1467,6 +1468,90 @@
     </div>`;
   }
 
+  function embyLibrariesHtml() {
+    const data = state.embyLibraries;
+    if (!data) return "";
+    const last = data.last_run || {};
+    const results = new Map(
+      (Array.isArray(last.results) ? last.results : []).map((item) => [item.name, item])
+    );
+    const categories = Array.isArray(data.categories) ? data.categories : [];
+    const statusLabels = {
+      created: "已创建",
+      existing: "已存在",
+      missing_path: "目录不存在",
+      duplicate: "名称重复",
+      failed: "失败",
+    };
+    const rows = categories
+      .map((item) => {
+        const result = results.get(item.name);
+        const status = result
+          ? statusLabels[result.status] || result.status
+          : item.duplicate
+            ? "名称重复"
+            : item.exists
+              ? "目录已存在"
+              : "目录不存在";
+        const typeLabel = item.media_type === "tv" ? "剧集" : item.media_type === "adult" ? "小姐姐" : "电影";
+        return `<div class="mini-item">
+          <span class="mini-icon">${icon("folder", 18)}</span>
+          <div class="mini-main">
+            <div class="mini-title"><strong>${esc(item.name)}</strong><span class="badge badge-muted">${esc(status)}</span></div>
+            <div class="mini-sub">${esc(typeLabel)} · ${esc(item.category)}${result?.message ? " · " + esc(result.message) : ""}</div>
+            <div class="mini-sub"><code>${esc(item.path)}</code></div>
+          </div>
+        </div>`;
+      })
+      .join("");
+    const lastSummary = last.generated_at
+      ? `最近生成：新建 ${esc(last.created || 0)}，已存在 ${esc(last.existing || 0)}，跳过 ${esc(last.skipped || 0)}，失败 ${esc(last.failed || 0)}`
+      : "尚未从项目生成 Emby 媒体库。";
+    return `<section class="panel settings-card settings-card-wide">
+      <div class="card-title-row">
+        <div class="card-title"><span class="card-title-icon">${icon("server", 19)}</span><div><h2>Emby 媒体库生成</h2><p>按二级分类名称创建 Emby 媒体库；新库使用 Emby 自带刮削，默认只启用 TMDB，元数据与图片语言为中文。</p></div></div>
+      </div>
+      ${data.configured ? "" : `<div class="inline-note spaced">${icon("info", 15)}<span>请先在 <a href="#/settings">设置 → Emby</a> 中填写服务器地址和 API Key。</span></div>`}
+      <div class="inline-note">${icon("info", 15)}<span>刮削源：<code>TheMovieDb</code>（只启用 TMDB）；语言：<code>zh</code>；国家：<code>CN</code>。同名媒体库会跳过，已有媒体库保持原样。</span></div>
+      <div class="field">
+        <label for="emby-media-root">Emby 可访问的媒体根目录</label>
+        <input id="emby-media-root" type="text" value="${esc(data.media_root || last.media_root || "")}" placeholder="/media" spellcheck="false" autocomplete="off">
+        <span class="help">这是 Emby 服务器中看到的路径。例如 Emby 容器内映射为 <code>/media</code>，则保持默认；如路径不同，请填写 Emby 实际可见的媒体根目录。</span>
+      </div>
+      <div class="form-actions">
+        <button class="btn btn-primary" type="button" data-action="generate-emby-libraries" ${data.configured ? "" : "disabled"}>${icon("server", 16)}生成 Emby 媒体库</button>
+      </div>
+      <p class="help">${esc(lastSummary)}</p>
+      <div class="mini-list">${rows || `<p class="help">当前二级分类 YAML 中没有分类。</p>`}</div>
+    </section>`;
+  }
+
+  async function generateEmbyLibraries(button) {
+    const input = document.getElementById("emby-media-root");
+    const mediaRoot = input ? input.value.trim() : "";
+    if (!mediaRoot) {
+      showToast("请填写 Emby 可访问的媒体根目录", "warning");
+      return;
+    }
+    if (button) setButtonBusy(button, true, "生成中…");
+    try {
+      const result = await api("/api/emby/libraries/generate", {
+        method: "POST",
+        body: { media_root: mediaRoot },
+      });
+      state.embyLibraries = result;
+      const last = result.last_run || {};
+      showToast(
+        `Emby 媒体库生成完成：新建 ${last.created || 0}，已存在 ${last.existing || 0}，失败 ${last.failed || 0}`,
+        last.failed ? "warning" : "success"
+      );
+      render();
+    } catch (error) {
+      if (error.status !== 401) showToast(error.message, "error");
+      if (button && document.body.contains(button)) setButtonBusy(button, false);
+    }
+  }
+
   function scraperViewHtml() {
     const data = state.scraper;
     if (!data) return loadingPanelHtml("正在读取刮削状态…");
@@ -1533,6 +1618,7 @@
       </section>
       ${progressHtml}
       ${lastHtml}
+      ${embyLibrariesHtml()}
     </div>`;
   }
 
@@ -3451,8 +3537,12 @@ adult:
       const data = await api("/api/organizer");
       state.organizer = data;
     } else if (view === "scraper") {
-      const data = await api("/api/scraper");
+      const [data, embyData] = await Promise.all([
+        api("/api/scraper"),
+        api("/api/emby/libraries"),
+      ]);
       state.scraper = data;
+      state.embyLibraries = embyData;
       if (data.running) watchScraper();
     } else if (view === "logs") {
       const data = await api("/api/logs?limit=300");
@@ -4600,6 +4690,9 @@ adult:
           document.getElementById("scraper-form"),
           actionEl
         );
+        break;
+      case "generate-emby-libraries":
+        await generateEmbyLibraries(actionEl);
         break;
       case "remove-tag": {
         const editor = actionEl.closest(".tag-editor");

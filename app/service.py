@@ -18,7 +18,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import notifications, organizer, p115_auth, p115_store, p115_sync, scraper
+from . import emby, notifications, organizer, p115_auth, p115_store, p115_sync, scraper
 from .cloud import (
     SourceError,
     browse_p115_directories as browse_p115_directories_in_cloud,
@@ -2000,6 +2000,118 @@ class AppService:
                 )
             if self.scraper_lock.locked():
                 self.scraper_lock.release()
+
+    # ------------------------------------------------------------------ emby libraries
+
+    def get_emby_libraries(self) -> dict:
+        settings = self.get_settings()
+        emby_url = str(settings.get("emby_url") or "").strip()
+        api_key = str(settings.get("emby_api_key") or "").strip()
+        default_root = self._default_scraper_directory()
+        with self.db() as conn:
+            raw_last = _meta(conn).get("emby_libraries_last_run", "")
+        last_run = None
+        if raw_last:
+            try:
+                parsed = json.loads(raw_last)
+                if isinstance(parsed, dict):
+                    last_run = parsed
+            except json.JSONDecodeError:
+                last_run = None
+        try:
+            with self.db() as conn:
+                organizer_config = self._load_organizer_config_files(
+                    _meta(conn).get("organizer_config", "")
+                )
+            categories = emby.category_libraries(
+                default_root,
+                str(organizer_config["category"].get("yaml") or ""),
+            )
+        except (emby.EmbyError, ServiceError):
+            categories = []
+        return {
+            "configured": bool(emby_url and api_key),
+            "emby_url": emby_url,
+            "media_root": str(default_root),
+            "categories": categories,
+            "last_run": last_run,
+            "project_scraper_configured": bool(
+                str(settings.get("tmdb_api_key") or "").strip()
+            ),
+        }
+
+    def generate_emby_libraries(self, payload: object) -> dict:
+        if not isinstance(payload, dict):
+            raise ServiceError("提交的数据格式有误")
+        settings = self.get_settings()
+        emby_url = str(settings.get("emby_url") or "").strip()
+        api_key = str(settings.get("emby_api_key") or "").strip()
+        if not emby_url or not api_key:
+            raise ServiceError(
+                "请先在设置 → Emby 中填写服务器地址和 API Key",
+                409,
+                "emby_not_configured",
+            )
+        raw_root = str(payload.get("media_root") or "").strip()
+        candidate = Path(raw_root or self._default_scraper_directory()).expanduser()
+        if not candidate.is_absolute():
+            candidate = self.config.media_root / candidate
+        try:
+            media_root = candidate.resolve()
+        except OSError as exc:
+            raise ServiceError(f"媒体根目录不可用：{exc}") from exc
+        if not media_root.is_dir():
+            raise ServiceError(f"媒体根目录不存在：{media_root}", 400, "emby_media_root_missing")
+        with self.db() as conn:
+            organizer_config = self._load_organizer_config_files(
+                _meta(conn).get("organizer_config", "")
+            )
+        try:
+            categories = emby.category_libraries(
+                media_root,
+                str(organizer_config["category"].get("yaml") or ""),
+            )
+        except emby.EmbyError as exc:
+            raise ServiceError(str(exc), 400, "emby_category_failed") from exc
+        if not categories:
+            raise ServiceError("二级分类策略中没有可用分类", 400, "emby_categories_empty")
+        self.add_log(
+            f"开始生成 Emby 媒体库：媒体根目录 {media_root}，分类 {len(categories)} 个",
+            "info",
+            "emby",
+        )
+        try:
+            results = emby.create_libraries(emby_url, api_key, categories)
+        except emby.EmbyError as exc:
+            self.add_log(f"生成 Emby 媒体库失败：{exc}", "error", "emby")
+            raise ServiceError(str(exc), 502, "emby_library_failed") from exc
+        created = sum(1 for item in results if item.get("status") == "created")
+        existing = sum(1 for item in results if item.get("status") == "existing")
+        failed = sum(1 for item in results if item.get("status") == "failed")
+        skipped = len(results) - created - existing - failed
+        last_run = {
+            "generated_at": utc_now(),
+            "media_root": str(media_root),
+            "results": results,
+            "total": len(results),
+            "created": created,
+            "existing": existing,
+            "failed": failed,
+            "skipped": skipped,
+        }
+        with self.db() as conn:
+            _set_meta(
+                conn,
+                "emby_libraries_last_run",
+                json.dumps(last_run, ensure_ascii=False),
+            )
+        level = "error" if failed and not created else ("warning" if failed else "success")
+        self.add_log(
+            f"Emby 媒体库生成完成：新建 {created}，已存在 {existing}，跳过 {skipped}，失败 {failed}",
+            level,
+            "emby",
+        )
+        return {**self.get_emby_libraries(), "media_root": str(media_root), "last_run": last_run}
 
     def run_organizer(self, dry_run: bool = False) -> dict:
         if not self.organizer_lock.acquire(blocking=False):

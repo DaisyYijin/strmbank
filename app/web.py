@@ -583,6 +583,10 @@ class WebHandler(BaseHTTPRequestHandler):
             return allow({"GET": WebHandler._api_scraper_get})
         if path == "/api/scraper/run":
             return allow({"POST": WebHandler._api_scraper_run})
+        if path == "/api/emby/libraries":
+            return allow({"GET": WebHandler._api_emby_libraries_get})
+        if path == "/api/emby/libraries/generate":
+            return allow({"POST": WebHandler._api_emby_libraries_generate})
         if path == "/api/organizer/ai/test":
             return allow({"POST": WebHandler._api_organizer_ai_test})
         if path == "/api/organizer/directories/create":
@@ -769,6 +773,12 @@ class WebHandler(BaseHTTPRequestHandler):
 
     def _api_scraper_run(self, service, session, token, method, path, query) -> None:
         self._send_json(200, service.start_scrape(self._read_json()))
+
+    def _api_emby_libraries_get(self, service, session, token, method, path, query) -> None:
+        self._send_json(200, service.get_emby_libraries())
+
+    def _api_emby_libraries_generate(self, service, session, token, method, path, query) -> None:
+        self._send_json(200, service.generate_emby_libraries(self._read_json()))
 
     def _api_browse_local(self, service, session, token, method, path, query) -> None:
         params = urllib.parse.parse_qs(query)
