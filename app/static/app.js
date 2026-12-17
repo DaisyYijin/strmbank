@@ -4004,12 +4004,11 @@ adult:
       html: `将在 115 网盘创建以下目录，已存在的目录会直接复用并保留其中的文件：<br><br><code>/影视整理</code><br><code>/影视整理/等待整理</code><br><code>/影视整理/存在目录</code><br><code>/影视整理/冗余目录</code><br><br>创建成功后会把这三个路径自动填入整理目录并保存当前配置。`,
       confirmLabel: "确认创建",
       onConfirm: async () => {
-        await api("/api/organizer/directories/create", {
+        const result = await api("/api/organizer/directories/create", {
           method: "POST",
           body: {},
         });
-        const data = await api("/api/organizer");
-        state.organizer = data;
+        state.organizer = result.organizer || await api("/api/organizer");
         showToast("整理目录已创建并保存", "success");
         render();
       },

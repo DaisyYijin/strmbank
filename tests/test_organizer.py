@@ -1128,7 +1128,12 @@ class OrganizerServiceTests(unittest.TestCase):
             ) as create,
         ):
             result = self.service.create_organizer_directories()
-        self.assertEqual(result, payload)
+        for key, value in payload.items():
+            self.assertEqual(result[key], value)
+        self.assertEqual(
+            result["organizer"]["config"]["directories"]["source_dirs"],
+            ["/影视整理/等待整理"],
+        )
         create.assert_called_once_with("fake-cookie")
         saved = self.service.get_organizer()["config"]["directories"]
         self.assertEqual(saved["source_dirs"], ["/影视整理/等待整理"])

@@ -1730,11 +1730,10 @@ class AppService:
                 "organizer_config",
                 json.dumps(config, ensure_ascii=False),
             )
-        self.add_log("媒体整理配置已更新", "info", "organizer")
-        self.add_log(
-            f"二级分类 YAML 与洗版 YAML 已保存到 {self.config.config_dir}",
-            "info",
-            "organizer",
+        logger.debug("媒体整理配置已更新")
+        logger.debug(
+            "二级分类 YAML 与洗版 YAML 已保存到 %s",
+            self.config.config_dir,
         )
         return self.get_organizer()
 
@@ -1768,7 +1767,7 @@ class AppService:
             raise ServiceError(
                 "请先在左侧「账号登陆」中登录 115 账号", 409, "p115_not_logged_in"
             )
-        self.add_log("开始一键创建整理目录", "info", "organizer")
+        logger.debug("开始一键创建整理目录")
         try:
             result = organizer.ensure_p115_organizer_directories(cookies)
         except organizer.OrganizerError as exc:
@@ -1779,7 +1778,7 @@ class AppService:
         source_dirs = result.get("source_dirs") or result.get("directories") or []
         if source_dirs:
             try:
-                self.update_organizer(
+                result["organizer"] = self.update_organizer(
                     {
                         "directories": {
                             "source_dirs": "\n".join(str(item) for item in source_dirs),

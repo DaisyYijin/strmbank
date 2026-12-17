@@ -390,6 +390,21 @@ class WebHandler(BaseHTTPRequestHandler):
         if not resolved.is_file():
             self._error(404, "资源不存在", "not_found")
             return
+        query = urllib.parse.urlsplit(self.path).query
+        if name in {"theme.js", "styles.css", "app.js"} and "v=" not in query:
+            digest = hashlib.sha1(resolved.read_bytes()).hexdigest()[:12]
+            self._send_bytes(
+                302,
+                b"",
+                "text/plain; charset=utf-8",
+                headers={
+                    "Location": f"/static/{name}?v={digest}",
+                    "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+                    "Pragma": "no-cache",
+                    "Expires": "0",
+                },
+            )
+            return
         content_type = CONTENT_TYPES.get(resolved.suffix.lower(), "application/octet-stream")
         self._send_bytes(
             200,
@@ -398,7 +413,7 @@ class WebHandler(BaseHTTPRequestHandler):
             headers={
                 "Cache-Control": (
                     "public, max-age=31536000, immutable"
-                    if "v=" in urllib.parse.urlsplit(self.path).query
+                    if "v=" in query
                     else "no-store"
                 )
             },
