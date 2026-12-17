@@ -468,6 +468,19 @@ class P115LifeSyncTests(unittest.TestCase):
             "app.p115_sync._load_life_tools",
             return_value=(FakeClient, fake_iter, fake_get_path),
         ):
+            source = P115LifeSource("UID=1_A1; CID=cid", cooldown=0)
+            list(
+                source.iter_events(
+                    full=False, checkpoint_time=123, checkpoint_id=456
+                )
+            )
+        self.assertEqual(calls["iter"][-1][1]["from_id"], 456)
+        self.assertEqual(calls["iter"][-1][1]["from_time"], 123)
+
+        with patch(
+            "app.p115_sync._load_life_tools",
+            return_value=(FakeClient, fake_iter, fake_get_path),
+        ):
             source = P115LifeSource("UID=1_A1; CID=cid")
             self.assertEqual(source.parent_path("d1"), "/电影/科幻")
             self.assertEqual(source.parent_path("d1"), "/电影/科幻")

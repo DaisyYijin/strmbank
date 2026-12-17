@@ -56,9 +56,15 @@ class P115LifeSource:
         self.cooldown = cooldown
         self._parent_paths: dict[str, str] = {"": "", "0": ""}
 
-    def iter_events(self, *, full: bool, checkpoint_time: int) -> Iterator[dict]:
+    def iter_events(
+        self,
+        *,
+        full: bool,
+        checkpoint_time: int,
+        checkpoint_id: int = 0,
+    ) -> Iterator[dict]:
         base_options = {
-            "from_id": 0,
+            "from_id": int(checkpoint_id or 0),
             "from_time": -1 if full else int(checkpoint_time or 0),
             "ignore_types": None,
             "yield_latest": True,
@@ -320,6 +326,7 @@ def sync_media(
     strm_exist: str = "overwrite",
     progress: Callable[[dict], None] | None = None,
     scan_entries: list[dict] | None = None,
+    checkpoint_id: int = 0,
 ) -> dict:
     """Apply 115 life-log events to one media library.
 
@@ -477,11 +484,19 @@ def sync_media(
     iterator = None
     try:
         emit_progress("started", force=True)
-        iterator = (
-            iter(scan_entries)
-            if full and scan_entries is not None
-            else source.iter_events(full=full, checkpoint_time=checkpoint_time)
-        )
+        if full and scan_entries is not None:
+            iterator = iter(scan_entries)
+        else:
+            try:
+                iterator = source.iter_events(
+                    full=full,
+                    checkpoint_time=checkpoint_time,
+                    checkpoint_id=checkpoint_id,
+                )
+            except TypeError:
+                iterator = source.iter_events(
+                    full=full, checkpoint_time=checkpoint_time
+                )
         for event in iterator:
             if not isinstance(event, Mapping):
                 continue
@@ -495,6 +510,13 @@ def sync_media(
             if event_id > result["checkpoint_id"]:
                 result["checkpoint_id"] = event_id
             if not full and checkpoint_time and event_time and event_time < checkpoint_time:
+                continue
+            if (
+                not full
+                and checkpoint_id
+                and event_id
+                and event_id <= checkpoint_id
+            ):
                 continue
 
             file_id = _event_file_id(event)

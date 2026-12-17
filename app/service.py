@@ -2218,16 +2218,18 @@ class AppService:
             }
             for item in last_run.get("items") or []:
                 action = str(item.get("action") or "")
-                name = item.get("title") or item.get("source") or "整理项目"
-                detail_parts = []
-                if item.get("source"):
-                    detail_parts.append(f"来源：{item['source']}")
-                if item.get("target"):
-                    detail_parts.append(f"目标：{item['target']}")
-                if item.get("source_type"):
-                    detail_parts.append(f"识别来源：{item['source_type']}")
-                if item.get("message"):
-                    detail_parts.append(f"说明：{item['message']}")
+                raw_name = str(
+                    item.get("title")
+                    or item.get("target")
+                    or item.get("source")
+                    or "整理项目"
+                ).rstrip("/")
+                name = raw_name.rsplit("/", 1)[-1]
+                if len(name) > 48:
+                    name = name[:45] + "…"
+                message = str(item.get("message") or "").strip()
+                if len(message) > 100:
+                    message = message[:97] + "…"
                 level = (
                     "error"
                     if action == "error"
@@ -2236,10 +2238,10 @@ class AppService:
                     else "info"
                 )
                 self.add_log(
-                    f"整理项目：{name} → {action_labels.get(action, action or '处理')}",
+                    f"整理：{name} → {action_labels.get(action, action or '处理')}",
                     level,
                     "organizer",
-                    "；".join(detail_parts),
+                    message,
                 )
             failed = int(last_run.get("failed") or 0)
             summary = (
@@ -3197,6 +3199,7 @@ class AppService:
                 "overwrite": True,
             }
             checkpoint_time = int(state.get("last_event_time") or 0)
+            checkpoint_event_id = int(state.get("last_event_id") or 0)
             mode_label = "全量" if full else "增量"
             self.add_log(
                 f"{mode_label}同步配置：来源 {config['source_path']}，"
@@ -3301,6 +3304,7 @@ class AppService:
                 strm_exist=strm_exist,
                 progress=report_sync_progress,
                 scan_entries=scan_entries,
+                checkpoint_id=checkpoint_event_id,
             )
             status = "success"
             final_status = status
