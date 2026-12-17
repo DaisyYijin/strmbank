@@ -2440,6 +2440,7 @@ def run_organizer(
                 "category": item.get("category") or "",
                 "resolution": item.get("resolution") or "",
                 "source_type": item.get("source_type") or "",
+                "tmdb_id": item.get("tmdb_id") or "",
                 "message": message,
             }
         )
@@ -3305,6 +3306,7 @@ def run_p115_organizer(
                 "category": metadata.get("category") or "",
                 "resolution": metadata.get("resolution") or "",
                 "source_type": metadata.get("source_type") or "",
+                "tmdb_id": metadata.get("tmdb_id") or "",
                 "message": message,
             }
         )

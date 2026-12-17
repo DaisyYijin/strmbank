@@ -2199,44 +2199,154 @@ class AppService:
                     json.dumps(last_run, ensure_ascii=False),
                 )
             action_labels = {
-                "move": "已移动",
-                "replace": "已替换旧版",
+                "move": "入库",
+                "replace": "替换旧版",
                 "skip": "保留旧版",
                 "coexist": "并存",
-                "existing": "已存在（SHA1）",
+                "existing": "已存在",
                 "unrecognized": "移到冗余目录",
                 "error": "失败",
-                "would_move": "待移动",
+                "would_move": "待入库",
                 "would_replace": "待替换",
                 "would_skip": "保留旧版",
                 "would_coexist": "待并存",
             }
-            for item in last_run.get("items") or []:
-                action = str(item.get("action") or "")
-                raw_name = str(
+
+            def short_text(value: object, limit: int) -> str:
+                text = str(value or "").strip()
+                return text if len(text) <= limit else text[: limit - 3] + "…"
+
+            def item_level(action: str) -> str:
+                if action == "error":
+                    return "error"
+                if action in {"unrecognized", "skip", "would_skip"}:
+                    return "warning"
+                return "info"
+
+            def item_label(action: str) -> str:
+                return action_labels.get(action, action or "处理")
+
+            def item_name(item: dict) -> str:
+                raw = str(
                     item.get("title")
                     or item.get("target")
                     or item.get("source")
                     or "整理项目"
                 ).rstrip("/")
-                name = raw_name.rsplit("/", 1)[-1]
-                if len(name) > 48:
-                    name = name[:45] + "…"
-                message = str(item.get("message") or "").strip()
-                if len(message) > 100:
-                    message = message[:97] + "…"
-                level = (
-                    "error"
-                    if action == "error"
-                    else "warning"
-                    if action in {"unrecognized", "skip", "would_skip"}
-                    else "info"
-                )
+                return short_text(raw.rsplit("/", 1)[-1], 48)
+
+            def episode_code(item: dict) -> str:
+                try:
+                    season = int(item.get("season") or 1)
+                    episode = int(item.get("episode") or 0)
+                except (TypeError, ValueError):
+                    return ""
+                return f"s{season:02d}e{episode:02d}" if episode > 0 else ""
+
+            def recognition_label(item: dict, name: str) -> str:
+                type_label = {
+                    "movie": "电影",
+                    "tv": "剧集",
+                    "adult": "小姐姐",
+                }.get(str(item.get("media_type") or ""), "")
+                details = []
+                tmdb_id = str(item.get("tmdb_id") or "").strip()
+                if tmdb_id:
+                    details.append(f"TMDB {tmdb_id}")
+                if type_label:
+                    details.append(type_label)
+                if item.get("year"):
+                    details.append(str(item.get("year")))
+                return f"识别：{name}" + (f" → {'，'.join(details)}" if details else "")
+
+            other_items: list[dict] = []
+            tv_groups: dict[tuple, dict] = {}
+            for item in last_run.get("items") or []:
+                title = str(item.get("title") or "").strip()
+                code = episode_code(item)
+                if item.get("media_type") == "tv" and title and code:
+                    key = (
+                        title,
+                        str(item.get("year") or ""),
+                        str(item.get("tmdb_id") or ""),
+                    )
+                    group = tv_groups.setdefault(
+                        key,
+                        {
+                            "title": title,
+                            "year": item.get("year"),
+                            "tmdb_id": item.get("tmdb_id"),
+                            "items": [],
+                        },
+                    )
+                    group["items"].append(item)
+                else:
+                    other_items.append(item)
+
+            for item in other_items:
+                action = str(item.get("action") or "")
+                name = item_name(item)
+                if (
+                    str(item.get("title") or "").strip()
+                    and action not in {"unrecognized", "error"}
+                ):
+                    self.add_log(
+                        recognition_label(item, name),
+                        "info",
+                        "organizer",
+                    )
                 self.add_log(
-                    f"整理：{name} → {action_labels.get(action, action or '处理')}",
-                    level,
+                    f"整理：{name} → {item_label(action)}",
+                    item_level(action),
                     "organizer",
-                    message,
+                    short_text(item.get("message"), 100),
+                )
+
+            for key in sorted(tv_groups):
+                group = tv_groups[key]
+                title = group["title"]
+                fake_item = {
+                    "media_type": "tv",
+                    "title": title,
+                    "year": group.get("year"),
+                    "tmdb_id": group.get("tmdb_id"),
+                }
+                self.add_log(
+                    recognition_label(fake_item, short_text(title, 48)),
+                    "info",
+                    "organizer",
+                )
+                grouped_actions: dict[str, dict] = {}
+                for item in group["items"]:
+                    action = str(item.get("action") or "")
+                    bucket = grouped_actions.setdefault(
+                        action, {"codes": set(), "messages": []}
+                    )
+                    bucket["codes"].add(episode_code(item))
+                    message = short_text(item.get("message"), 100)
+                    if message and message not in bucket["messages"]:
+                        bucket["messages"].append(message)
+                summary_bits: list[str] = []
+                for action, bucket in grouped_actions.items():
+                    codes = sorted(code for code in bucket["codes"] if code)
+                    label = item_label(action)
+                    summary_bits.append(f"{label} {len(codes)} 集")
+                    self.add_log(
+                        f"整理：{short_text(title, 48)} {','.join(codes)} → {label}",
+                        item_level(action),
+                        "organizer",
+                        "；".join(bucket["messages"]),
+                    )
+                self.add_log(
+                    f"剧集完成：{short_text(title, 48)} 共 {len(group['items'])} 集，"
+                    + "，".join(summary_bits),
+                    "warning"
+                    if any(
+                        str(item.get("action") or "") in {"error", "unrecognized", "skip"}
+                        for item in group["items"]
+                    )
+                    else "success",
+                    "organizer",
                 )
             failed = int(last_run.get("failed") or 0)
             summary = (
@@ -3196,14 +3306,14 @@ class AppService:
             checkpoint_time = int(state.get("last_event_time") or 0)
             checkpoint_event_id = int(state.get("last_event_id") or 0)
             mode_label = "全量" if full else "增量"
-            self.add_log(
-                f"{mode_label}同步配置：来源 {config['source_path']}，"
-                f"输出目录 {output_root}，"
-                f"视频后缀 {','.join(sorted(video_extensions)) or '无'}，"
-                f"图片后缀 {','.join(sorted(image_extensions)) or '无'}，"
-                f"数据后缀 {','.join(sorted(data_extensions)) or '无'}",
-                "info",
-                "sync",
+            logger.debug(
+                "%s同步配置：来源 %s，输出目录 %s，视频后缀 %s，图片后缀 %s，数据后缀 %s",
+                mode_label,
+                config["source_path"],
+                output_root,
+                ",".join(sorted(video_extensions)) or "无",
+                ",".join(sorted(image_extensions)) or "无",
+                ",".join(sorted(data_extensions)) or "无",
             )
             scan_entries: list[dict] | None = None
             if full:
