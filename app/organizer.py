@@ -1440,6 +1440,47 @@ def _metatube_lookup(metadata: dict, settings: dict, proxy: str) -> dict:
     return result
 
 
+def test_metatube(server: str, token: str = "", proxy: str = "") -> dict:
+    base = str(server or "").strip().rstrip("/")
+    if not base:
+        raise OrganizerError("请填写 MetaTube 服务地址")
+    if base.lower().endswith("/v1"):
+        base = base[:-3].rstrip("/")
+    headers = {"Accept": "application/json", "User-Agent": "Strmbank"}
+    token = str(token or "").strip()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    effective_proxy = _proxy_for_url(base, proxy)
+    try:
+        health = _request_json(
+            urllib.request.Request(f"{base}/healthz", headers=headers),
+            proxy=effective_proxy,
+            label="MetaTube 服务",
+            timeout=10,
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise OrganizerError(_p115_error(exc)) from exc
+    if not isinstance(health, dict):
+        raise OrganizerError("MetaTube 服务返回格式有误")
+    try:
+        _request_json(
+            urllib.request.Request(
+                f"{base}/v1/movies/search?{urllib.parse.urlencode({'q': 'SSIS-123', 'fallback': 'true'})}",
+                headers=headers,
+            ),
+            proxy=effective_proxy,
+            label="MetaTube 搜索",
+            timeout=10,
+        )
+    except OrganizerError as exc:
+        message = str(exc)
+        if "HTTP 401" in message or "HTTP 403" in message:
+            raise OrganizerError("MetaTube Token 认证失败，请检查 Token") from exc
+        if "HTTP 404" not in message:
+            raise OrganizerError(f"MetaTube 搜索接口测试失败：{message}") from exc
+    return {"ok": True, "message": "MetaTube 连接成功"}
+
+
 def _tmdb_request(
     path: str,
     params: dict[str, Any],

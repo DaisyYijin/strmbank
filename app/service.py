@@ -1168,6 +1168,28 @@ class AppService:
         self.add_log("系统设置已更新", "info", "settings")
         return self.get_settings()
 
+    def test_metatube_connection(self, payload: dict) -> dict:
+        if not isinstance(payload, dict):
+            raise ServiceError("提交数据格式有误")
+        with self.db() as conn:
+            meta = _meta(conn)
+        server = self._clean_metatube_server(
+            payload.get("metatube_server", meta.get("metatube_server", ""))
+        )
+        token = self._clean_metatube_token(
+            payload.get("metatube_token", meta.get("metatube_token", ""))
+        )
+        try:
+            result = organizer.test_metatube(
+                server,
+                token,
+                str(meta.get("project_proxy") or ""),
+            )
+        except organizer.OrganizerError as exc:
+            raise ServiceError(str(exc), 502, "metatube_test_failed") from exc
+        self.add_log("MetaTube 连接测试成功", "success", "settings")
+        return result
+
     def test_tmdb_connection(self, payload: dict) -> dict:
         if not isinstance(payload, dict):
             raise ServiceError("提交的数据格式有误")
@@ -1624,6 +1646,46 @@ class AppService:
         }
 
     # ------------------------------------------------------------------ media organizer
+    ORGANIZER_YAML_FILES = {"category": "category.yaml", "wash": "wash.yaml"}
+
+    def _organizer_yaml_path(self, section: str):
+        return self.config.config_dir / self.ORGANIZER_YAML_FILES[section]
+
+    def _load_organizer_config_files(self, raw: str | dict | None = None) -> dict:
+        config = organizer.load_organizer_config(raw)
+        for section, filename in self.ORGANIZER_YAML_FILES.items():
+            path = self._organizer_yaml_path(section)
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                if path.is_file():
+                    config[section]["yaml"] = path.read_text(encoding="utf-8")
+                else:
+                    text = str(config[section].get("yaml") or "")
+                    path.write_text(
+                        text.rstrip() + "\n" if text.strip() else "",
+                        encoding="utf-8",
+                    )
+            except OSError as exc:
+                self.add_log(
+                    f"读取或写入 {filename} 失败：{exc}",
+                    "warning",
+                    "organizer",
+                )
+        return config
+
+    def _write_organizer_yaml_files(self, config: dict) -> None:
+        for section, filename in self.ORGANIZER_YAML_FILES.items():
+            path = self._organizer_yaml_path(section)
+            text = str(config[section].get("yaml") or "")
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(
+                    text.rstrip() + "\n" if text.strip() else "",
+                    encoding="utf-8",
+                )
+            except OSError as exc:
+                raise ServiceError(f"保存 {filename} 失败：{exc}", 500, "organizer_yaml_save_failed") from exc
+
     def get_organizer(self) -> dict:
         with self.db() as conn:
             meta = _meta(conn)
@@ -1640,7 +1702,9 @@ class AppService:
             except json.JSONDecodeError:
                 last_run = None
         return {
-            "config": organizer.load_organizer_config(meta.get("organizer_config", "")),
+            "config": self._load_organizer_config_files(
+                meta.get("organizer_config", "")
+            ),
             "last_run": last_run,
             "variables": organizer.TEMPLATE_VARIABLES,
             "library_root": str(sync_row["source_path"] or "") if sync_row else "",
@@ -1652,13 +1716,14 @@ class AppService:
 
     def update_organizer(self, payload: dict) -> dict:
         with self.db() as conn:
-            current = organizer.load_organizer_config(
+            current = self._load_organizer_config_files(
                 _meta(conn).get("organizer_config", "")
             )
         try:
             config = organizer.merge_organizer_config(current, payload)
         except ValueError as exc:
             raise ServiceError(str(exc)) from exc
+        self._write_organizer_yaml_files(config)
         with self.db() as conn:
             _set_meta(
                 conn,
@@ -1666,13 +1731,18 @@ class AppService:
                 json.dumps(config, ensure_ascii=False),
             )
         self.add_log("媒体整理配置已更新", "info", "organizer")
+        self.add_log(
+            f"二级分类 YAML 与洗版 YAML 已保存到 {self.config.config_dir}",
+            "info",
+            "organizer",
+        )
         return self.get_organizer()
 
     def test_organizer_ai(self, payload: object) -> dict:
         if not isinstance(payload, dict):
             raise ServiceError("AI 配置格式有误")
         with self.db() as conn:
-            current = organizer.load_organizer_config(
+            current = self._load_organizer_config_files(
                 _meta(conn).get("organizer_config", "")
             )
         section = dict(current["ai"])
@@ -1714,7 +1784,7 @@ class AppService:
             raise ServiceError("已有整理任务在运行，请稍后再试", 409, "organizer_busy")
         try:
             with self.db() as conn:
-                config = organizer.load_organizer_config(
+                config = self._load_organizer_config_files(
                     _meta(conn).get("organizer_config", "")
                 )
             settings = self.get_settings()

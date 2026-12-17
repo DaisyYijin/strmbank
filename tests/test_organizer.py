@@ -549,6 +549,33 @@ class OrganizerModuleTests(unittest.TestCase):
                 {},
             )
 
+    def test_metatube_connection_check(self) -> None:
+        calls = []
+
+        def fake_request_json(request, **kwargs):
+            calls.append((request.full_url, request.get_header("Authorization")))
+            return {"status": "ok", "data": []}
+
+        with patch.object(organizer, "_request_json", side_effect=fake_request_json):
+            result = organizer.test_metatube(
+                "http://metatube.local:8080/v1", "meta-token", ""
+            )
+        self.assertTrue(result["ok"])
+        self.assertEqual(calls[0][0], "http://metatube.local:8080/healthz")
+        self.assertIn("/v1/movies/search?", calls[1][0])
+        self.assertIn("q=SSIS-123", calls[1][0])
+        self.assertEqual(calls[1][1], "Bearer meta-token")
+
+        def unauthorized(request, **kwargs):
+            if request.full_url.endswith("/healthz"):
+                return {"status": "ok"}
+            raise organizer.OrganizerError("MetaTube 搜索请求失败（HTTP 401）")
+
+        with patch.object(organizer, "_request_json", side_effect=unauthorized):
+            with self.assertRaises(organizer.OrganizerError) as raised:
+                organizer.test_metatube("http://metatube.local:8080", "", "")
+        self.assertIn("Token 认证失败", str(raised.exception))
+
     def test_p115_get_id_path_unbound_workaround(self) -> None:
         calls = []
 
@@ -903,6 +930,58 @@ class OrganizerServiceTests(unittest.TestCase):
                 "控制台日志检查" in line and "detail-check" in line
                 for line in captured.output
             )
+        )
+
+    def test_organizer_yaml_files_saved_in_config_dir(self) -> None:
+        config_dir = self.config.config_dir
+        category_file = config_dir / "category.yaml"
+        wash_file = config_dir / "wash.yaml"
+        data = self.service.get_organizer()
+        self.assertTrue(category_file.is_file())
+        self.assertTrue(wash_file.is_file())
+        self.assertIn("/电影/动画电影:", category_file.read_text(encoding="utf-8"))
+        self.assertIn("小姐姐高清优先:", wash_file.read_text(encoding="utf-8"))
+        updated = self.service.update_organizer(
+            {
+                "category": {
+                    "yaml": "movie:\n  /电影/测试分类:\n    genre_ids: '16'\n"
+                },
+                "wash": {
+                    "yaml": "测试洗版:\n  mode: skip\n  old_version_target: existing\n"
+                },
+            }
+        )
+        self.assertIn("测试分类", category_file.read_text(encoding="utf-8"))
+        self.assertIn("mode: skip", wash_file.read_text(encoding="utf-8"))
+        self.assertIsInstance(updated["config"], dict)
+        category_file.write_text(
+            "movie:\n  /电影/文件直改:\n    genre_ids: '99'\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(
+            self.service.get_organizer()["config"]["category"]["yaml"],
+            "movie:\n  /电影/文件直改:\n    genre_ids: '99'\n",
+        )
+
+    def test_metatube_connection_uses_saved_proxy(self) -> None:
+        with (
+            patch.object(
+                self.service, "p115_cookies", return_value=""
+            ),
+            patch(
+                "app.service.organizer.test_metatube",
+                return_value={"ok": True, "message": "MetaTube 连接成功"},
+            ) as test,
+        ):
+            result = self.service.test_metatube_connection(
+                {
+                    "metatube_server": "http://metatube.local:8080/v1",
+                    "metatube_token": "token-1",
+                }
+            )
+        self.assertTrue(result["ok"])
+        test.assert_called_once_with(
+            "http://metatube.local:8080", "token-1", ""
         )
 
     def test_update_organizer_and_dry_run(self) -> None:

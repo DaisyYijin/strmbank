@@ -10,7 +10,6 @@
     libraries: { title: "媒体库", subtitle: "管理网盘来源、STRM 输出位置与链接模式" },
     sync: { title: "媒体同步", subtitle: "依托 115 生活日志同步媒体并生成 STRM" },
     p115: { title: "账号登陆", subtitle: "扫码登录 115 网盘，查看会员与存储容量" },
-    runs: { title: "任务记录", subtitle: "每一次生成、同步与整理都有迹可循" },
     organizer: { title: "媒体整理", subtitle: "整理目录、重命名、二级分类、洗版策略与 AI 增强" },
   notifications: { title: "消息通知", subtitle: "Telegram、企业微信、QQ 与 Emby 通知" },
     settings: { title: "设置", subtitle: "TMDB、项目代理、STRM 域名与管理员安全" },
@@ -453,7 +452,6 @@
     }
     let inner = "";
     if (state.modal.type === "library") inner = libraryModalHtml(state.modal);
-    else if (state.modal.type === "run") inner = runModalHtml(state.modal.run);
     else if (state.modal.type === "confirm") inner = confirmModalHtml(state.modal);
     else if (state.modal.type === "p115-devices") inner = p115DevicesModalHtml(state.modal);
     else if (state.modal.type === "directory-browser") inner = directoryBrowserModalHtml(state.modal);
@@ -752,47 +750,6 @@
     }
   }
 
-  function runModalHtml(run) {
-    const errors = Array.isArray(run.errors) ? run.errors : [];
-    return `<div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="modal-title">
-      ${modalHeader(`TASK #${run.id}`, run.library_name || "生成任务", `${modeLabel(run)} · ${triggerLabel(run.trigger)}`)}
-      <div class="modal-body">
-        <div class="detail-top">
-          ${statusBadge(run.status)}
-          <span class="badge ${run.dry_run ? "badge-muted" : "badge-accent"}">${modeLabel(run)}</span>
-          <span class="badge badge-muted">${triggerLabel(run.trigger)}</span>
-          ${run.conflicts ? `<span class="badge badge-warning">重名跳过 ${run.conflicts}</span>` : ""}
-        </div>
-        <div class="detail-grid">
-          <div class="detail-stat"><span>${run.mode?.startsWith("sync_") ? "处理事件" : "扫描媒体"}</span><strong>${run.total ?? 0}</strong></div>
-          <div class="detail-stat"><span>新增</span><strong class="mint">${run.created ?? 0}</strong></div>
-          <div class="detail-stat"><span>更新</span><strong>${run.updated ?? 0}</strong></div>
-          <div class="detail-stat"><span>跳过</span><strong>${run.skipped ?? 0}</strong></div>
-          <div class="detail-stat"><span>删除</span><strong>${run.deleted ?? 0}</strong></div>
-          <div class="detail-stat"><span>失败</span><strong class="${run.failed ? "danger" : ""}">${run.failed ?? 0}</strong></div>
-          <div class="detail-stat"><span>重名跳过</span><strong>${run.conflicts ?? 0}</strong></div>
-        </div>
-        <div class="detail-meta">
-          <div><span>开始时间</span><strong>${esc(formatDateTime(run.started_at, true))}</strong></div>
-          <div><span>结束时间</span><strong>${esc(formatDateTime(run.finished_at, true))}</strong></div>
-          <div><span>耗时</span><strong>${esc(durationLabel(run))}</strong></div>
-          <div><span>触发方式</span><strong>${esc(triggerLabel(run.trigger))}</strong></div>
-        </div>
-        <div class="detail-message">${esc(runSummary(run))}</div>
-        ${
-          errors.length
-            ? `<div class="issues"><h4>提示与错误（${errors.length}）</h4><ul class="issue-list">${errors
-                .map((item) => `<li>${esc(item)}</li>`)
-                .join("")}</ul></div>`
-            : ""
-        }
-      </div>
-      <div class="modal-footer">
-        <button class="btn btn-secondary" type="button" data-action="close-modal" data-autofocus>关闭</button>
-      </div>
-    </div>`;
-  }
-
   // ------------------------------------------------------------------ auth views
 
   function authShowcaseHtml() {
@@ -888,7 +845,6 @@
       ["organizer", "folder", "媒体整理"],
       ["sync", "refresh", "媒体同步"],
       ["p115", "user", "账号登陆"],
-      ["runs", "pulse", "任务记录"],
       ["notifications", "bell", "消息通知"],
       ["settings", "sliders", "设置"],
     ];
@@ -966,7 +922,6 @@
     if (state.view === "libraries") return librariesViewHtml();
     if (state.view === "sync") return syncViewHtml();
     if (state.view === "p115") return p115ViewHtml();
-    if (state.view === "runs") return runsViewHtml();
     if (state.view === "organizer") return organizerViewHtml();
     if (state.view === "notifications") return notificationsViewHtml();
     if (state.view === "settings") return settingsViewHtml();
@@ -1015,22 +970,11 @@
     return "晚上好";
   }
 
-  function recentRunHtml(run) {
-    return `<div class="mini-run">
-      <span class="mini-run-icon ${runTone(run.status)}">${runStateIcon(run.status, 16)}</span>
-      <div class="mini-main">
-        <div class="mini-title"><strong>${esc(run.library_name || "已删除的媒体库")}</strong><span class="badge badge-${statusMeta(run.status).tone}">${statusMeta(run.status).label}</span></div>
-        <div class="mini-sub">${esc(runSummary(run))} · ${esc(relativeTime(run.started_at) || formatDateTime(run.started_at))}</div>
-      </div>
-    </div>`;
-  }
-
   function dashboardViewHtml() {
     const data = state.dashboard;
     if (!data) return loadingPanelHtml("正在整理概览…");
     const stats = data.stats || {};
     const libraries = data.libraries || [];
-    const runs = data.runs || [];
     const libraryList = libraries.length
       ? `<div class="mini-list">${libraries
           .map(
@@ -1051,22 +995,13 @@
           compact: true,
           actions: `<button class="btn btn-primary btn-sm" type="button" data-action="new-library">${icon("plus", 15)}新建媒体库</button>`,
         });
-    const runList = runs.length
-      ? `<div class="mini-runs">${runs.map(recentRunHtml).join("")}</div>`
-      : emptyStateHtml({
-          iconName: "pulse",
-          title: "还没有任务记录",
-        text: "生成媒体库后，结果会显示在这里。",
-          compact: true,
-        });
     return `<section class="hero panel">
         <div class="hero-copy">
           <span class="eyebrow">${esc(greetingLabel())}，${esc(state.user?.username || "管理员")}</span>
           <h2>把云端媒体，变成<span>可播放的 STRM 影栈。</span></h2>
-          <p>使用已登录的 115 账号扫描网盘目录，播放时经 6086 网关实时换取下载链接。每一次生成都会留下记录。</p>
+          <p>使用已登录的 115 账号扫描网盘目录，播放时经 6086 网关实时换取下载链接。</p>
           <div class="hero-actions">
             <button class="btn btn-primary" type="button" data-action="new-library">${icon("plus", 17)}新建媒体库</button>
-            <a class="btn btn-secondary" href="#/runs">查看任务记录 ${icon("arrowRight", 16)}</a>
           </div>
         </div>
         <div class="hero-art" aria-hidden="true">
@@ -1082,20 +1017,13 @@
         ${statCardHtml("gold", "pulse", stats.runs ?? 0, "累计任务", "最多保留 500 条")}
         ${statCardHtml("blue", "sparkles", stats.running ?? 0, "正在运行", stats.running ? "后台处理中" : "引擎空闲")}
       </div>
-      <div class="dash-grid">
+      <div class="dash-grid single">
         <section class="panel">
           <div class="panel-head">
             <div><h3>媒体库</h3><p>最近添加的媒体库与生成状态</p></div>
             <a class="text-link" href="#/libraries">全部媒体库 ${icon("arrowRight", 13)}</a>
           </div>
           <div class="panel-body">${libraryList}</div>
-        </section>
-        <section class="panel">
-          <div class="panel-head">
-          <div><h3>最近任务</h3><p>媒体库生成任务的执行结果</p></div>
-            <a class="text-link" href="#/runs">查看全部 ${icon("arrowRight", 13)}</a>
-          </div>
-          <div class="panel-body">${runList}</div>
         </section>
       </div>`;
   }
@@ -2078,40 +2006,6 @@
 
   // ------------------------------------------------------------------ runs
 
-  function runRowHtml(run) {
-    return `<div class="run-row">
-      <div class="run-name">
-        <span class="run-state-icon ${runTone(run.status)}">${runStateIcon(run.status, 16)}</span>
-        <div><strong title="${esc(run.library_name)}">${esc(run.library_name || "已删除的媒体库")}</strong><small>#${run.id} · ${esc(triggerLabel(run.trigger))}</small></div>
-      </div>
-      <div>${statusBadge(run.status)}</div>
-      <div class="run-time"><span>${esc(formatShort(run.started_at))}</span><small>${esc(durationLabel(run))}</small></div>
-      <div class="run-result" title="${esc(runSummary(run))}">${esc(runSummary(run))}</div>
-      <div><span class="badge ${run.dry_run ? "badge-muted" : "badge-accent"}">${esc(modeBadgeLabel(run))}</span></div>
-      <div class="run-action"><button class="btn btn-ghost btn-sm" type="button" data-action="view-run" data-id="${run.id}">详情 ${icon("chevronRight", 13)}</button></div>
-    </div>`;
-  }
-
-  function runsViewHtml() {
-    if (!state.runs.length) {
-      return `<section class="panel">${emptyStateHtml({
-        iconName: "pulse",
-        title: "还没有任务记录",
-        text: "前往媒体库点击「立即生成」，执行结果会出现在这里。",
-        actions: `<a class="btn btn-primary" href="#/libraries">${icon("film", 16)}前往媒体库</a>`,
-      })}</section>`;
-    }
-    return `<div class="section-toolbar">
-        <span class="section-count">最近 ${state.runs.length} 条任务记录 · 自动生成与手动触发都会保留在这里</span>
-      </div>
-      <section class="panel run-panel">
-        <div class="run-table">
-          <div class="run-head"><span>媒体库</span><span>状态</span><span>时间</span><span>生成结果</span><span>方式</span><span></span></div>
-          ${state.runs.map(runRowHtml).join("")}
-        </div>
-      </section>`;
-  }
-
   // ------------------------------------------------------------------ settings
 
   function pathItemHtml(iconName, label, path, badge) {
@@ -2258,6 +2152,7 @@
           </div>
           <div class="form-error" id="metatube-form-error" role="alert" hidden></div>
           <div class="form-actions">
+            <button class="btn btn-secondary" type="button" data-action="test-metatube">${icon("pulse", 16)}测试连接</button>
             <button class="btn btn-primary" type="submit">${icon("save", 16)}保存 MetaTube 设置</button>
           </div>
         </form>
@@ -3753,10 +3648,6 @@ adult:
           if (error.status === 401) throw error;
         }
       }
-    } else if (view === "runs") {
-      const data = await api("/api/runs?limit=100");
-      state.runs = data.runs || [];
-      data.runs.filter((run) => run.status === "running").forEach((run) => watchRun(run.id));
     } else if (view === "settings") {
       const settingsData = await api("/api/settings");
       setSettings(settingsData.settings);
@@ -4126,15 +4017,6 @@ adult:
     }
   }
 
-  async function openRunDetail(runId) {
-    try {
-      const payload = await api(`/api/runs/${runId}`);
-      openModal({ type: "run", run: payload.run });
-    } catch (error) {
-      if (error.status !== 401) showToast(error.message, "error");
-    }
-  }
-
   // ------------------------------------------------------------------ actions: settings
 
   async function submitPassword(form) {
@@ -4218,6 +4100,29 @@ adult:
       "metatube-form-error",
       "MetaTube 设置已保存"
     );
+  }
+
+  async function testMetatubeSettings(button) {
+    const form = document.getElementById("metatube-form");
+    if (!form) return;
+    const metatube_server = form.elements.metatube_server.value.trim();
+    const metatube_token = form.elements.metatube_token.value.trim();
+    if (!metatube_server) {
+      showToast("请先填写 MetaTube 服务地址", "warning");
+      return;
+    }
+    if (button) setButtonBusy(button, true, "测试中…");
+    try {
+      const result = await api("/api/settings/metatube/test", {
+        method: "POST",
+        body: { metatube_server, metatube_token },
+      });
+      showToast(result.message || "MetaTube 连接成功", "success");
+    } catch (error) {
+      if (error.status !== 401) showToast(error.message, "error");
+    } finally {
+      if (button && document.body.contains(button)) setButtonBusy(button, false);
+    }
   }
 
   async function submitProxy(form) {
@@ -4993,9 +4898,6 @@ adult:
       case "run-library":
         await startLibraryRun(Number(actionEl.dataset.id), actionEl.dataset.dry === "true", actionEl);
         break;
-      case "view-run":
-        await openRunDetail(Number(actionEl.dataset.id));
-        break;
       case "confirm-accept":
         await acceptConfirm(actionEl);
         break;
@@ -5042,6 +4944,9 @@ adult:
         break;
       case "test-tmdb":
         await testTmdbSettings(actionEl);
+        break;
+      case "test-metatube":
+        await testMetatubeSettings(actionEl);
         break;
       case "test-proxy":
         await testProxySettings(actionEl);
@@ -5357,7 +5262,7 @@ adult:
   window.addEventListener("hashchange", () => {
     if (!state.user) return;
     const raw = location.hash;
-    if (raw && !/^#\/(dashboard|libraries|organizer|sync|p115|runs|notifications|settings|logs)$/.test(raw)) {
+    if (raw && !/^#\/(dashboard|libraries|organizer|sync|p115|notifications|settings|logs)$/.test(raw)) {
       history.replaceState(null, "", "#/dashboard");
     }
     const next = viewFromHash();

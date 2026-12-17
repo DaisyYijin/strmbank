@@ -216,7 +216,6 @@ p {
   height: 100%;
   border-radius: inherit;
   background: linear-gradient(90deg, var(--accent), var(--gold));
-  animation: bootSlide 1.25s ease-in-out infinite;
 }
 
 .boot-screen p {
@@ -349,7 +348,6 @@ p {
   background: transparent;
   border: 1px solid transparent;
   border-radius: 11px;
-  transition: transform 0.15s ease, background 0.18s ease, border-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease, filter 0.18s ease;
 }
 
 .btn:hover {
@@ -464,7 +462,6 @@ p {
   border: 2px solid currentColor;
   border-right-color: transparent;
   border-radius: 50%;
-  animation: spin 0.7s linear infinite;
 }
 
 .spinner-xs {
@@ -481,7 +478,6 @@ p {
   font-size: 12.5px;
   font-weight: 600;
   white-space: nowrap;
-  transition: color 0.15s ease;
 }
 
 .text-link:hover {
@@ -787,7 +783,6 @@ select {
   border: 1px solid var(--line-strong);
   border-radius: 10px;
   outline: none;
-  transition: border-color 0.18s ease, box-shadow 0.18s ease, background 0.18s ease;
 }
 
 input[type="text"],
@@ -859,7 +854,6 @@ select:disabled {
   background: transparent;
   border: 0;
   border-radius: 8px;
-  transition: color 0.15s ease, background 0.15s ease;
 }
 
 .input-affix:hover {
@@ -979,7 +973,6 @@ code.inline {
   background: #0d0f14;
   border: 1px solid var(--line-strong);
   border-radius: 12px;
-  transition: border-color 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
 }
 
 .mode-option:hover .mode-card {
@@ -1079,7 +1072,6 @@ code.inline {
   background: #2a2e38;
   border: 1px solid var(--line-strong);
   border-radius: 999px;
-  transition: background 0.2s ease, border-color 0.2s ease;
 }
 
 .switch::after {
@@ -1091,7 +1083,6 @@ code.inline {
   content: "";
   background: #b8bac4;
   border-radius: 50%;
-  transition: transform 0.2s ease, background 0.2s ease;
 }
 
 .toggle-row input:checked + .switch {
@@ -1228,7 +1219,6 @@ code.inline {
   font-weight: 550;
   border: 1px solid transparent;
   border-radius: 11px;
-  transition: color 0.16s ease, background 0.16s ease, border-color 0.16s ease;
 }
 
 .nav-item:hover {
@@ -1409,7 +1399,6 @@ code.inline {
 }
 
 .view > * {
-  animation: riseIn 0.42s cubic-bezier(0.2, 0.7, 0.2, 1) both;
 }
 
 .view > *:nth-child(2) {
@@ -1628,6 +1617,10 @@ code.inline {
   grid-template-columns: minmax(0, 1.04fr) minmax(0, 0.96fr);
   gap: 18px;
   align-items: start;
+}
+
+.dash-grid.single {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .panel-head {
@@ -1902,7 +1895,6 @@ code.inline {
   gap: 14px;
   min-width: 0;
   padding: 20px;
-  transition: border-color 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
 }
 
 .library-card:hover {
@@ -2132,7 +2124,6 @@ code.inline {
   padding-top: 15px;
   padding-bottom: 15px;
   border-bottom: 1px solid var(--line);
-  transition: background 0.15s ease;
 }
 
 .run-row:hover {
@@ -3204,14 +3195,12 @@ code.inline {
   background: rgba(3, 4, 7, 0.74);
   backdrop-filter: blur(7px);
   -webkit-backdrop-filter: blur(7px);
-  animation: fadeIn 0.18s ease both;
 }
 
 .modal-backdrop.dir-browser-backdrop {
   background: rgba(3, 4, 7, 0.84);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
-  animation: none;
 }
 
 .modal {
@@ -3226,11 +3215,9 @@ code.inline {
   border: 1px solid var(--line-strong);
   border-radius: 22px;
   box-shadow: 0 32px 100px rgba(0, 0, 0, 0.62);
-  animation: modalIn 0.24s cubic-bezier(0.2, 0.75, 0.2, 1) both;
 }
 
 .modal.dir-browser-modal {
-  animation: none;
 }
 
 .modal-sm {
@@ -3281,7 +3268,6 @@ code.inline {
   background: transparent;
   border: 0;
   border-radius: 9px;
-  transition: color 0.15s ease, background 0.15s ease;
 }
 
 .modal-close:hover {
@@ -3487,11 +3473,9 @@ code.inline {
   border: 1px solid var(--line-strong);
   border-radius: 13px;
   box-shadow: 0 18px 46px rgba(0, 0, 0, 0.48);
-  animation: toastIn 0.25s cubic-bezier(0.2, 0.75, 0.2, 1) both;
 }
 
 .toast.is-leaving {
-  animation: toastOut 0.2s ease forwards;
 }
 
 .toast-icon {
@@ -3525,70 +3509,6 @@ code.inline {
 }
 
 /* ---------- Animations ---------- */
-
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@keyframes bootSlide {
-  0% {
-    transform: translateX(-120%);
-  }
-  100% {
-    transform: translateX(340%);
-  }
-}
-
-@keyframes riseIn {
-  from {
-    opacity: 0;
-    transform: translateY(9px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes fadeIn {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-@keyframes modalIn {
-  from {
-    opacity: 0;
-    transform: translateY(12px) scale(0.985);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-@keyframes toastIn {
-  from {
-    opacity: 0;
-    transform: translateY(-8px) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-@keyframes toastOut {
-  to {
-    opacity: 0;
-    transform: translateY(-4px) scale(0.98);
-  }
-}
 
 /* ---------- Responsive ---------- */
 
@@ -4021,17 +3941,6 @@ code.inline {
 
   .detail-meta {
     grid-template-columns: 1fr;
-  }
-}
-
-@keyframes modalInMobile {
-  from {
-    opacity: 0;
-    transform: translateY(24px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
   }
 }
 
@@ -4561,7 +4470,6 @@ html[data-theme="light"] .toast {
   border: 1px solid var(--line);
   border-radius: 14px;
   cursor: pointer;
-  transition: background 0.18s ease, border-color 0.18s ease, transform 0.18s ease;
 }
 
 .sync-tab:hover {
@@ -5034,7 +4942,6 @@ html[data-theme="light"] .cron-builder-row input[type="time"] {
   background: #0d0f14;
   border: 1px solid var(--line-strong);
   border-radius: 10px;
-  transition: border-color 0.18s ease, box-shadow 0.18s ease;
 }
 
 .tag-editor:focus-within {
@@ -5182,7 +5089,6 @@ html[data-theme="light"] .tag-chip {
   border: 1px solid var(--line);
   border-radius: 10px;
   cursor: pointer;
-  transition: background 0.16s ease, border-color 0.16s ease;
   content-visibility: auto;
   contain-intrinsic-size: 42px;
 }

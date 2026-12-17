@@ -510,6 +510,8 @@ class WebHandler(BaseHTTPRequestHandler):
             return allow({"POST": WebHandler._api_admin_credentials})
         if path == "/api/settings/tmdb/test":
             return allow({"POST": WebHandler._api_tmdb_test})
+        if path == "/api/settings/metatube/test":
+            return allow({"POST": WebHandler._api_metatube_test})
         if path == "/api/settings/proxy/test":
             return allow({"POST": WebHandler._api_proxy_test})
         if path == "/api/settings/emby/test":
@@ -795,6 +797,10 @@ class WebHandler(BaseHTTPRequestHandler):
     def _api_tmdb_test(self, service, session, token, method, path, query) -> None:
         payload = self._read_json()
         self._send_json(200, service.test_tmdb_connection(payload))
+
+    def _api_metatube_test(self, service, session, token, method, path, query) -> None:
+        payload = self._read_json()
+        self._send_json(200, service.test_metatube_connection(payload))
 
     def _api_proxy_test(self, service, session, token, method, path, query) -> None:
         payload = self._read_json()
