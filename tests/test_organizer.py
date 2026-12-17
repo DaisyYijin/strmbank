@@ -1603,7 +1603,7 @@ class P115OrganizerTests(unittest.TestCase):
         self.assertEqual(backend.files["4"]["path"], "/redundant/S01E01.mkv")
         self.assertEqual(backend.files["5"]["path"], "/redundant/广告.url")
 
-    def test_cloud_sha1_duplicate_uses_sync_records(self) -> None:
+    def test_cloud_sha1_duplicate_uses_current_library(self) -> None:
         backend = FakeP115OrganizerBackend(
             ["/waiting", "/library", "/existing", "/redundant"],
             [
@@ -1614,12 +1614,20 @@ class P115OrganizerTests(unittest.TestCase):
                     "pickcode": "newpick",
                     "size": 100,
                     "sha1": "ABCDEF123456",
-                }
+                },
+                {
+                    "id": "2",
+                    "name": "已有电影 (2024) 1080p.mkv",
+                    "path": "/library/电影/未分类/已有电影 (2024)/已有电影 (2024) 1080p.mkv",
+                    "pickcode": "libpick",
+                    "size": 100,
+                    "sha1": "abcdef123456",
+                },
             ],
         )
         config = organizer.load_organizer_config(None)
         apply_legacy_movie_rename(config)
-        config["category"]["yaml"] = "movie:\n  未分类:\n"
+        config["category"]["yaml"] = "movie:\n  未分类:\ntv:\n  未分类:\n"
         config["directories"].update(
             {
                 "storage": "p115",
@@ -1636,7 +1644,6 @@ class P115OrganizerTests(unittest.TestCase):
             library_root="/library",
             dry_run=False,
             backend=backend,
-            synced_sha1={"abcdef123456"},
         )
         self.assertEqual(result["existing_sha1"], 1)
         self.assertEqual(result["moved"], 0)
@@ -1646,6 +1653,50 @@ class P115OrganizerTests(unittest.TestCase):
             "/existing/完全不认识的广告名.mkv",
         )
         self.assertEqual(result["items"][0]["action"], "existing")
+
+    def test_cloud_stale_sync_record_does_not_block_organizing(self) -> None:
+        backend = FakeP115OrganizerBackend(
+            ["/waiting", "/library", "/existing", "/redundant"],
+            [
+                {
+                    "id": "1",
+                    "name": "新电影.2024.1080p.BluRay.mkv",
+                    "path": "/waiting/新电影.2024.1080p.BluRay.mkv",
+                    "pickcode": "newpick",
+                    "size": 100,
+                    "sha1": "abcdef123456",
+                },
+            ],
+        )
+        config = organizer.load_organizer_config(None)
+        apply_legacy_movie_rename(config)
+        config["category"]["yaml"] = "movie:\n  未分类:\ntv:\n  未分类:\n"
+        config["directories"].update(
+            {
+                "storage": "p115",
+                "source_dirs": ["/waiting"],
+                "existing_dir": "/existing",
+                "redundant_dir": "/redundant",
+                "strm_enabled": False,
+            }
+        )
+        result = organizer.run_p115_organizer(
+            config,
+            settings={"tmdb_api_key": ""},
+            cookies="fake-cookie",
+            library_root="/library",
+            dry_run=False,
+            backend=backend,
+        )
+        # 媒体库当前没有这个 SHA1 的文件（同步记录里即使有旧记录也不算数）
+        self.assertEqual(result["existing_sha1"], 0)
+        self.assertEqual(result["moved"], 1)
+        self.assertEqual(result["failed"], 0)
+        self.assertTrue(
+            backend.files["1"]["path"].startswith(
+                "/library/电影/未分类/新电影.2024/"
+            )
+        )
 
     def test_cloud_tv_sync_record_duplicate_moves_to_existing(self) -> None:
         backend = FakeP115OrganizerBackend(
@@ -1657,7 +1708,14 @@ class P115OrganizerTests(unittest.TestCase):
                     "path": "/waiting/某剧.S01E01.1080p.WEB-DL.mkv",
                     "pickcode": "newep",
                     "size": 100,
-                }
+                },
+                {
+                    "id": "2",
+                    "name": "某剧.S01E01.1080p.WEB-DL.mkv",
+                    "path": "/library/电视剧/未分类/某剧/Season 1/某剧.S01E01.1080p.WEB-DL.mkv",
+                    "pickcode": "libep",
+                    "size": 100,
+                },
             ],
         )
         config = organizer.load_organizer_config(None)

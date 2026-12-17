@@ -2158,19 +2158,10 @@ class AppService:
                         sync_row = conn.execute(
                             "SELECT source_path FROM media_sync_config WHERE id = 1"
                         ).fetchone()
-                        sha_rows = conn.execute(
-                            "SELECT sha1 FROM media_sync_entries "
-                            "WHERE kind = 'video' AND sha1 <> ''"
-                        ).fetchall()
                         output_rows = conn.execute(
                             "SELECT output_rel FROM media_sync_entries "
                             "WHERE kind = 'video'"
                         ).fetchall()
-                    synced_sha1 = {
-                        str(row["sha1"]).strip().lower()
-                        for row in sha_rows
-                        if str(row["sha1"]).strip()
-                    }
                     synced_output_rels = {
                         str(row["output_rel"]) for row in output_rows
                         if str(row["output_rel"]).strip()
@@ -2183,7 +2174,6 @@ class AppService:
                         library_root=library_root,
                         dry_run=bool(dry_run),
                         proxy=str(settings.get("project_proxy") or ""),
-                        synced_sha1=synced_sha1,
                         synced_output_rels=synced_output_rels,
                     )
                 else:

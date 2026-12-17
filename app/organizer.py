@@ -2945,7 +2945,7 @@ class P115OrganizerBackend:
                         "pickcode": str(
                             attr.get("pickcode") or attr.get("pick_code") or ""
                         ),
-                        "sha1": str(attr.get("sha1") or ""),
+                        "sha1": str(attr.get("sha1") or attr.get("sha") or ""),
                     }
                 )
         except OrganizerError:
@@ -3149,7 +3149,6 @@ def run_p115_organizer(
     dry_run: bool = True,
     proxy: str = "",
     backend: P115OrganizerBackend | None = None,
-    synced_sha1: set[str] | None = None,
     synced_output_rels: set[str] | None = None,
 ) -> dict:
     """Organize files in 115 cloud directories and place duplicates into existing_dir."""
@@ -3216,23 +3215,29 @@ def run_p115_organizer(
         library_by_identity.setdefault(identity, []).append(entry)
     existing_used = {entry["rel_path"] for entry in existing_entries}
     redundant_used = {entry["rel_path"] for entry in redundant_entries}
-    known_sha1 = {
-        str(value).strip().lower()
-        for value in (synced_sha1 or set())
-        if str(value).strip()
-    }
+    # 只信任当前媒体库里真实存在的文件：同步记录可能是历史遗留
+    # （文件已被移走/删除），不能作为“已存在”的依据，否则会把等待整理的文件
+    # 误判为 SHA1 重复而移入存在目录，媒体库里反而一直是空的。
+    known_sha1: set[str] = set()
     for entry in library_entries:
-        value = str(entry.get("sha1") or "").strip().lower()
+        value = str(entry.get("sha1") or entry.get("sha") or "").strip().lower()
         if value:
             known_sha1.add(value)
     synced_tv_identities: set[tuple] = set()
+    actual_tv_identities = {
+        identity
+        for identity in library_by_identity
+        if identity and identity[0] == "tv"
+    }
     for rel in synced_output_rels or set():
         name = PurePosixPath(str(rel)).name
         if PurePosixPath(name).suffix.lower() not in extensions:
             continue
         synced_parsed = parse_media_filename(name)
         if synced_parsed.get("media_type") == "tv":
-            synced_tv_identities.add(_media_identity(synced_parsed))
+            identity = _media_identity(synced_parsed)
+            if identity in actual_tv_identities:
+                synced_tv_identities.add(identity)
     category_config = config.get("category") or {}
     category_yaml_text = str(category_config.get("yaml") or "").strip()
     category_yaml_rules = (
@@ -3417,7 +3422,7 @@ def run_p115_organizer(
                         dest,
                         "existing",
                         {"title": entry.get("name") or "", "original_name": entry.get("name") or ""},
-                        "SHA1 已存在于同步记录或媒体库",
+                        "SHA1 已存在于媒体库现有文件",
                     )
                     continue
                 if _cloud_junk(entry):
