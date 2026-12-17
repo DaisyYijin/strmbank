@@ -6145,3 +6145,6 @@ html[data-theme="light"] .tag-chip {
 @media (max-width: 980px) {
   .yaml-workbench .yaml-analysis { max-height: none; overflow-y: visible; padding-right: 0; }
 }
+/* shared YAML label above both columns */
+.yaml-main-label { display: block; margin: 0 0 8px; color: var(--text); font-size: 13px; font-weight: 650; line-height: 1.5; }
+.yaml-workbench { margin-top: 0; }

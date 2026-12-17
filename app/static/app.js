@@ -3058,23 +3058,13 @@ const yamlAnalysisTimers = {};
       title = "洗版策略 YAML 说明";
       subtitle = "策略匹配、优先级规则与示例";
       body = `<div class="rule-doc">
-                  <section><h3>结构与匹配顺序</h3><ul>
-                    <li>顶层可以写多个带名字的策略，也支持按顺序排列的列表；系统从上到下匹配真实存在的视频版本。</li>
-                    <li><code>media_type</code> 可选 <code>movie</code>、<code>tv</code>、<code>adult</code>（小姐姐）；省略表示适用全部类型。</li>
-                    <li><code>category</code> 可选一个或多个二级分类名，用英文逗号分隔，例如 <code>华语电影,动画电影</code>。</li>
-                    <li>建议最后保留一条不限定 <code>media_type</code> 和 <code>category</code> 的兜底策略，例如 <code>mode: max_size</code>。</li>
-                    <li>没有写 <code>mode</code> 时默认按 <code>replace</code> 处理；同优先级默认保留旧版。</li>
-                  </ul></section>
-                  <section><h3>mode 模式</h3><ul>
-                    <li><code>replace</code>：设置 <code>priority_level</code> 时按优先级替换；没有设置时使用内置画质评分。</li>
-                    <li><code>max_size</code>：先比较优先级，优先级相同保留体积更大的版本。</li>
-                    <li><code>min_size</code>：先比较优先级，优先级相同保留体积更小的版本。</li>
-                    <li><code>coexist</code>：多个版本并存，新旧视频都保留在媒体库。</li>
-                    <li><code>skip</code>：媒体库已有同片或同集时，新版本直接进入落选目录。</li>
-                    <li><code>better</code>：兼容旧配置，使用内置清晰度、片源、编码和体积评分。</li>
-                    <li><code>always</code>：兼容旧配置，新版总是替换旧版。</li>
-                  </ul></section>
-                  <section><h3>priority_level 优先级</h3><pre><code>电影洗版:
+<section><h3>一、YAML 结构与选择顺序</h3><ul>
+<li>顶层可以写多个命名策略的映射，也可以写策略列表（列表项可带 <code>name</code>）。</li>
+<li>每条策略先按 <code>media_type</code> 和 <code>category</code> 过滤，只有适配当前影视的策略才参与匹配。</li>
+<li>优先选择 <code>priority_level</code> 能匹配当前视频的策略；其次选择没有 <code>priority_level</code> 的兜底策略；都没有时按策略顺序回退。</li>
+<li>策略从前到后排列；建议最后保留一条不限定 <code>media_type</code> 和 <code>category</code> 的兜底策略。</li>
+<li><code>mode</code> 未填写时默认为 <code>replace</code>；<code>replace</code> 有 <code>priority_level</code> 时按优先级，没有时使用内置画质评分。</li>
+</ul><pre><code>电影洗版:
   mode: replace
   media_type: movie
   scope: all
@@ -3083,129 +3073,108 @@ const yamlAnalysisTimers = {};
       resource_effect: "!DV"
     - resource_pix: "2160p,4k"
       resource_type: "BluRay"
-      resource_effect: "!DV"
-    - resource_pix: "1080p"
-  old_version_target: existing</code></pre>
-                  <ul>
-                    <li>越靠前的优先级越高；第一条匹配成功的优先级决定结果。</li>
-                    <li>同一行中的多个字段是 AND，全部满足才算命中；同一字段的多个值是 OR；<code>!</code> 表示排除该值。</li>
-                    <li>可用所有重命名变量，常见的有 <code>resource_pix</code>、<code>resource_type</code>、<code>resource_effect</code>、<code>resource_team</code>、<code>video_encode</code>、<code>audio_encode</code>、<code>fps</code>、<code>year</code>、<code>title</code>、<code>size</code>。</li>
-                    <li>示例中《Wiki 且没有 DV》优先级最高；其次是 4K/1080p 的 BluRay 且没有 DV；再次是普通 1080p。</li>
-                  </ul></section>
-                  <section><h3>scope、偏好与落选目录</h3><ul>
-                    <li><code>scope: all</code>：同片或同集的所有版本一起比较，这是默认值。</li>
-                    <li><code>scope: group</code>：按分辨率档位分组洗版，例如 2160p 和 1080p 各自保留一个最优版本，互不替换。</li>
-                    <li><code>prefer.max_pix</code>：<code>max</code> 表示分辨率越高越好，<code>1080p</code> 表示最高优先到 1080p。</li>
-                    <li><code>prefer.dv</code>：<code>prefer</code> 优先杜比视界，<code>any</code> 不限制，<code>avoid</code> 避开杜比视界。</li>
-                    <li><code>prefer.size</code>：同分时的体积偏好，<code>small</code> 优先小体积，<code>large</code> 优先大体积，<code>any</code> 不限制。</li>
-                    <li><code>old_version_target</code>：被替换或跳过的版本进入 <code>existing</code>（存在目录）或 <code>redundant</code>（冗余目录）。</li>
-                  </ul></section>
-                  <section><h3>小姐姐洗版</h3><ul>
-                    <li>默认内置 <code>media_type: adult</code> 的策略，按番号判断是否为同一部作品。</li>
-                    <li>可继续给小姐姐策略添加 <code>priority_level</code> 和 <code>scope: group</code>。</li>
-                    <li>小姐姐的片商、女优、标题和清晰度等信息来自 MetaTube，因此可用这些变量设置更细的优先级。</li>
-                  </ul></section>
-                </div>
-                  <section><h3>字段字典</h3>
-                    <div class="rule-token-table">
-                      <div><code>mode</code><span>洗版方式；省略默认 replace</span><em>replace / max_size / min_size / coexist / skip / better / always</em></div>
-                      <div><code>media_type</code><span>适用媒体类型；省略表示全部</span><em>movie / tv / adult</em></div>
-                      <div><code>category</code><span>适用二级分类，可写多个，逗号 OR</span><em>华语电影,动画电影</em></div>
-                      <div><code>scope</code><span>比较范围；默认 all</span><em>all / group</em></div>
-                      <div><code>priority_level</code><span>优先级列表，从上到下匹配；每行多字段 AND，多值 OR，! 排除</span><em>resource_team / resource_pix / resource_type</em></div>
-                      <div><code>prefer.max_pix</code><span>分辨率偏好</span><em>max / 1080p</em></div>
-                      <div><code>prefer.dv</code><span>杜比视界偏好</span><em>prefer / any / avoid</em></div>
-                      <div><code>prefer.size</code><span>同优先级时的体积偏好</span><em>small / large / any</em></div>
-                      <div><code>old_version_target</code><span>被替换或跳过的版本去向；默认 existing</span><em>existing / redundant</em></div>
-                    </div>
-                  </section>
-                  <section><h3>priority_level 可用变量字典</h3>
-                    <p><code>title</code> 片名、<code>first_letter</code> 首字母、<code>year</code> 年份、<code>season</code> 季号、<code>episode</code> 集号、<code>tmdb_id</code> TMDB 编号、<code>resource_pix</code> 分辨率、<code>resource_type</code> 片源类型、<code>resource_effect</code> 画质效果、<code>resource_team</code> 制作组、<code>resource_source</code> 片源、<code>resource_version</code> 版本、<code>resource_tags</code> 资源标签、<code>video_encode</code> 视频编码、<code>audio_encode</code> 音频编码、<code>video_profile</code> 视频规格、<code>fps</code> 帧率、<code>size</code> 文件大小、<code>category</code> 分类、<code>code</code> 番号、<code>studio</code> 番号前缀、<code>actress</code> 女优、<code>number</code> 番号数字、<code>title_keywords</code> 标题关键词、<code>adult_censored</code> 有码/无码、<code>meta_provider</code> MetaTube 来源、<code>meta_id</code> MetaTube 编号。</p>
-                    <p>变量名必须来自重命名变量；填写不存在或为空的变量时规则体检会标出错误。字段值可写单个值、逗号分隔的多值或 <code>!</code> 排除值。</p>
-                  </section>
-                  <section><h3>模式和优先级速查</h3>
-                    <ul>
-                      <li><code>replace</code> + <code>priority_level</code>：从上到下找到第一个命中的优先级，新版本优先级更高就替换；相同则按 <code>prefer.size</code> 处理。</li>
-                      <li><code>replace</code> 无 <code>priority_level</code>：改用内置画质评分（分辨率、片源、编码、特效、体积）；<code>better</code> 是旧版别名。</li>
-                      <li><code>max_size</code> / <code>min_size</code>：先比优先级，再按体积大小决定保留哪一版。</li>
-                      <li><code>coexist</code>：不做替换，多版本都保留；<code>skip</code>：新版本直接进入落选目录。</li>
-                      <li><code>scope: group</code>：按分辨率分档，每档分别比较；适用于希望同时保留 1080p 和 4K 的场景。</li>
-                      <li><code>old_version_target</code>：落选视频移入 <code>existing</code> 存在目录或 <code>redundant</code> 冗余目录。</li>
-                    </ul>
-                  </section>`;
+  old_version_target: existing
+默认洗版:
+  mode: max_size</code></pre></section>
+<section><h3>二、策略字段字典</h3><div class="rule-token-table">
+<div><code>name</code><span>策略名称；仅列表写法需要；映射写法直接使用键名</span><em>电影洗版</em></div>
+<div><code>mode</code><span>洗版方式；省略默认 replace</span><em>replace / max_size / min_size / coexist / skip / better / always</em></div>
+<div><code>media_type</code><span>限定媒体类型；省略或 all 表示全部</span><em>movie / tv / adult / all</em></div>
+<div><code>category</code><span>限定二级分类；可用逗号或列表；匹配完整分类名或任意一级分类片段</span><em>华语电影,动画电影</em></div>
+<div><code>scope</code><span>同片比较范围；默认 all</span><em>all / group</em></div>
+<div><code>priority_level</code><span>优先级列表；从上到下匹配；必须是至少一条非空映射</span><em>resource_pix / resource_team</em></div>
+<div><code>prefer</code><span>偏好设置映射</span><em>max_pix / dv / size</em></div>
+<div><code>old_version_target</code><span>落选版本去向；默认 existing</span><em>existing / redundant</em></div>
+</div><p>未识别的顶层策略字段或 <code>prefer</code> 字段不会生效，规则体检会给出警告；非法 mode、scope、prefer 值会直接标错。</p></section>
+<section><h3>三、mode 模式字典</h3><ul>
+<li><code>replace</code>：有 <code>priority_level</code> 时按优先级替换；没有优先级时使用内置画质评分，是默认模式。</li>
+<li><code>better</code>：旧版兼容，使用内置画质评分；等价于无优先级的 replace。</li>
+<li><code>max_size</code>：先比较优先级；优先级相同保留体积更大的版本。</li>
+<li><code>min_size</code>：先比较优先级；优先级相同保留体积更小的版本。</li>
+<li><code>coexist</code>：多版本共存，新旧版本都保留在媒体库。</li>
+<li><code>skip</code>：只要已有同片/同集，新版直接进入落选目录，不参与替换。</li>
+<li><code>always</code>：旧版兼容，新版总是替换旧版。</li>
+</ul></section>
+<section><h3>四、priority_level 优先级字典</h3><ul>
+<li>优先级列表从上到下，越靠前越高；找到第一条命中的优先级。</li>
+<li>同一行多个字段是 AND；同一字段多个值是 OR；值前 <code>!</code> 表示排除。</li>
+<li>字段名必须是下方 28 个重命名变量之一；条件不能为空，列表不能为空。</li>
+<li>可用变量：<code>title</code> 片名、<code>first_letter</code> 首字母、<code>year</code> 年份、<code>season</code> 季号、<code>season_num</code> 两位季号、<code>episode</code> 集号、<code>season_episode</code> 季集、<code>tmdb_id</code> TMDB 编号、<code>en_title</code> 原始标题、<code>original_name</code> 原始文件名、<code>resolution</code> 分辨率、<code>source</code> 片源、<code>codec</code> 编码、<code>group</code> 发布组、<code>resource_pix</code> 分辨率变量、<code>resource_type</code> 片源类型、<code>resource_effect</code> 画质效果、<code>resource_source</code> 片源、<code>resource_version</code> 版本、<code>resource_team</code> 制作组、<code>video_encode</code> 视频编码、<code>audio_encode</code> 音频编码、<code>fps</code> 帧率、<code>ext</code> 扩展名、<code>code</code> 番号、<code>studio</code> 番号前缀、<code>number</code> 番号数字、<code>actress</code> 女优。</li>
+</ul><p>常用示例：<code>resource_pix: '2160p,4k'</code> 表示 2160p 或 4k；<code>resource_effect: '!DV'</code> 排除杜比视界；<code>resource_team: 'WiKi,CHD'</code> 任一制作组；<code>audio_encode: 'TrueHD,Atmos,DTS-HD'</code> 优先高端音频。</p></section>
+<section><h3>五、prefer 偏好与 value 字典</h3><div class="rule-token-table">
+<div><code>prefer.max_pix</code><span>分辨率偏好；默认 max</span><em>max / 2160p / 4k / 1080p / 1080</em></div>
+<div><code>prefer.dv</code><span>杜比视界偏好；默认 prefer</span><em>prefer / any / avoid</em></div>
+<div><code>prefer.size</code><span>同分或同优先级时的体积偏好；默认 any</span><em>small / large / any</em></div>
+<div><code>old_version_target</code><span>被替换、被挡下或跳过的新版去向；默认 existing</span><em>existing：存在目录 / redundant：冗余目录</em></div>
+</div></section>
+<section><h3>六、scope、比较与落选规则</h3><ul>
+<li><code>scope: all</code>：同片/同集的所有版本一起比较，默认值。</li>
+<li><code>scope: group</code>：按分辨率档位分组比较，2160p、1080p 等各保留一个最优版本。</li>
+<li>同片识别：电影按片名 + 年份，剧集按片名 + 季集，小姐姐按番号。</li>
+<li>旧版兼容字段 <code>prefer_resolution</code>、<code>prefer_dv</code>、<code>tie_size</code> 来自历史配置，新配置推荐使用 <code>prefer</code> 映射。</li>
+<li>小姐姐策略默认按番号判重，并可使用 MetaTube 返回的 <code>actress</code>、<code>studio</code>、<code>number</code>、<code>adult_censored</code> 等信息设置优先级。</li>
+</ul></section>
+</div>`;
     } else {
       title = "二级分类 YAML 说明";
       subtitle = "MoviePilot 风格分类规则";
       body = `<div class="rule-doc">
-                  <section><h3>结构与匹配顺序</h3><ul>
-                    <li>顶层只支持 <code>movie</code>（电影）、<code>tv</code>（剧集）、<code>adult</code>（小姐姐）。</li>
-                    <li>下一层是分类目录名。写 <code>/电影/动画电影</code>、<code>电影/动画电影</code> 或 <code>动画电影</code> 都可以，最终统一到 <code>电影/动画电影</code>。</li>
-                    <li><code>movie</code> 对应媒体库的 <code>电影/分类名</code>，<code>tv</code> 对应 <code>电视剧/分类名</code>，<code>adult</code> 对应 <code>小姐姐/分类名</code>。</li>
-                    <li>同一媒体类型内从上到下依次匹配，命中第一条后停止；把更具体的分类写在前面，通用条件写在后面。</li>
-                    <li>一个条件都没有的分类是兜底分类，应放在该媒体类型最后。</li>
-                  </ul></section>
-                  <section><h3>条件字段</h3><ul>
-                    <li><code>genre_ids</code>：TMDB 类型数字 ID，例如 <code>16</code>（动画）、<code>18</code>（剧情）、<code>28</code>（动作）、<code>35</code>（喜剧）、<code>878</code>（科幻）、<code>99</code>（纪录片）、<code>10764,10767</code>（综艺/脱口秀）。</li>
-                    <li><code>original_language</code>：原始语言代码，例如 <code>zh,cn,bo,za</code>、<code>en</code>、<code>ja</code>、<code>ko</code>；别名 <code>lang</code>、<code>language</code>。</li>
-                    <li><code>origin_country</code>：出品国家或地区代码，例如 <code>CN,HK,TW</code>、<code>JP</code>、<code>US</code>；别名 <code>country</code>、<code>countries</code>。</li>
-                    <li><code>production_countries</code>：制作国家或地区代码。</li>
-                    <li><code>release_year</code>：发行年份，支持单年份、范围、逗号和排除，例如 <code>2020-2024</code>、<code>2026</code>、<code>!1990-1999</code>；别名 <code>year</code>。</li>
-                    <li><code>genres</code>：中文类型名称，例如 <code>动画,科幻</code>；别名 <code>genre</code>。</li>
-                    <li><code>code_prefix</code>：小姐姐番号前缀，例如 <code>FC2</code>、<code>IDPC,SSIS,IPX</code>；别名 <code>code</code>。</li>
-                    <li><code>title_keywords</code>：小姐姐标题或文件名关键词，例如 <code>无码,中文字幕,女优名</code>；别名 <code>keywords</code>。</li>
-                  </ul></section>
-                  <section><h3>逻辑与示例</h3><pre><code>movie:
+<section><h3>一、顶层结构与分类路径</h3><ul>
+<li>顶层只允许 <code>movie</code>（电影）、<code>tv</code>（剧集）、<code>adult</code>（小姐姐）三个映射，不能出现其他顶层键。</li>
+<li>下一层键名是二级分类。可以写 <code>/电影/动画电影</code>、<code>电影/动画电影</code> 或 <code>动画电影</code>，系统会统一归一化为 <code>电影/动画电影</code>。</li>
+<li><code>movie</code> 对应媒体库路径 <code>电影/分类名</code>；<code>tv</code> 对应 <code>电视剧/分类名</code>；<code>adult</code> 对应 <code>小姐姐/分类名</code>。</li>
+<li>同一媒体类型内从上到下匹配，命中第一条后立即停止，后面的规则不再检查。</li>
+<li>一个没有条件的分类是兜底分类；兜底分类应该写在对应媒体类型的最后。</li>
+</ul><pre><code>movie:
   /电影/动画电影:
     genre_ids: '16'
   /电影/华语电影:
     original_language: 'zh,cn,bo,za'
-  /电影/欧美高分电影:
-    origin_country: 'US,GB,FR,DE'
-    release_year: '2020-2026'
-    genre_ids: '!27'
-  /电影/其他电影:
+  /电影/外语电影:
+
+tv:
+  /电视剧/国产剧:
+    origin_country: 'CN,TW,HK'
+  /电视剧/未分类:
 
 adult:
+  /小姐姐/FC2:
+    code_prefix: 'FC2'
   /小姐姐/无码:
-    title_keywords: '无码,無碼,uncensored'
-  /小姐姐/其他小姐姐:</code></pre>
-                  <ul>
-                    <li>动画电影示例只需要类型是 16；华语电影支持多个语言任选其一。</li>
-                    <li>欧美高分电影示例要求地区、年份、排除恐怖三个条件同时满足。</li>
-                    <li>最后一个空条件分类处理前面没有匹配到的文件。</li>
-                  </ul></section>
-                  <section><h3>小姐姐说明</h3><ul>
-                    <li>小姐姐不查询 TMDB；先由文件名提取番号，再通过 MetaTube 确认和补全信息。</li>
-                    <li><code>code_prefix</code> 按番号前缀匹配，<code>title_keywords</code> 按标题关键词包含匹配。</li>
-                    <li>支持逗号 OR 和 <code>!</code> 排除；例如 <code>code_prefix: 'SSIS,!FC2'</code>。</li>
-                    <li>没有匹配到任何分类时进入 <code>小姐姐/未分类</code>；可在最后配置空条件的 <code>/小姐姐/其他小姐姐</code>。</li>
-                  </ul></section>
-                </div>
-                  <section><h3>字段字典</h3>
-                    <div class="rule-token-table">
-                      <div><code>genre_ids</code><span>TMDB 类型 ID，逗号 OR，支持 ! 排除；适合动画、纪录片、综艺等分类</span><em>16,18,28,35,99,878</em></div>
-                      <div><code>original_language</code><span>原始语言代码；别名 lang、language</span><em>zh,cn,bo,za,en,ja,ko</em></div>
-                      <div><code>origin_country</code><span>出品国家或地区；别名 country、countries</span><em>CN,HK,TW,US,JP,KR</em></div>
-                      <div><code>production_countries</code><span>制作国家或地区</span><em>CN,US,JP</em></div>
-                      <div><code>release_year</code><span>发行年份；别名 year；支持单年、范围和多值</span><em>2026,2020-2024,!1990-1999</em></div>
-                      <div><code>genres</code><span>中文类型名称；别名 genre</span><em>动画,科幻,剧情</em></div>
-                      <div><code>code_prefix</code><span>小姐姐番号前缀；别名 code；来自文件名或 MetaTube</span><em>FC2,IDPC,SSIS</em></div>
-                      <div><code>title_keywords</code><span>小姐姐标题关键词；别名 keywords；包含匹配</span><em>无码,中文字幕,女优名</em></div>
-                      <div><code>adult_censored</code><span>MetaTube 识别结果：有码 / 无码；别名 censored、meta_class</span><em>有码,无码</em></div>
-                    </div>
-                    <p>匹配值统一不区分英文大小写；一个字段写多个值表示任意一个满足，字段前加 <code>!</code> 表示排除该值。多个字段写在同一分类下表示全部满足。</p>
-                  </section>
-                  <section><h3>TMDB 常用类型 ID</h3>
-                    <p><code>12</code> 冒险、<code>14</code> 奇幻、<code>16</code> 动画、<code>18</code> 剧情、<code>27</code> 恐怖、<code>28</code> 动作、<code>35</code> 喜剧、<code>36</code> 历史、<code>37</code> 西部、<code>53</code> 惊悚、<code>80</code> 犯罪、<code>99</code> 纪录片、<code>878</code> 科幻、<code>9648</code> 悬疑、<code>10749</code> 爱情、<code>10751</code> 家庭、<code>10752</code> 战争、<code>10762</code> 儿童、<code>10763</code> 新闻、<code>10764</code> 综艺、<code>10765</code> 科幻奇幻、<code>10766</code> 肥皂剧、<code>10767</code> 脱口秀、<code>10768</code> 战争与政治、<code>10770</code> 电视电影。</p>
-                  </section>
-                  <section><h3>小姐姐有码 / 无码识别</h3>
-                    <ul>
-                      <li>启用 MetaTube 后，系统会根据 MetaTube 返回的标题、系列、片商和标签判断「有码」或「无码」，不需要维护大量番号前缀。</li>
-                      <li>默认规则先按 <code>FC2</code> 前缀分入 FC2，再按 <code>adult_censored</code> 的识别结果分入「无码」或「日本有码」。</li>
-                      <li>自定义前缀仍可使用 <code>code_prefix</code>，但只建议用来区分少数特殊系列，不建议作为有码/无码的唯一依据。</li>
-                      <li>若 MetaTube 未返回任何有码/无码线索，默认识别为「有码」；标签包含「无码」「無碼」「uncensored」「无修正」时识别为「无码」。</li>
-                    </ul>
-                  </section>`;
+    adult_censored: '无码'
+  /小姐姐/日本有码:
+    adult_censored: '有码'
+  /小姐姐/其他小姐姐:</code></pre></section>
+<section><h3>二、条件字段字典</h3><div class="rule-token-table">
+<div><code>genre_ids</code><span>TMDB 类型数字 ID；逗号表示 OR；支持 ! 排除。正常影视字段</span><em>16,18,28,35,99,10764</em></div>
+<div><code>original_language</code><span>TMDB 原始语言代码；别名 lang、language。正常影视字段</span><em>zh,cn,bo,za,en,ja,ko</em></div>
+<div><code>origin_country</code><span>出品国家/地区代码；别名 country、countries。正常影视字段</span><em>CN,HK,TW,US,JP,KR</em></div>
+<div><code>production_countries</code><span>制作国家/地区代码。正常影视字段</span><em>CN,US,JP,GB</em></div>
+<div><code>release_year</code><span>发行年份；别名 year；支持单年、范围、逗号多值、! 排除。正常影视字段</span><em>2026,2020-2024,!1990-1999</em></div>
+<div><code>genres</code><span>中文类型名称；别名 genre；逗号 OR、! 排除。正常影视字段</span><em>动画,科幻,剧情</em></div>
+<div><code>code_prefix</code><span>小姐姐番号前缀；别名 code；来自文件名或 MetaTube</span><em>FC2,IDPC,SSIS</em></div>
+<div><code>title_keywords</code><span>小姐姐标题/文件名关键词；别名 keywords；包含匹配</span><em>无码,中文字幕,女优名</em></div>
+<div><code>adult_censored</code><span>MetaTube 有码/无码识别；别名 censored、meta_class</span><em>有码,无码</em></div>
+</div><p>字段名只能使用上表；拼写错误、未知字段、空条件（除兜底分类）、非数字 genre_id、错误年份格式都会被规则体检标出。</p></section>
+<section><h3>三、逻辑与写法字典</h3><ul>
+<li><b>AND</b>：同一分类写多个字段时，所有字段都必须满足。</li>
+<li><b>OR</b>：同一字段写 <code>zh,en,ja</code>，满足任意一个即可。</li>
+<li><b>排除</b>：值前加 <code>!</code>，例如 <code>genre_ids: '!27'</code> 表示排除恐怖；<code>original_language: '!zh'</code> 排除中文。</li>
+<li><b>年份范围</b>：<code>2020-2024</code> 包含起止年份；混合写法 <code>2020-2024,2026,!2022</code> 可用。</li>
+<li><b>引号</b>：建议用单引号把带逗号或 <code>!</code> 的值包起来；YAML 注释以 <code>#</code> 开头。</li>
+<li><b>兜底</b>：<code>/电影/外语电影:</code> 后面不写条件，表示前面都没命中的电影进入其他/外语兜底分类。</li>
+</ul></section>
+<section><h3>四、小姐姐与 MetaTube 字典</h3><ul>
+<li>小姐姐不查询 TMDB，也不使用普通影视的 genre_ids、语言、国家、年份字段。</li>
+<li>系统先从文件名提取番号，再通过 MetaTube 搜索和详情接口确认作品。</li>
+<li>MetaTube 返回的标题、系列、片商、标签会参与 <code>adult_censored</code> 判断：出现「无码」「無碼」「uncensored」「无修正」等线索时为「无码」，否则为「有码」。</li>
+<li>默认规则顺序：FC2 前缀优先进入 <code>小姐姐/FC2</code>；再按 <code>adult_censored</code> 进入「无码」或「日本有码」；最后是无条件兜底「其他小姐姐」。</li>
+<li><code>code_prefix</code> 只建议用来区分 FC2 或少数特殊系列；不要把全部有码番号前缀写进白名单，否则遗漏前缀会落入错误分类。</li>
+<li>MetaTube 未匹配时不会直接当成电影；启用 MetaTube 后未匹配的番号会移入冗余目录。</li>
+</ul></section>
+<section><h3>五、常用 TMDB 类型 ID</h3><p><code>12</code> 冒险、<code>14</code> 奇幻、<code>16</code> 动画、<code>18</code> 剧情、<code>27</code> 恐怖、<code>28</code> 动作、<code>35</code> 喜剧、<code>36</code> 历史、<code>37</code> 西部、<code>53</code> 惊悚、<code>80</code> 犯罪、<code>99</code> 纪录片、<code>878</code> 科幻、<code>9648</code> 悬疑、<code>10749</code> 爱情、<code>10751</code> 家庭、<code>10752</code> 战争、<code>10762</code> 儿童、<code>10763</code> 新闻、<code>10764</code> 综艺、<code>10765</code> 科幻奇幻、<code>10766</code> 肥皂剧、<code>10767</code> 脱口秀、<code>10768</code> 战争与政治、<code>10770</code> 电视电影。</p></section>
+<section><h3>六、常用语言与国家代码</h3><p><b>语言：</b><code>zh</code> 中文、<code>cn</code> 粤语、<code>bo</code> 藏语、<code>za</code> 壮语、<code>en</code> 英语、<code>ja</code> 日语、<code>ko</code> 韩语、<code>fr</code> 法语、<code>de</code> 德语、<code>es</code> 西班牙语、<code>it</code> 意大利语、<code>pt</code> 葡萄牙语、<code>ru</code> 俄语。</p><p><b>国家/地区：</b><code>CN</code> 中国大陆、<code>HK</code> 中国香港、<code>TW</code> 中国台湾、<code>US</code> 美国、<code>GB</code> 英国、<code>JP</code> 日本、<code>KR</code> 韩国、<code>FR</code> 法国、<code>DE</code> 德国、<code>CA</code> 加拿大、<code>AU</code> 澳大利亚、<code>NZ</code> 新西兰、<code>IE</code> 爱尔兰、<code>ES</code> 西班牙、<code>IT</code> 意大利、<code>PT</code> 葡萄牙、<code>NL</code> 荷兰、<code>BE</code> 比利时、<code>CH</code> 瑞士、<code>AT</code> 奥地利、<code>SE</code> 瑞典、<code>NO</code> 挪威、<code>DK</code> 丹麦、<code>FI</code> 芬兰、<code>IS</code> 冰岛、<code>PL</code> 波兰、<code>CZ</code> 捷克、<code>HU</code> 匈牙利、<code>RO</code> 罗马尼亚、<code>GR</code> 希腊、<code>RU</code> 俄罗斯、<code>IN</code> 印度、<code>TH</code> 泰国。</p></section>
+</div>`;
     }
     return `<div class="modal modal-lg rules-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
       ${modalHeader("ORGANIZER RULES", title, subtitle)}
@@ -3405,9 +3374,9 @@ adult:
           </div>
           </div>
           <form id="organizer-category-form" class="form-stack" novalidate>
+            <label for="organizer-category-yaml" class="yaml-main-label">二级分类规则（YAML）</label>
             <div class="yaml-workbench">
               <div class="field yaml-editor-column">
-                <label for="organizer-category-yaml">二级分类规则（YAML）</label>
                 <textarea id="organizer-category-yaml" class="yaml-editor" name="yaml" rows="24" spellcheck="false">${esc(category.yaml || data.defaults?.category_yaml || "")}</textarea>
                 <span class="help">顶层支持 <code>movie</code>、<code>tv</code>、<code>adult</code>（小姐姐），下一层键名就是二级分类目录名。从上到下命中第一条；同一分类多个条件需同时满足，同一条件多个值用英文逗号分隔并命中任意一个，值前加 <code>!</code> 表示排除；空条件可作为兜底分类。</span>
               </div>
@@ -3431,9 +3400,9 @@ adult:
           </div>
           </div>
           <form id="organizer-wash-form" class="form-stack" novalidate>
+            <label for="organizer-wash-yaml" class="yaml-main-label">洗版策略（YAML）</label>
             <div class="yaml-workbench">
               <div class="field yaml-editor-column">
-                <label for="organizer-wash-yaml">洗版策略（YAML）</label>
                 <textarea id="organizer-wash-yaml" class="yaml-editor" name="yaml" rows="24" spellcheck="false">${esc(wash.yaml || data.defaults?.wash_yaml || "")}</textarea>
                 <span class="help">按从上到下顺序匹配策略。<code>mode</code> 支持 <code>replace</code>、<code>max_size</code>、<code>min_size</code>、<code>coexist</code>、<code>skip</code>；<code>priority_level</code> 从上到下匹配，多个字段同时满足，多个值任选其一，<code>!</code> 表示排除。<code>scope</code> 支持 <code>all</code> 或 <code>group</code>。</span>
               </div>

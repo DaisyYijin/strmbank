@@ -34,7 +34,8 @@ class OrganizerError(Exception):
 logger = logging.getLogger("strmbank.organizer")
 
 
-DEFAULT_ADULT_CATEGORY_YAML = """# 小姐姐方案：不查 TMDB，按文件名中的番号识别，再按番号前缀和关键词二级分类
+DEFAULT_ADULT_CATEGORY_YAML = """# 小姐姐方案：不查询 TMDB；先提取番号并由 MetaTube 确认元数据
+# FC2 优先按番号前缀分类；其余按 MetaTube 识别的有码 / 无码分类
 adult:
   /小姐姐/FC2:
     code_prefix: 'FC2'
@@ -45,12 +46,14 @@ adult:
   /小姐姐/其他小姐姐:
 """
 
-DEFAULT_CATEGORY_YAML = """# 正常影视使用 TMDB：movie 为电影，tv 为剧集；广告等正常影视之外的视频按文件名识别
-# 同一分类下多个条件需要同时满足；同一条件多个值用英文逗号分隔；条件值前加 ! 表示排除
-# movie 下的分类会自动创建并放到 媒体库/电影/分类名；tv 对应 媒体库/电视剧/分类名
+DEFAULT_CATEGORY_YAML = """# 二级分类默认规则：按媒体类型内从上到下匹配第一条
+# 同一分类多个条件需要同时满足；同一条件多个值用英文逗号分隔并命中任意一个；值前加 ! 表示排除
+# movie 自动放到 电影/分类名；tv 自动放到 电视剧/分类名；adult 自动放到 小姐姐/分类名
 movie:
   /电影/动画电影:
     genre_ids: '16'
+  /电影/纪录片:
+    genre_ids: '99'
   /电影/华语电影:
     original_language: 'zh,cn,bo,za'
   /电影/外语电影:
