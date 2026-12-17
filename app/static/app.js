@@ -1746,6 +1746,7 @@
             }
             <div class="sync-form-actions">
               <button class="btn btn-primary" type="button" data-action="save-sync-cron" ${running || !config.saved ? "disabled" : ""}>${icon("save", 16)}保存定时设置</button>
+              <button class="btn btn-secondary" type="button" data-action="start-sync-run" data-mode="incremental" ${running || !config.saved || !p115Ready || !data.state?.full_ok_at ? "disabled" : ""}>${icon("play", 16)}开始增量同步</button>
             </div>
           </div>
         </section>`
@@ -3671,7 +3672,11 @@ adult:
         }
         const toastType = run.status === "success" ? "success" : run.status === "partial" ? "warning" : "error";
         const statusText = run.status === "success" ? "完成" : run.status === "partial" ? "部分完成" : "失败";
-        showToast(`「${run.library_name}」${modeLabel(run)}${statusText}：${run.message || "已结束"}`, toastType);
+        const isSyncRun =
+          run.mode === "sync_full" || run.mode === "sync_incremental";
+        if (!isSyncRun) {
+          showToast(`「${run.library_name}」${modeLabel(run)}${statusText}：${run.message || "已结束"}`, toastType);
+        }
       }
       if (finishedAny && state.user && ["dashboard", "libraries", "runs", "sync"].includes(state.view)) {
         await reloadAfterChange();

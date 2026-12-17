@@ -3087,6 +3087,8 @@ class AppService:
 
     def _sync_worker(self, run_id: int, mode: str) -> None:
         full = mode == "full"
+        sync_label = "全量同步" if full else "增量同步"
+        final_status = "failed"
         try:
             with self.db() as conn:
                 config_row = conn.execute(
@@ -3227,6 +3229,7 @@ class AppService:
                 scan_entries=scan_entries,
             )
             status = "success"
+            final_status = status
             if result.get("failed", 0) > 0:
                 touched = (
                     result.get("created", 0)
@@ -3235,6 +3238,7 @@ class AppService:
                     + result.get("deleted", 0)
                 )
                 status = "partial" if touched > 0 else "failed"
+                final_status = status
             message = _summarize_sync_result(result, full)
             issues = result.get("issues", [])[:60]
             now = utc_now()
@@ -3348,6 +3352,7 @@ class AppService:
                     "sync",
                 )
         except Exception as exc:  # noqa: BLE001 - a failed run must be recorded
+            final_status = "failed"
             if isinstance(exc, ServiceError):
                 detail = exc.message
             else:
@@ -3374,6 +3379,15 @@ class AppService:
         finally:
             if mode == "incremental":
                 self._organize_after_incremental_sync()
+            try:
+                if final_status == "success":
+                    self.add_log(f"{sync_label}已完成", "success", "sync")
+                elif final_status == "partial":
+                    self.add_log(f"{sync_label}已结束：部分失败", "warning", "sync")
+                else:
+                    self.add_log(f"{sync_label}已结束：失败", "error", "sync")
+            except Exception:  # noqa: BLE001
+                logger.exception("写入同步结束日志失败")
             with self._state_lock:
                 self.active_library_id = None
                 self.active_run_id = None
