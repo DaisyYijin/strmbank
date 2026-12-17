@@ -10,12 +10,13 @@ import html
 import http.cookiejar
 import json
 import re
+import gzip
 import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Any
 
-USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 MAGNET_RE = re.compile(r"magnet:\?xt=urn:btih:[^\"'<>\s]+", re.I)
 SHARE_RE = re.compile(r"https?://(?:115\.com|115cdn\.com|anxia\.com)/s/[A-Za-z0-9_-]+(?:\?[^\"'<>\s<>]*)?", re.I)
 
@@ -23,14 +24,22 @@ SHARE_RE = re.compile(r"https?://(?:115\.com|115cdn\.com|anxia\.com)/s/[A-Za-z0-
 def _get(url: str, *, headers: dict | None = None, opener=None, data: bytes | None = None, timeout: int = 15) -> tuple[int, bytes]:
     # Keep the request header shape minimal. Guanying binds its anti-bot
     # clearance to the exact header shape; adding Accept there breaks it.
-    req_headers = {"User-Agent": USER_AGENT}
+    req_headers = {"User-Agent": USER_AGENT, "Accept-Encoding": "gzip"}
     if headers:
         req_headers.update(headers)
     request = urllib.request.Request(url, data=data, headers=req_headers, method="POST" if data is not None else "GET")
     open_fn = opener.open if opener is not None else urllib.request.urlopen
     try:
         with open_fn(request, timeout=timeout) as response:
-            return int(getattr(response, "status", 200) or 200), response.read()
+            payload = response.read()
+            encoding = ""
+            try:
+                encoding = str(response.headers.get("Content-Encoding") or "").lower()
+            except Exception:  # noqa: BLE001
+                pass
+            if "gzip" in encoding or payload[:2] == b"\x1f\x8b":
+                payload = gzip.decompress(payload)
+            return int(getattr(response, "status", 200) or 200), payload
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read() if hasattr(exc, "read") else b""
 
