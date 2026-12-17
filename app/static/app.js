@@ -855,7 +855,9 @@
         <p class="subscription-overview">${esc(item.overview || "TMDB 暂无简介")}</p>
         <div class="subscription-card-actions">
           <span class="badge badge-muted">TMDB ${esc(item.tmdb_id)}</span>
-          <button class="btn ${added ? "btn-secondary" : "btn-primary"} btn-sm" type="button" data-action="add-subscription" data-index="${index}" data-source="${source}" ${added ? "disabled" : ""}>${added ? "已订阅" : "订阅"}</button>
+          ${added
+            ? `<button class="btn btn-secondary btn-sm" type="button" data-action="remove-subscription" data-id="${esc(item.media_type)}-${esc(item.tmdb_id)}">取消订阅</button>`
+            : `<button class="btn btn-primary btn-sm" type="button" data-action="add-subscription" data-index="${index}" data-source="${source}">订阅</button>`}
           ${added ? `<button class="btn btn-secondary btn-sm" type="button" data-action="view-subscription-detail" data-id="${esc(item.media_type)}-${esc(item.tmdb_id)}">${icon("search", 14)}查看详情</button>` : ""}
         </div>
       </div>

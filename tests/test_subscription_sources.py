@@ -44,6 +44,24 @@ class SubscriptionSourceTests(unittest.TestCase):
         result = subscription_sources.search_source("RE0", {}, "测试")
         self.assertEqual(result["status"], "unavailable")
 
+    def test_guanying_search_normalizes_unicode_domain(self) -> None:
+        class FakeOpener:
+            pass
+
+        seen = []
+
+        def fake_get(url, **kwargs):
+            seen.append(url)
+            return 200, b"_obj.search = {\"l\": {\"d\": [\"bt\"], \"i\": [\"1\"], \"title\": [\"test\"], \"size\": [\"1GB\"]}};"
+
+        with (
+            patch.object(subscription_sources, "_guanying_login", return_value=(True, "ok", FakeOpener())),
+            patch.object(subscription_sources, "_get", side_effect=fake_get),
+        ):
+            result = subscription_sources._guanying_search("https://教父.com", "user", "pass", "测试")
+        self.assertEqual(result["status"], "ok")
+        self.assertTrue(seen[0].startswith("https://xn--"))
+
 
 if __name__ == "__main__":
     unittest.main()

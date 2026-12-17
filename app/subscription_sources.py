@@ -64,10 +64,28 @@ def _normalize_item(title: str, url: str, source: str, extra: dict | None = None
     return item
 
 
+def _normalize_base(value: str, default: str = "") -> str:
+    url = str(value or default or "").strip()
+    if not url:
+        return ""
+    if not re.match(r"^https?://", url, flags=re.I):
+        url = "https://" + url
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        hostname = (parsed.hostname or "").encode("idna").decode("ascii")
+        if not hostname:
+            return ""
+        netloc = hostname + (f":{parsed.port}" if parsed.port else "")
+        path = urllib.parse.quote(parsed.path or "/", safe="/%:@")
+        return urllib.parse.urlunsplit((parsed.scheme.lower(), netloc, path, "", "")).rstrip("/")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def search_pansou(base_url: str, query: str) -> dict:
-    base = (base_url or "https://pansou.app").rstrip("/")
-    if not re.match(r"^https?://", base, re.I):
-        base = "https://" + base
+    base = _normalize_base(base_url, "https://pansou.app")
+    if not base:
+        return {"status": "error", "message": "盘搜实例地址格式有误", "items": []}
     try:
         url = f"{base}/api/search?kw={urllib.parse.quote(query)}&res=merged_by_type"
         status, raw = _get(url, headers={"Accept": "application/json"}, timeout=20)
@@ -158,6 +176,7 @@ def _guanying_opener(base: str) -> urllib.request.OpenerDirector:
 
 
 def _guanying_login(base: str, username: str, password: str) -> tuple[bool, str, urllib.request.OpenerDirector | None]:
+    base = _normalize_base(base)
     if not base:
         return False, "请填写观影站点地址", None
     if not username or not password:
@@ -196,6 +215,9 @@ def _guanying_login(base: str, username: str, password: str) -> tuple[bool, str,
 
 
 def _guanying_search(base: str, username: str, password: str, query: str) -> dict:
+    base = _normalize_base(base)
+    if not base:
+        return {"status": "error", "message": "观影站点地址格式有误", "items": []}
     ok, message, opener = _guanying_login(base, username, password)
     if not ok or opener is None:
         return {"status": "error", "message": message, "items": []}
@@ -241,7 +263,9 @@ def _guanying_search(base: str, username: str, password: str, query: str) -> dic
 
 
 def search_mukaku(base_url: str, token: str, username: str, password: str, query: str) -> dict:
-    base = (base_url or "https://web5.mukaku.com").rstrip("/")
+    base = _normalize_base(base_url, "https://web5.mukaku.com")
+    if not base:
+        return {"status": "error", "message": "不太灵影视站点地址格式有误", "items": []}
     if not token and not (username and password):
         return {"status": "error", "message": "尚未配置不太灵影视 Token 或账号", "items": []}
     params = urllib.parse.urlencode({
