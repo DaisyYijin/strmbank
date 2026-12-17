@@ -190,7 +190,9 @@ class P115ServiceSyncTests(unittest.TestCase):
             },
         ) as organize:
             self.service._organize_after_incremental_sync()
-        organize.assert_called_once_with(dry_run=False)
+        organize.assert_called_once_with(
+            dry_run=False, context_label="增量同步后的媒体整理"
+        )
 
     def test_sync_suffix_groups_are_exposed_and_must_not_overlap(self) -> None:
         config = self.service.get_sync_config()

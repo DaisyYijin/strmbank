@@ -2932,6 +2932,16 @@ code.inline {
 .logs-page {
   width: 100%;
   max-width: none;
+  padding: 16px 14px;
+}
+
+.main.main-wide {
+  padding-left: 12px;
+  padding-right: 12px;
+}
+
+.logs-page .log-text {
+  padding: 12px 14px;
 }
 
 .log-line {

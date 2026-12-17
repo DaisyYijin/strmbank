@@ -677,7 +677,7 @@
           <button class="btn btn-icon btn-ghost" type="button" data-action="logout" title="退出登录" aria-label="退出登录">${icon("logout", 18)}</button>
         </div>
       </aside>
-      <div class="main">
+      <div class="main${state.view === "logs" ? " main-wide" : ""}">
         <header class="topbar">
           <div class="page-head"><h1>${esc(meta.title)}</h1><p>${esc(meta.subtitle)}</p></div>
           <div class="topbar-actions">${topbarActionsHtml()}</div>

@@ -3221,11 +3221,10 @@ def run_p115_organizer(
         for value in (synced_sha1 or set())
         if str(value).strip()
     }
-    for source_entries in (library_entries, existing_entries, redundant_entries):
-        for entry in source_entries:
-            value = str(entry.get("sha1") or "").strip().lower()
-            if value:
-                known_sha1.add(value)
+    for entry in library_entries:
+        value = str(entry.get("sha1") or "").strip().lower()
+        if value:
+            known_sha1.add(value)
     synced_tv_identities: set[tuple] = set()
     for rel in synced_output_rels or set():
         name = PurePosixPath(str(rel)).name

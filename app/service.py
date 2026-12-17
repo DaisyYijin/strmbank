@@ -2124,7 +2124,12 @@ class AppService:
         )
         return {**self.get_emby_libraries(), "media_root": str(media_root), "last_run": last_run}
 
-    def run_organizer(self, dry_run: bool = False) -> dict:
+    def run_organizer(
+        self,
+        dry_run: bool = False,
+        *,
+        context_label: str | None = None,
+    ) -> dict:
         if not self.organizer_lock.acquire(blocking=False):
             raise ServiceError("已有整理任务在运行，请稍后再试", 409, "organizer_busy")
         try:
@@ -2133,9 +2138,9 @@ class AppService:
                     _meta(conn).get("organizer_config", "")
                 )
             settings = self.get_settings()
-            mode_label = "试运行" if dry_run else "正式整理"
+            mode_label = context_label or ("试运行" if dry_run else "正式整理")
             self.add_log(
-                f"开始媒体整理（{mode_label}）",
+                f"开始{context_label}" if context_label else f"开始媒体整理（{mode_label}）",
                 "info",
                 "organizer",
             )
@@ -3124,7 +3129,7 @@ class AppService:
             )
             worker.start()
             self.add_log(
-                f"开始媒体同步：{'全量' if mode == 'full' else '增量'}",
+                "开始全量同步" if mode == "full" else "开始增量同步",
                 "info",
                 "sync",
             )
@@ -3493,17 +3498,9 @@ class AppService:
                     "organizer",
                 )
                 return
-            result = self.run_organizer(dry_run=False)
-            self.add_log(
-                "增量同步后的媒体整理完成："
-                f"扫描 {result.get('scanned', 0)}，"
-                f"入库 {result.get('moved', 0)}，"
-                f"替换 {result.get('replaced', 0)}，"
-                f"SHA1 已存在 {result.get('existing_sha1', 0)}，"
-                f"冗余 {result.get('unrecognized', 0)}，"
-                f"失败 {result.get('failed', 0)}",
-                "success" if not int(result.get("failed") or 0) else "warning",
-                "organizer",
+            self.run_organizer(
+                dry_run=False,
+                context_label="增量同步后的媒体整理",
             )
         except ServiceError as exc:
             self.add_log(
