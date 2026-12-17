@@ -4,6 +4,7 @@ import base64
 import http.client
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -208,6 +209,24 @@ def gateway_request(server: ServerProcess, raw_path: str) -> tuple[int, dict, by
 
 
 class IntegrationTests(unittest.TestCase):
+    def test_index_versions_frontend_assets(self) -> None:
+        with running_server() as server:
+            with urlopen(server.base_url + "/", timeout=10) as response:
+                html = response.read().decode("utf-8")
+                cache_control = str(response.headers.get("Cache-Control") or "")
+            self.assertIn("/static/app.js?v=", html)
+            self.assertIn("/static/styles.css?v=", html)
+            self.assertIn("no-store", cache_control)
+            versioned = re.search(r"/static/app\.js\?v=([a-f0-9]+)", html)
+            self.assertIsNotNone(versioned)
+            with urlopen(
+                server.base_url + versioned.group(0), timeout=10
+            ) as response:
+                self.assertEqual(response.status, 200)
+                self.assertIn(
+                    "immutable", str(response.headers.get("Cache-Control") or "")
+                )
+
     def test_organizer_post_override_handles_put_behind_proxy(self) -> None:
         with running_server() as server:
             client = ApiClient(server.base_url)

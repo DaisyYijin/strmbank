@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hmac
+import hashlib
 import json
 import logging
 import re
@@ -355,11 +356,23 @@ class WebHandler(BaseHTTPRequestHandler):
         if not index.is_file():
             self._error(500, "前端资源缺失", "missing_frontend")
             return
+        html = index.read_text(encoding="utf-8")
+        for asset in ("theme.js", "styles.css", "app.js"):
+            asset_path = self.server.config.static_dir / asset
+            if asset_path.is_file():
+                digest = hashlib.sha1(asset_path.read_bytes()).hexdigest()[:12]
+                html = html.replace(
+                    f'/static/{asset}"', f'/static/{asset}?v={digest}"'
+                )
         self._send_bytes(
             200,
-            index.read_bytes(),
+            html.encode("utf-8"),
             "text/html; charset=utf-8",
-            headers={"Cache-Control": "no-cache"},
+            headers={
+                "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+                "Pragma": "no-cache",
+                "Expires": "0",
+            },
         )
 
     def _serve_static(self, name: str) -> None:
@@ -382,7 +395,13 @@ class WebHandler(BaseHTTPRequestHandler):
             200,
             resolved.read_bytes(),
             content_type,
-            headers={"Cache-Control": "no-cache"},
+            headers={
+                "Cache-Control": (
+                    "public, max-age=31536000, immutable"
+                    if "v=" in urllib.parse.urlsplit(self.path).query
+                    else "no-store"
+                )
+            },
         )
 
     def _serve_logo(self, name: str) -> None:
