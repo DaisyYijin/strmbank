@@ -175,6 +175,36 @@ def _guanying_opener(base: str) -> urllib.request.OpenerDirector:
     return urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
 
 
+def _guanying_pow(opener: urllib.request.OpenerDirector, base: str) -> tuple[bool, str]:
+    """Solve the site's RSW proof-of-work challenge and store its cookie."""
+    try:
+        status, raw = _get(base + "/res/pow", opener=opener, timeout=15)
+        if status != 200:
+            return False, f"获取观影浏览器验证挑战失败（HTTP {status}）"
+        challenge = json.loads(raw.decode("utf-8", errors="replace"))
+        modulus = int(str(challenge.get("N") or ""), 16)
+        value = int(str(challenge.get("x") or ""), 16)
+        rounds = int(challenge.get("t") or 0)
+        if not modulus or not value or rounds <= 0 or rounds > 10000000:
+            return False, "观影浏览器验证挑战格式异常"
+        for _ in range(rounds):
+            value = (value * value) % modulus
+        form = urllib.parse.urlencode({"y": format(value, "x")}).encode()
+        status2, raw2 = _get(
+            base + "/res/pow",
+            data=form,
+            opener=opener,
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+            timeout=15,
+        )
+        payload = json.loads(raw2.decode("utf-8", errors="replace"))
+        if status2 == 200 and payload.get("success"):
+            return True, ""
+        return False, "观影浏览器验证提交被站点拒绝，请稍后重试"
+    except Exception as exc:  # noqa: BLE001
+        return False, f"观影浏览器验证处理失败：{exc}"
+
+
 def _guanying_login(base: str, username: str, password: str) -> tuple[bool, str, urllib.request.OpenerDirector | None]:
     base = _normalize_base(base)
     if not base:
@@ -187,29 +217,44 @@ def _guanying_login(base: str, username: str, password: str) -> tuple[bool, str,
         "password": password, "cookietime": "10506240",
     }).encode()
     try:
-        status, raw = _get(
-            base + "/user/login", data=form, opener=opener,
-            headers={"X-Requested-With": "XMLHttpRequest", "Content-Type": "application/x-www-form-urlencoded"},
-        )
-        body = raw.decode("utf-8", errors="replace")
-        try:
-            payload = json.loads(body)
-        except json.JSONDecodeError:
-            payload = None
-        if isinstance(payload, dict):
-            code = payload.get("code")
-            if str(code) in {"0", "200"}:
-                return True, "观影账号登录通过", opener
-            message = str(payload.get("msg") or "账号登录失败")
-            if payload.get("captcha") or "验证码" in message:
-                return False, "观影登录需要验证码：" + message, opener
-            return False, f"观影登录失败：{message}", opener
-        page = body
-        if any(marker in page for marker in ("nologin-e02c", "请登录后继续", "未登录，访问受限")):
-            return False, "观影账号登录未通过", opener
-        if status >= 400:
-            return False, f"观影登录返回 HTTP {status}", opener
-        return True, "观影账号登录通过", opener
+        for attempt in range(2):
+            status, raw = _get(
+                base + "/user/login", data=form, opener=opener,
+                headers={"X-Requested-With": "XMLHttpRequest", "Content-Type": "application/x-www-form-urlencoded"},
+            )
+            body = raw.decode("utf-8", errors="replace")
+            try:
+                payload = json.loads(body)
+            except json.JSONDecodeError:
+                payload = None
+            if isinstance(payload, dict):
+                code = payload.get("code")
+                if str(code) in {"0", "200"}:
+                    return True, "观影账号登录通过", opener
+                message = str(payload.get("msg") or "账号登录失败")
+                needs_pow = any(
+                    marker in message or marker in body
+                    for marker in ("浏览器验证", "powSolve", "pow.core", "验证已过期")
+                )
+                if needs_pow and attempt == 0:
+                    solved, pow_message = _guanying_pow(opener, base)
+                    if solved:
+                        continue
+                    return False, f"观影登录失败：{message}；{pow_message}", opener
+                if payload.get("captcha") or "验证码" in message:
+                    return False, "观影登录需要验证码：" + message, opener
+                return False, f"观影登录失败：{message}", opener
+            if any(marker in body for marker in ("powSolve", "pow.core", "浏览器验证已过期")) and attempt == 0:
+                solved, pow_message = _guanying_pow(opener, base)
+                if solved:
+                    continue
+                return False, f"观影登录失败：{pow_message}", opener
+            if any(marker in body for marker in ("nologin-e02c", "请登录后继续", "未登录，访问受限")):
+                return False, "观影账号登录未通过", opener
+            if status >= 400:
+                return False, f"观影登录返回 HTTP {status}", opener
+            return True, "观影账号登录通过", opener
+        return False, "观影登录失败：浏览器验证后仍未通过", opener
     except Exception as exc:  # noqa: BLE001
         return False, f"观影登录失败：{exc}", None
 
@@ -225,6 +270,12 @@ def _guanying_search(base: str, username: str, password: str, query: str) -> dic
         url = base + "/search?q=" + urllib.parse.quote(query) + "&type=4"
         status, raw = _get(url, opener=opener, timeout=20)
         body = raw.decode("utf-8", errors="replace")
+        if any(marker in body for marker in ("powSolve", "pow.core", "浏览器验证已过期")):
+            solved, pow_message = _guanying_pow(opener, base)
+            if not solved:
+                return {"status": "error", "message": pow_message, "items": []}
+            status, raw = _get(url, opener=opener, timeout=20)
+            body = raw.decode("utf-8", errors="replace")
         if status != 200:
             return {"status": "error", "message": f"观影搜索返回 HTTP {status}", "items": []}
         match = re.search(r"_obj\.search\s*=\s*(\{.*?\})\s*;", body, re.S)

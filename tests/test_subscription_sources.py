@@ -62,6 +62,34 @@ class SubscriptionSourceTests(unittest.TestCase):
         self.assertEqual(result["status"], "ok")
         self.assertTrue(seen[0].startswith("https://xn--"))
 
+    def test_guanying_login_solves_pow_and_retries(self) -> None:
+        responses = [
+            (200, '{"code":403,"msg":"浏览器验证已过期，请完成验证后继续。"}'.encode("utf-8")),
+            (200, b'{"N":"f","x":"2","t":1}'),
+            (200, b'{"success":true}'),
+            (200, '{"code":200,"msg":"登录成功"}'.encode("utf-8")),
+        ]
+        calls = []
+
+        def fake_get(url, **kwargs):
+            calls.append((url, kwargs))
+            return responses[len(calls) - 1]
+
+        with patch.object(subscription_sources, "_get", side_effect=fake_get):
+            ok, message, opener = subscription_sources._guanying_login(
+                "https://movie.example.com", "user", "pass"
+            )
+        self.assertTrue(ok)
+        self.assertEqual(message, "观影账号登录通过")
+        self.assertIsNotNone(opener)
+        self.assertEqual([url for url, _ in calls], [
+            "https://movie.example.com/user/login",
+            "https://movie.example.com/res/pow",
+            "https://movie.example.com/res/pow",
+            "https://movie.example.com/user/login",
+        ])
+        self.assertIn(b"y=4", calls[2][1]["data"])
+
 
 if __name__ == "__main__":
     unittest.main()
