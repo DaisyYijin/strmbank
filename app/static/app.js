@@ -1454,9 +1454,12 @@
 
   function handleGuanyingCaptchaClick(event, image) {
     const captcha = state.subscriptionCaptcha;
-    if (!captcha || !captcha.text) return;
+    if (!captcha) return;
+    const textImages = Array.isArray(captcha.text_images) ? captcha.text_images : [];
+    const needed = Number(captcha.count) || String(captcha.text || "").length || textImages.length;
+    if (!needed) return;
     const points = Array.isArray(captcha.points) ? captcha.points : [];
-    if (points.length >= String(captcha.text).length) return;
+    if (points.length >= needed) return;
     const rect = image.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
     const x = Math.max(0, Math.min(350, Math.round(((event.clientX - rect.left) / rect.width) * 350)));

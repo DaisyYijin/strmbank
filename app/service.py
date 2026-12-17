@@ -2510,7 +2510,7 @@ class AppService:
                 opener=opener,
             )
             if captcha_result.get("need_captcha"):
-                captcha_result["message"] = f"{message}；请完成验证码后继续登录"
+                captcha_result["message"] = "请按顺序点击观影验证码图片，然后点击“验证并登录”"
                 return captcha_result
             extra = str(captcha_result.get("message") or "").strip()
             return {"ok": False, "message": f"{message}；{extra}" if extra and extra != message else message}
