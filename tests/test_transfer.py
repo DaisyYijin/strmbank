@@ -261,7 +261,7 @@ class TransferServiceTests(unittest.TestCase):
         initial = self.service.get_subscription_settings()
         self.assertEqual(
             [item["name"] for item in initial["providers"]],
-            ["观影", "不太灵影视", "RE0", "颠影", "盘搜"],
+            ["观影", "不太灵影视", "RE0", "颠影", "盘搜", "TG 频道"],
         )
         self.assertTrue(all(not item["enabled"] for item in initial["providers"]))
         fields_by_name = {
@@ -288,6 +288,7 @@ class TransferServiceTests(unittest.TestCase):
             list(fields_by_name["颠影"]), ["email", "password"]
         )
         self.assertEqual(list(fields_by_name["盘搜"]), ["base_url"])
+        self.assertEqual(list(fields_by_name["TG 频道"]), ["channels"])
         updated = self.service.update_subscription_settings(
             {
                 "providers": {

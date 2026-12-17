@@ -34,6 +34,7 @@ from .cloud import (
     validate_source_settings,
 )
 from .config import Config
+from .browser_runtime import BrowserRuntime
 from .cron import (
     CronError,
     cron_matches,
@@ -189,6 +190,10 @@ class AppService:
         self._scraper_state_lock = threading.Lock()
         self._scraper_state: dict = {"running": False, "progress": {}}
         self._recover_interrupted()
+        self.browser_runtime = BrowserRuntime(
+            config.config_dir / "browser",
+            on_ready=self._save_builtin_browser_path,
+        )
         self._auto_initialize()
 
     # ------------------------------------------------------------------ database
@@ -2173,11 +2178,18 @@ class AppService:
                     {"key": "base_url", "label": "PanSou 实例地址", "type": "url", "default": "https://pansou.app", "placeholder": "https://pansou.app", "help": "公开实例常限流，自建实例可改成自己的地址。"},
                 ],
             },
+            "TG 频道": {
+                "description": "抓取 Telegram 频道公开网页预览（t.me/s/频道）中的资源链接，无需 Telegram API。",
+                "browser_mode": False,
+                "fields": [
+                    {"key": "channels", "label": "频道列表", "type": "textarea", "default": "", "placeholder": "每行一个频道，例如 @channelname 或 channelname", "help": "每行填写一个公开频道；可以带 @，也可以直接填写频道名。"},
+                ],
+            },
         }
 
     @staticmethod
     def _subscription_provider_names() -> tuple[str, ...]:
-        return ("观影", "不太灵影视", "RE0", "颠影", "盘搜")
+        return ("观影", "不太灵影视", "RE0", "颠影", "盘搜", "TG 频道")
 
     @classmethod
     def _subscription_settings_defaults(cls) -> dict:
@@ -2343,9 +2355,12 @@ class AppService:
         browser = config.get("browser") or {}
         executable = str(browser.get("executable_path") or "").strip()
         cdp_url = str(browser.get("cdp_url") or "").strip()
+        builtin = self.browser_runtime.installed_path()
         candidates = []
         if executable:
             candidates.append(executable)
+        if builtin:
+            candidates.append(builtin)
         for name in (
             "chrome",
             "google-chrome",
@@ -2361,6 +2376,8 @@ class AppService:
         available = bool(cdp_url or detected)
         if cdp_url:
             message = f"已配置浏览器调试地址：{cdp_url}"
+        elif builtin and not executable:
+            message = f"内置浏览器已就绪：{builtin}"
         elif detected:
             message = f"检测到浏览器：{detected}"
         else:
@@ -2373,6 +2390,31 @@ class AppService:
             "timeout": int(browser.get("timeout") or 60),
             "message": message,
         }
+
+    @staticmethod
+    def subscription_browser_platform_error() -> str:
+        return "内置浏览器当前仅提供 Linux x64 / arm64 版本"
+
+    def get_subscription_browser_status(self) -> dict:
+        return self.browser_runtime.status()
+
+    def start_subscription_browser_download(self) -> dict:
+        return self.browser_runtime.start_download()
+
+    def _save_builtin_browser_path(self, executable_path: str) -> None:
+        if not executable_path:
+            return
+        with self.db() as conn:
+            config = self._load_subscription_settings(
+                _meta(conn).get("subscription_provider_settings", "")
+            )
+            if not str(config["browser"].get("executable_path") or "").strip():
+                config["browser"]["executable_path"] = executable_path
+                _set_meta(
+                    conn,
+                    "subscription_provider_settings",
+                    json.dumps(config, ensure_ascii=False),
+                )
 
     def discover_subscriptions(self, payload: object) -> dict:
         if not isinstance(payload, dict):

@@ -30,7 +30,7 @@ if [ "$(id -u)" = "0" ]; then
   mkdir -p "$HOME_DIR"
   chown -R "$PUID:$PGID" "$HOME_DIR"
   export HOME="$HOME_DIR"
-  exec su-exec "$PUID:$PGID" "$@"
+  exec gosu "$PUID:$PGID" "$@"
 fi
 
 HOME_DIR="/config/.p115-home"
