@@ -1495,6 +1495,11 @@ def _rename_values(metadata: dict) -> dict[str, Any]:
         == _normalize_adult_code(str(metadata.get("code") or ""))
     ):
         title_value = ""
+    en_title_value = str(metadata.get("en_title") or "")
+    if re.sub(r"[^0-9a-z\u4e00-\u9fff]+", "", en_title_value.casefold()) == re.sub(
+        r"[^0-9a-z\u4e00-\u9fff]+", "", str(title_value).casefold()
+    ):
+        en_title_value = ""
     return {
         "title": title_value,
         "first_letter": _first_letter(title_value),
@@ -1523,7 +1528,7 @@ def _rename_values(metadata: dict) -> dict[str, Any]:
         "actress": metadata.get("actress") or "",
         "original_name": metadata.get("original_name") or "",
         "ext": metadata.get("ext") or "",
-        "en_title": metadata.get("en_title") or "",
+        "en_title": en_title_value,
     }
 
 

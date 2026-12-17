@@ -291,6 +291,30 @@ class OrganizerModuleTests(unittest.TestCase):
         self.assertIn("G-钢铁侠", organizer._render_template(folder_template, values))
         self.assertEqual(values["first_letter"], "G")
 
+    def test_duplicate_english_title_is_omitted_from_rename(self) -> None:
+        values = organizer._rename_values(
+            {
+                "title": "想你了",
+                "en_title": "想你了",
+                "year": 2026,
+                "media_type": "movie",
+                "resolution": "1080",
+                "source": "web-dl",
+                "codec": "H265",
+                "audio": "AAC",
+            }
+        )
+        self.assertEqual(values["en_title"], "")
+        old_template = (
+            "{title}<.{en_title.replace('.', ' ')}>.{year}"
+            "<.{resource_type}><.{resource_effect.replace('.', ' ')}>"
+            "<.{resource_pix}><.{video_encode}><.{audio_encode}>{ext}"
+        )
+        self.assertEqual(
+            organizer._render_template(old_template, values),
+            "想你了.2026.WEB-DL.1080p.H265.AAC",
+        )
+
     def test_moviepilot_category_yaml(self) -> None:
         rules = organizer.parse_category_yaml(organizer.DEFAULT_CATEGORY_YAML)
         prefixed_rules = organizer.parse_category_yaml(
