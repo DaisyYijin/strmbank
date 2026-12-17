@@ -477,6 +477,53 @@ class P115LifeSyncTests(unittest.TestCase):
         self.assertEqual(calls["path"][0][1], "d1")
         self.assertFalse(calls["path"][0][2]["ensure_file"])
 
+    def test_life_source_falls_back_to_web_when_app_fails(self) -> None:
+        calls: list[str] = []
+
+        class FakeClient:
+            def __init__(self, cookies: str):
+                self.cookies = cookies
+
+        def fake_iter(client, **kwargs):
+            calls.append(kwargs["app"])
+            if kwargs["app"] == "android":
+                raise RuntimeError("android behavior endpoint unavailable")
+            yield {"id": 1, "type": 2, "file_id": "f1"}
+
+        with patch(
+            "app.p115_sync._load_life_tools",
+            return_value=(FakeClient, fake_iter, lambda *args, **kwargs: ""),
+        ), self.assertLogs("strmbank", level="WARNING") as captured:
+            source = P115LifeSource("UID=1_A1; CID=cid", cooldown=0)
+            events = list(source.iter_events(full=True, checkpoint_time=0))
+        self.assertEqual([event["id"] for event in events], [1])
+        self.assertEqual(calls, ["android", "web"])
+        self.assertTrue(any("切换 web" in line for line in captured.output))
+
+    def test_life_source_falls_back_when_android_returns_no_events(self) -> None:
+        calls: list[str] = []
+
+        class FakeClient:
+            def __init__(self, cookies: str):
+                self.cookies = cookies
+
+        def fake_iter(client, **kwargs):
+            calls.append(kwargs["app"])
+            if kwargs["app"] == "android":
+                if False:
+                    yield {}
+                return
+            yield {"id": 2, "type": 2, "file_id": "f2"}
+
+        with patch(
+            "app.p115_sync._load_life_tools",
+            return_value=(FakeClient, fake_iter, lambda *args, **kwargs: ""),
+        ):
+            source = P115LifeSource("UID=1_A1; CID=cid", cooldown=0)
+            events = list(source.iter_events(full=False, checkpoint_time=123))
+        self.assertEqual([event["id"] for event in events], [2])
+        self.assertEqual(calls, ["android", "web"])
+
 
 if __name__ == "__main__":
     unittest.main()

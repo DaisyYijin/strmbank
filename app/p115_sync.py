@@ -23,7 +23,7 @@ from .generator import (
 
 logger = logging.getLogger("strmbank")
 
-LIFE_APP = "android"
+LIFE_APP = os.environ.get("STRMBANK_P115_LIFE_APP", "android").strip() or "android"
 LIFE_COOLDOWN_SECONDS = 5.0
 DOWNLOAD_USER_AGENT = "Mozilla/5.0"
 MAX_ASSET_BYTES = 100 * 1024 * 1024
@@ -57,15 +57,53 @@ class P115LifeSource:
         self._parent_paths: dict[str, str] = {"": "", "0": ""}
 
     def iter_events(self, *, full: bool, checkpoint_time: int) -> Iterator[dict]:
-        options = {
+        base_options = {
             "from_id": 0,
             "from_time": -1 if full else int(checkpoint_time or 0),
             "ignore_types": None,
             "yield_latest": True,
-            "app": self.app,
             "cooldown": self.cooldown,
         }
-        return self._iter_events(self.client, **options)
+        primary_app = self.app or "android"
+        apps = [primary_app]
+        if primary_app not in {"", "web", "desktop", "chrome", "aps"}:
+            apps.append("web")
+        last_error: Exception | None = None
+        for index, app in enumerate(apps):
+            options = {**base_options, "app": app}
+            iterator = None
+            yielded = False
+            try:
+                iterator = self._iter_events(self.client, **options)
+                for event in iterator:
+                    yielded = True
+                    yield event
+            except Exception as exc:  # noqa: BLE001
+                last_error = exc
+                if index + 1 >= len(apps):
+                    raise
+                logger.warning(
+                    "115 生活日志接口 %s 读取失败，切换 %s 重试：%s",
+                    app,
+                    apps[index + 1],
+                    str(exc).strip()[:200],
+                )
+                continue
+            finally:
+                if iterator is not None:
+                    try:
+                        iterator.close()
+                    except Exception:  # noqa: BLE001
+                        pass
+            if yielded or index + 1 >= len(apps):
+                return
+            logger.info(
+                "115 生活日志接口 %s 返回空结果，切换 %s 重试",
+                app,
+                apps[index + 1],
+            )
+        if last_error is not None:
+            raise last_error
 
     def parent_path(self, parent_id: object) -> str:
         key = _event_id_text(parent_id)

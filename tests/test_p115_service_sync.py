@@ -172,6 +172,32 @@ class P115ServiceSyncTests(unittest.TestCase):
         self.assertEqual(overview["state"]["entries"]["video"], 0)
         self.assertEqual(overview["state"]["entries"]["total"], 1)
 
+    def test_incremental_sync_checks_waiting_organizer_directory(self) -> None:
+        self.service.update_organizer(
+            {
+                "directories": {
+                    "storage": "p115",
+                    "source_dirs": ["/影视整理/等待整理"],
+                    "existing_dir": "/影视整理/存在目录",
+                    "redundant_dir": "/影视整理/冗余目录",
+                }
+            }
+        )
+        with patch.object(
+            self.service,
+            "run_organizer",
+            return_value={
+                "scanned": 2,
+                "moved": 1,
+                "replaced": 0,
+                "existing_sha1": 1,
+                "unrecognized": 0,
+                "failed": 0,
+            },
+        ) as organize:
+            self.service._organize_after_incremental_sync()
+        organize.assert_called_once_with(dry_run=False)
+
     def test_sync_suffix_groups_are_exposed_and_must_not_overlap(self) -> None:
         config = self.service.get_sync_config()
         self.assertTrue(config["saved"])

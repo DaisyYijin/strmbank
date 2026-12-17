@@ -2963,10 +2963,60 @@ class AppService:
             self.notify_event("媒体同步失败", message)
             self.add_log(f"媒体同步失败：{message}", "error", "sync")
         finally:
+            if mode == "incremental":
+                self._organize_after_incremental_sync()
             with self._state_lock:
                 self.active_library_id = None
                 self.active_run_id = None
             self.run_lock.release()
+
+    def _organize_after_incremental_sync(self) -> None:
+        try:
+            with self.db() as conn:
+                organizer_config = self._load_organizer_config_files(
+                    _meta(conn).get("organizer_config", "")
+                )
+            dirs = organizer_config.get("directories") or {}
+            source_dirs = [
+                str(item).strip()
+                for item in dirs.get("source_dirs") or []
+                if str(item).strip()
+            ]
+            if not source_dirs:
+                logger.info("增量同步后未配置等待整理目录，跳过媒体整理")
+                return
+            if not self.p115_cookies():
+                self.add_log(
+                    "增量同步后跳过媒体整理：115 账号未登录",
+                    "warning",
+                    "organizer",
+                )
+                return
+            result = self.run_organizer(dry_run=False)
+            self.add_log(
+                "增量同步后的媒体整理完成："
+                f"扫描 {result.get('scanned', 0)}，"
+                f"入库 {result.get('moved', 0)}，"
+                f"替换 {result.get('replaced', 0)}，"
+                f"SHA1 已存在 {result.get('existing_sha1', 0)}，"
+                f"冗余 {result.get('unrecognized', 0)}，"
+                f"失败 {result.get('failed', 0)}",
+                "success" if not int(result.get("failed") or 0) else "warning",
+                "organizer",
+            )
+        except ServiceError as exc:
+            self.add_log(
+                f"增量同步后的媒体整理失败：{exc}",
+                "error",
+                "organizer",
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("增量同步后的媒体整理异常")
+            self.add_log(
+                f"增量同步后的媒体整理异常：{exc}",
+                "error",
+                "organizer",
+            )
 
     # ------------------------------------------------------------------ runs
     def start_run(self, library_id: int, dry_run: bool, trigger: str = "manual") -> int:
