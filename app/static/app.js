@@ -2337,7 +2337,7 @@ const yamlAnalysisTimers = {};
         <form id="metatube-form" class="form-stack" novalidate>
           <div class="toggle-group">
             <label class="toggle-row">
-              <span class="toggle-copy"><strong>启用 MetaTube 元数据</strong><small>开启后，整理小姐姐文件时先用文件名提取番号，再调用 MetaTube 搜索和详情接口补全信息；接口失败或没有匹配时自动保留文件名识别结果。普通电影和剧集仍由 TMDB 处理。</small></span>
+              <span class="toggle-copy"><strong>启用 MetaTube 元数据</strong><small>开启后，整理小姐姐文件时先用文件名提取番号，再由 MetaTube 搜索和详情接口确认并补全信息；MetaTube 未匹配时移入冗余目录，不再直接当作电影整理。普通电影和剧集仍由 TMDB 识别。</small></span>
               <input id="metatube-enabled" name="metatube_enabled" type="checkbox" ${settings.metatube_enabled ? "checked" : ""}>
               <span class="switch" aria-hidden="true"></span>
             </label>
@@ -3079,6 +3079,11 @@ adult:
               <button class="btn btn-secondary path-browse-btn" type="button" data-action="browse-directory" data-kind="p115" data-target="organizer-redundant-dir">${icon("folder", 15)}<span>浏览 115</span></button>
             </div>
             <span class="help">识别失败的文件、广告、推广、二维码等垃圾文件会移到这里。</span>
+          </div>
+          <div class="field">
+            <label for="organizer-min-video-size">最小视频大小（MB）</label>
+            <input id="organizer-min-video-size" name="min_video_size_mb" type="number" min="0" max="1000000" step="1" value="${esc(dirs.min_video_size_mb ?? 0)}" inputmode="numeric" autocomplete="off">
+            <span class="help">小于该大小的视频按小视频移入冗余目录。填写 <code>0</code> 表示不限制，不启用小视频判断。</span>
           </div>
           <div class="form-error" id="organizer-directories-error" role="alert" hidden></div>
           <div class="form-actions">
@@ -4924,6 +4929,7 @@ adult:
         source_dirs: value("source_dirs"),
         existing_dir: value("existing_dir"),
         redundant_dir: value("redundant_dir"),
+        min_video_size_mb: value("min_video_size_mb") || "0",
       };
     }
     if (section === "rename") {

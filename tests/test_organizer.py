@@ -719,7 +719,7 @@ class OrganizerModuleTests(unittest.TestCase):
     def test_cloud_junk_rejects_promotional_and_tiny_videos(self) -> None:
         self.assertTrue(
             organizer._cloud_junk(
-                {"name": "苍老师强力推荐.mp4", "size": 5 * 1024 * 1024}
+                {"name": "苍老师强力推荐.txt", "size": 5 * 1024 * 1024}
             )
         )
         self.assertTrue(
@@ -731,13 +731,20 @@ class OrganizerModuleTests(unittest.TestCase):
             )
         )
         self.assertTrue(
-            organizer._cloud_junk(
-                {"name": "Unknown.Clip.mp4", "size": 5 * 1024 * 1024}
+            organizer._cloud_small_video(
+                {"name": "Unknown.Clip.mp4", "size": 5 * 1024 * 1024},
+                30 * 1024 * 1024,
             )
         )
         self.assertFalse(
-            organizer._cloud_junk(
-                {"name": "Normal.Movie.2026.1080p.mkv", "size": 2 * 1024 * 1024 * 1024}
+            organizer._cloud_small_video(
+                {"name": "Unknown.Clip.mp4", "size": 5 * 1024 * 1024}, 0
+            )
+        )
+        self.assertFalse(
+            organizer._cloud_small_video(
+                {"name": "Normal.Movie.2026.1080p.mkv", "size": 2 * 1024 * 1024 * 1024},
+                30 * 1024 * 1024,
             )
         )
 
@@ -1314,6 +1321,71 @@ class OrganizerRunTests(unittest.TestCase):
                 / "测试电影.2020.BluRay.2160p.mkv"
             ).exists()
         )
+
+
+    def test_unmatched_tmdb_is_not_treated_as_movie(self) -> None:
+        video = self.source / "苍老师强力推荐.mp4"
+        video.write_bytes(b"x" * 100)
+        self.settings = {"tmdb_api_key": "fake-key"}
+        with patch.object(organizer, "_tmdb_lookup", return_value=None):
+            result = organizer.run_organizer(
+                self.config, settings=self.settings, dry_run=False
+            )
+        self.assertEqual(result["moved"], 0)
+        self.assertEqual(result["unrecognized"], 1)
+        self.assertTrue((self.redundant / "苍老师强力推荐.mp4").exists())
+        self.assertEqual(result["items"][0]["message"], "TMDB 未识别到影片")
+
+    def test_min_video_size_zero_disables_small_video_filter(self) -> None:
+        video = self.source / "小样本视频.mp4"
+        video.write_bytes(b"x" * (2 * 1024 * 1024))
+        self.config["directories"]["min_video_size_mb"] = 30
+        result = organizer.run_organizer(
+            self.config, settings=self.settings, dry_run=False
+        )
+        self.assertEqual(result["moved"], 0)
+        self.assertEqual(result["unrecognized"], 1)
+        self.assertTrue((self.redundant / "小样本视频.mp4").exists())
+        self.settings = {"tmdb_api_key": "fake-key"}
+        merged = organizer.merge_organizer_config(
+            self.config,
+            {"directories": {"min_video_size_mb": 0}},
+        )
+        self.assertEqual(merged["directories"]["min_video_size_mb"], 0)
+        with self.assertRaises(ValueError):
+            organizer.merge_organizer_config(
+                self.config, {"directories": {"min_video_size_mb": -1}}
+            )
+
+    def test_adult_code_wins_over_promotional_words_and_uses_metatube(self) -> None:
+        video = self.source / "idpc-018ch强力推荐.mp4"
+        video.write_bytes(b"x" * 100)
+        self.config["category"]["yaml"] = organizer.DEFAULT_CATEGORY_YAML
+        self.config["category"]["rules"] = ""
+        self.config["wash"]["yaml"] = organizer.DEFAULT_WASH_YAML
+        settings = {
+            "tmdb_api_key": "fake-key",
+            "metatube_enabled": True,
+            "metatube_server": "http://metatube.local",
+        }
+        with (
+            patch.object(organizer, "_tmdb_lookup", side_effect=AssertionError("小姐姐不应调用 TMDB")),
+            patch.object(
+                organizer,
+                "_metatube_lookup",
+                return_value={"title": "MetaTube 标题", "year": 2024},
+            ) as lookup,
+        ):
+            result = organizer.run_organizer(
+                self.config, settings=settings, dry_run=False
+            )
+        self.assertEqual(result["moved"], 1)
+        self.assertEqual(result["unrecognized"], 0)
+        lookup.assert_called_once()
+        target = str(result["items"][0]["target"])
+        self.assertIn("小姐姐", target)
+        self.assertIn("IDPC-018CH", target)
+        self.assertNotIn("冗余", target)
 
 
 class OrganizerServiceTests(unittest.TestCase):

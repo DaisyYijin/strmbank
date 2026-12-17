@@ -115,6 +115,7 @@ DEFAULT_ORGANIZER_CONFIG = {
         "strm_enabled": True,
         "extensions": ".mkv,.mp4,.avi,.mov,.wmv,.ts,.m2ts,.flv,.webm,.rmvb,.iso",
         "recursive": True,
+        "min_video_size_mb": 0,
     },
     "rename": {
         "movie_folder": "{first_letter}-{title} - {year} - [(tmdb = {tmdb_id})]",
@@ -193,8 +194,10 @@ CLOUD_JUNK_KEYWORDS = (
     "qq群",
     "网址",
 )
-CLOUD_JUNK_MAX_VIDEO_BYTES = 30 * 1024 * 1024
-CLOUD_JUNK_MIN_VIDEO_BYTES = 1024
+CLOUD_VIDEO_EXTENSIONS = {
+    ".mp4", ".mkv", ".avi", ".mov", ".wmv", ".ts", ".m2ts", ".flv",
+    ".webm", ".rmvb", ".rm", ".mpg", ".mpeg", ".3gp", ".vob", ".iso", ".m4v",
+}
 
 TEMPLATE_VARIABLES = {
     "title": "识别后的片名",
@@ -1401,6 +1404,16 @@ def merge_organizer_config(current: dict | None, payload: object) -> dict:
             section["extensions"] = ",".join(dict.fromkeys(extensions))
         if "recursive" in update:
             section["recursive"] = _as_bool(update["recursive"], "递归扫描")
+        if "min_video_size_mb" in update:
+            try:
+                min_size = float(update["min_video_size_mb"] or 0)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("最小视频大小需填写数字，单位为 MB") from exc
+            if min_size < 0 or min_size > 1000000:
+                raise ValueError("最小视频大小需在 0 到 1000000 MB 之间")
+            section["min_video_size_mb"] = (
+                int(min_size) if min_size.is_integer() else min_size
+            )
         if "strm_enabled" in update:
             section["strm_enabled"] = _as_bool(update["strm_enabled"], "整理后生成 STRM")
     if "rename" in payload:
@@ -2002,7 +2015,11 @@ def _metatube_lookup(metadata: dict, settings: dict, proxy: str) -> dict:
         if number == target:
             chosen = item
             break
-        if chosen is None and target and (target in number or target in _adult_code_compact(str(item.get("title") or ""))):
+        if chosen is None and target and (
+            target in number
+            or (number and number in target)
+            or target in _adult_code_compact(str(item.get("title") or ""))
+        ):
             chosen = item
     if not chosen:
         return {}
@@ -2746,6 +2763,13 @@ def run_organizer(
     }
     if not extensions:
         raise OrganizerError("请填写视频扩展名")
+    try:
+        min_video_size_mb = max(
+            0.0, float(dirs.get("min_video_size_mb") or 0)
+        )
+    except (TypeError, ValueError):
+        min_video_size_mb = 0.0
+    min_video_bytes = int(min_video_size_mb * 1024 * 1024)
     missing = [str(source) for source in source_dirs if not source.is_dir()]
     if missing:
         raise OrganizerError("来源目录不存在：" + "、".join(missing))
@@ -2922,6 +2946,31 @@ def run_organizer(
             metadata = dict(parsed)
             source_type = "filename"
             is_adult = metadata.get("media_type") == "adult"
+            if min_video_bytes > 0:
+                try:
+                    local_size = video.stat().st_size
+                except OSError:
+                    local_size = 0
+                if 0 < local_size < min_video_bytes:
+                    counts["unrecognized"] += 1
+                    destination = _unique_path(redundant_root / video.name)
+                    if not dry_run:
+                        _move_media(
+                            video,
+                            destination,
+                            _sidecars_for(
+                                video,
+                                [p for p in video.parent.iterdir() if p.is_file()],
+                            ),
+                        )
+                    add_item(
+                        video,
+                        destination,
+                        "unrecognized",
+                        {},
+                        f"视频大小低于最小视频大小限制（{min_video_size_mb:g} MB）",
+                    )
+                    continue
             ai_mode = _ai_mode(ai_config)
             if not is_adult and ai_mode == "force":
                 ai_meta = _ai_identify(parsed, ai_config, proxy)
@@ -2949,9 +2998,27 @@ def run_organizer(
                             retry = _tmdb_lookup(metadata, settings, proxy, genre_cache)
                             if retry:
                                 metadata.update(retry)
+                                tmdb_meta = retry
                                 source_type = "tmdb"
+            if (
+                not is_adult
+                and tmdb_enabled
+                and not tmdb_meta
+                and ai_mode != "force"
+            ):
+                counts["unrecognized"] += 1
+                destination = _unique_path(redundant_root / video.name)
+                if not dry_run:
+                    _move_media(
+                        video,
+                        destination,
+                        _sidecars_for(video, [p for p in video.parent.iterdir() if p.is_file()]),
+                    )
+                add_item(video, destination, "unrecognized", metadata, "TMDB 未识别到影片")
+                continue
             if is_adult:
                 source_type = "filename_code"
+            api_meta = {}
             if is_adult and metatube_enabled:
                 api_cache_key = _normalize_adult_code(str(metadata.get("code") or ""))
                 if api_cache_key not in metatube_cache:
@@ -2962,6 +3029,26 @@ def run_organizer(
                 if api_meta:
                     metadata.update(api_meta)
                     source_type = "adult_api"
+                else:
+                    counts["unrecognized"] += 1
+                    destination = _unique_path(redundant_root / video.name)
+                    if not dry_run:
+                        _move_media(
+                            video,
+                            destination,
+                            _sidecars_for(
+                                video,
+                                [p for p in video.parent.iterdir() if p.is_file()],
+                            ),
+                        )
+                    add_item(
+                        video,
+                        destination,
+                        "unrecognized",
+                        metadata,
+                        "MetaTube 未匹配到该番号",
+                    )
+                    continue
             metadata["source_type"] = source_type
             if is_adult:
                 category = _select_category_yaml(metadata, adult_category_rules)
@@ -3242,18 +3329,20 @@ def _cloud_junk(entry: dict) -> bool:
         normalized_keyword = re.sub(r"[^0-9a-z\u4e00-\u9fff]+", "", keyword.lower())
         if keyword in lowered or (normalized_keyword and normalized_keyword in compact):
             return True
-    if suffix in {
-        ".mp4", ".mkv", ".avi", ".mov", ".wmv", ".ts", ".m2ts", ".flv",
-        ".webm", ".rmvb", ".rm", ".mpg", ".mpeg", ".3gp", ".vob", ".iso",
-        ".m4v",
-    }:
-        try:
-            size = int(entry.get("size") or 0)
-        except (TypeError, ValueError):
-            size = 0
-        if CLOUD_JUNK_MIN_VIDEO_BYTES < size < CLOUD_JUNK_MAX_VIDEO_BYTES:
-            return True
     return False
+
+
+def _cloud_small_video(entry: dict, min_video_bytes: int) -> bool:
+    if min_video_bytes <= 0:
+        return False
+    suffix = PurePosixPath(str(entry.get("name") or "")).suffix.lower()
+    if suffix not in CLOUD_VIDEO_EXTENSIONS:
+        return False
+    try:
+        size = int(entry.get("size") or 0)
+    except (TypeError, ValueError):
+        return False
+    return 0 < size < min_video_bytes
 
 
 class P115OrganizerBackend:
@@ -3613,6 +3702,13 @@ def run_p115_organizer(
     }
     if not extensions:
         raise OrganizerError("请填写视频扩展名")
+    try:
+        min_video_size_mb = max(
+            0.0, float(dirs.get("min_video_size_mb") or 0)
+        )
+    except (TypeError, ValueError):
+        min_video_size_mb = 0.0
+    min_video_bytes = int(min_video_size_mb * 1024 * 1024)
     backend = backend or _create_p115_organizer_backend(cookies)
     logger.info(
         "115 整理开始：来源=%s，媒体库=%s，存在目录=%s，冗余目录=%s",
@@ -3845,12 +3941,21 @@ def run_p115_organizer(
                 continue
             counts["scanned"] += 1
             sidecars = _cloud_sidecars(entry, waiting_entries)
-            if _cloud_junk(entry):
+            parsed = parse_media_filename(entry["name"])
+            metadata = dict(parsed)
+            is_adult = metadata.get("media_type") == "adult"
+            if _cloud_small_video(entry, min_video_bytes):
                 counts["unrecognized"] += 1
                 rel = unique_rel(entry["rel_path"], redundant_used)
                 dest = move_group(entry, sidecars, redundant_root, rel)
                 redundant_used.add(rel)
-                add_item(entry, dest, "unrecognized", {}, "广告或垃圾视频")
+                add_item(
+                    entry,
+                    dest,
+                    "unrecognized",
+                    {},
+                    f"视频大小低于最小视频大小限制（{min_video_size_mb:g} MB）",
+                )
                 continue
             try:
                 entry_sha1 = str(entry.get("sha1") or "").strip().lower()
@@ -3867,10 +3972,7 @@ def run_p115_organizer(
                         "SHA1 已存在于媒体库现有文件",
                     )
                     continue
-                parsed = parse_media_filename(entry["name"])
-                metadata = dict(parsed)
                 source_type = "filename"
-                is_adult = metadata.get("media_type") == "adult"
                 ai_mode = _ai_mode(ai_config)
                 if not is_adult and ai_mode == "force":
                     ai_meta = _ai_identify(parsed, ai_config, proxy)
@@ -3900,9 +4002,23 @@ def run_p115_organizer(
                                 )
                                 if retry:
                                     metadata.update(retry)
+                                    tmdb_meta = retry
                                     source_type = "tmdb"
+                if (
+                    not is_adult
+                    and tmdb_enabled
+                    and not tmdb_meta
+                    and ai_mode != "force"
+                ):
+                    counts["unrecognized"] += 1
+                    rel = unique_rel(entry["rel_path"], redundant_used)
+                    dest = move_group(entry, sidecars, redundant_root, rel)
+                    redundant_used.add(rel)
+                    add_item(entry, dest, "unrecognized", metadata, "TMDB 未识别到影片")
+                    continue
                 if is_adult:
                     source_type = "filename_code"
+                api_meta = {}
                 if is_adult and metatube_enabled:
                     api_cache_key = _normalize_adult_code(str(metadata.get("code") or ""))
                     if api_cache_key not in metatube_cache:
@@ -3913,6 +4029,19 @@ def run_p115_organizer(
                     if api_meta:
                         metadata.update(api_meta)
                         source_type = "adult_api"
+                    else:
+                        counts["unrecognized"] += 1
+                        rel = unique_rel(entry["rel_path"], redundant_used)
+                        dest = move_group(entry, sidecars, redundant_root, rel)
+                        redundant_used.add(rel)
+                        add_item(
+                            entry,
+                            dest,
+                            "unrecognized",
+                            metadata,
+                            "MetaTube 未匹配到该番号",
+                        )
+                        continue
                 metadata["source_type"] = source_type
                 if (
                     not is_adult
