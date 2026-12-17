@@ -406,6 +406,7 @@ def sync_media(
         except Exception:  # noqa: BLE001
             logger.debug("同步进度回调异常", exc_info=True)
     new_entries: dict[str, dict] = {}
+    cleanup_dirs: set[Path] = set()
 
     def record_issue(text: str) -> None:
         _issue(issues, text)
@@ -415,6 +416,7 @@ def sync_media(
         if not output_rel:
             return False
         target = _safe_target(output_root, output_rel)
+        cleanup_dirs.add(target.parent)
         if target.is_symlink():
             raise OSError("目标位置是符号链接，已跳过清理")
         if not target.exists():
@@ -643,6 +645,7 @@ def sync_media(
                     # Remove the old path once the replacement was written.
                     try:
                         old_target = _safe_target(output_root, old_output_rel)
+                        cleanup_dirs.add(old_target.parent)
                         if old_target.exists() and not old_target.is_symlink() and old_target.is_file():
                             old_target.unlink()
                     except Exception as exc:
@@ -695,6 +698,18 @@ def sync_media(
         for file_id in result["entries_removed"]
         if file_id not in new_entries
     ]
+    for directory in sorted(
+        cleanup_dirs, key=lambda item: len(item.parts), reverse=True
+    ):
+        current = directory
+        while current != output_root:
+            try:
+                current.rmdir()
+            except OSError:
+                break
+            if current.parent == current:
+                break
+            current = current.parent
     emit_progress("finished", force=True)
     return result
 
