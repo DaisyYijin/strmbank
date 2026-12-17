@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import html
 import http.cookiejar
+import http.cookies
 import json
 import re
 import gzip
@@ -182,8 +183,46 @@ def search_tg(channels: str, query: str) -> dict:
     return {"status": "empty", "message": "TG 频道没有找到匹配资源", "items": []}
 
 
+class _GuanyingJar(http.cookiejar.CookieJar):
+    """Permissive single-site cookie jar matching the reference project's gyJar.
+
+    The site sometimes clears/sets verification cookies with a narrow path or
+    without a domain attribute. A strict browser-style jar drops them; the
+    reference sends every stored name/value back to the same site.
+    """
+
+    def __init__(self):
+        super().__init__()
+        self._values: dict[str, str] = {}
+
+    def extract_cookies(self, response, request):
+        try:
+            headers = response.headers.get_all("Set-Cookie") or []
+        except Exception:  # noqa: BLE001
+            headers = []
+        for header in headers:
+            try:
+                cookie = http.cookies.SimpleCookie()
+                cookie.load(header)
+                for name, morsel in cookie.items():
+                    if morsel.value or morsel.value == "":
+                        self._values[name] = morsel.value
+            except Exception:  # noqa: BLE001
+                continue
+
+    def add_cookie_header(self, request):
+        if self._values:
+            request.add_unredirected_header(
+                "Cookie", "; ".join(f"{name}={value}" for name, value in self._values.items())
+            )
+
+    def clear(self, *args, **kwargs):
+        self._values.clear()
+        super().clear(*args, **kwargs)
+
+
 def _guanying_opener(base: str) -> urllib.request.OpenerDirector:
-    jar = http.cookiejar.CookieJar()
+    jar = _GuanyingJar()
     return urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
 
 
@@ -362,15 +401,20 @@ def _guanying_captcha_fetch(
                 timeout=15,
             )
             body = raw.decode("utf-8", errors="replace")
-            if any(marker in body for marker in ("powSolve", "pow.core", "浏览器验证已过期")) and attempt == 0:
+            try:
+                probed = json.loads(body)
+            except json.JSONDecodeError:
+                probed = {}
+            is_challenge = (
+                any(marker in body for marker in ("powSolve", "pow.core", "浏览器验证已过期"))
+                or (isinstance(probed, dict) and probed.get("N") and probed.get("x") and probed.get("t"))
+            )
+            if is_challenge and attempt == 0:
                 solved, pow_message = _guanying_pow(opener, base)
                 if not solved:
                     return False, pow_message
                 continue
-            try:
-                payload = json.loads(body)
-            except json.JSONDecodeError:
-                payload = {}
+            payload = probed
             if not isinstance(payload, dict) or not payload.get("img") or not payload.get("text"):
                 return False, f"取观影验证码失败（HTTP {status}）：{body[:120]}"
             image_type = str(payload.get("type") or "jpeg")
@@ -403,15 +447,20 @@ def _guanying_captcha_check(
                 timeout=15,
             )
             body = raw.decode("utf-8", errors="replace")
-            if any(marker in body for marker in ("powSolve", "pow.core", "浏览器验证已过期")) and attempt == 0:
+            try:
+                probed = json.loads(body)
+            except json.JSONDecodeError:
+                probed = {}
+            is_challenge = (
+                any(marker in body for marker in ("powSolve", "pow.core", "浏览器验证已过期"))
+                or (isinstance(probed, dict) and probed.get("N") and probed.get("x") and probed.get("t"))
+            )
+            if is_challenge and attempt == 0:
                 solved, pow_message = _guanying_pow(opener, base)
                 if not solved:
                     return False, pow_message
                 continue
-            try:
-                payload = json.loads(body)
-            except json.JSONDecodeError:
-                payload = {}
+            payload = probed
             if isinstance(payload, dict) and str(payload.get("code")) == "200":
                 return True, ""
             return False, "未点中正确区域，请重试"

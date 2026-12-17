@@ -2512,7 +2512,8 @@ class AppService:
             if captcha_result.get("need_captcha"):
                 captcha_result["message"] = f"{message}；请完成验证码后继续登录"
                 return captcha_result
-            return {"ok": False, "message": message}
+            extra = str(captcha_result.get("message") or "").strip()
+            return {"ok": False, "message": f"{message}；{extra}" if extra and extra != message else message}
         if name == "盘搜":
             base = str(current.get("base_url") or "https://pansou.app")
             result = search_pansou(base, "测试")
