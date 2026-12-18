@@ -1531,7 +1531,7 @@
       const data = await api("/api/subscriptions/guanying/captcha/verify", {
         method: "POST",
         body: { captcha_id: captcha.id, points: captcha.points || [] },
-        timeoutMs: 25000,
+        timeoutMs: 12000,
       });
       if (data.ok) {
         state.subscriptionCaptcha = null;

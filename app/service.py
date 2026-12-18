@@ -2714,6 +2714,7 @@ class AppService:
             session["password"],
             opener=session["opener"],
             code=info,
+            allow_pow=False,
         )
         if login_ok:
             with self._subscription_captcha_lock:

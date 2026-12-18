@@ -290,6 +290,7 @@ def _guanying_login(
     password: str,
     opener: urllib.request.OpenerDirector | None = None,
     code: str = "",
+    allow_pow: bool = True,
 ) -> tuple[bool, str, urllib.request.OpenerDirector | None]:
     base = _normalize_base(base)
     if not base:
@@ -322,7 +323,7 @@ def _guanying_login(
                     marker in message or marker in body
                     for marker in ("浏览器验证", "powSolve", "pow.core", "验证已过期")
                 )
-                if needs_pow and attempt == 0:
+                if needs_pow and allow_pow and attempt == 0:
                     solved, pow_message = _guanying_pow(opener, base)
                     if solved:
                         continue
@@ -330,7 +331,7 @@ def _guanying_login(
                 if payload.get("captcha") or "验证码" in message:
                     return False, "观影登录需要验证码：" + message, opener
                 return False, f"观影登录失败：{message}", opener
-            if any(marker in body for marker in ("powSolve", "pow.core", "浏览器验证已过期")) and attempt == 0:
+            if allow_pow and any(marker in body for marker in ("powSolve", "pow.core", "浏览器验证已过期")) and attempt == 0:
                 solved, pow_message = _guanying_pow(opener, base)
                 if solved:
                     continue
@@ -466,33 +467,23 @@ def _guanying_captcha_check(
     }
     form = urllib.parse.urlencode({"do": "check", "info": info}).encode()
     try:
-        for attempt in range(2):
-            _, raw = _get(
-                base + "/res/captcha/2",
-                data=form,
-                opener=opener,
-                headers=headers,
-                timeout=15,
-            )
-            body = raw.decode("utf-8", errors="replace")
-            try:
-                probed = json.loads(body)
-            except json.JSONDecodeError:
-                probed = {}
-            is_challenge = (
-                any(marker in body for marker in ("powSolve", "pow.core", "浏览器验证已过期"))
-                or (isinstance(probed, dict) and probed.get("N") and probed.get("x") and probed.get("t"))
-            )
-            if is_challenge and attempt == 0:
-                solved, pow_message = _guanying_pow(opener, base)
-                if not solved:
-                    return False, pow_message
-                continue
-            payload = probed
-            if isinstance(payload, dict) and str(payload.get("code")) == "200":
-                return True, ""
-            return False, "未点中正确区域，请重试"
-        return False, "观影验证码校验失败"
+        _, raw = _get(
+            base + "/res/captcha/2",
+            data=form,
+            opener=opener,
+            headers=headers,
+            timeout=10,
+        )
+        body = raw.decode("utf-8", errors="replace")
+        try:
+            payload = json.loads(body)
+        except json.JSONDecodeError:
+            payload = {}
+        if isinstance(payload, dict) and str(payload.get("code")) == "200":
+            return True, ""
+        if isinstance(payload, dict) and payload.get("N") and payload.get("x") and payload.get("t"):
+            return False, "观影验证会话已过期，请点击「换一张」重试"
+        return False, "未点中正确区域，请重试"
     except Exception as exc:  # noqa: BLE001
         return False, f"观影验证码校验失败：{exc}"
 
