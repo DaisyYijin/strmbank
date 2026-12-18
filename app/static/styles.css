@@ -6268,9 +6268,9 @@ html[data-theme="dark"] .subscription-source-test-result.error { color: #fca5a5;
 .subscription-captcha-marker text { fill: #fff; font-size: 10px; font-weight: 700; pointer-events: none; user-select: none; }
 
 /* keep subscription card actions inside the card */
-.subscription-card-actions { flex-wrap: wrap; justify-content: flex-start; align-items: center; gap: 6px 8px; min-width: 0; }
-.subscription-card-actions .badge { flex: 0 0 auto; }
-.subscription-card-actions .btn { flex: 0 0 auto; max-width: 100%; padding: 6px 10px; min-height: 32px; font-size: 12px; white-space: nowrap; }
+.subscription-card-actions { flex-wrap: nowrap; justify-content: flex-start; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
+.subscription-card-actions .badge { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.subscription-card-actions .btn { flex: 0 0 auto; max-width: none; padding: 6px 9px; min-height: 32px; font-size: 12px; white-space: nowrap; }
 .subscription-card-main { min-width: 0; overflow: hidden; }
 /* unified WeCom notification form grid */
 .wecom-form-grid { align-items: start; }

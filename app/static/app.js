@@ -856,6 +856,10 @@
       : `<div class="${className} subscription-poster-empty">${icon("film", 26)}</div>`;
   }
 
+  function subscriptionDetailAttrs(item, id) {
+    return `data-id="${esc(id)}" data-title="${esc(item.title || "")}" data-original-title="${esc(item.original_title || "")}" data-media-type="${esc(item.media_type || "")}" data-tmdb-id="${esc(item.tmdb_id || "")}" data-year="${esc(item.year || "")}" data-overview="${esc(item.overview || "")}"`;
+  }
+
   function subscriptionResultCardHtml(item, index, source, added) {
     return `<article class="subscription-card cinema-result-card">
       ${subscriptionPosterHtml(item)}
@@ -869,7 +873,7 @@
           ${added
             ? `<button class="btn btn-secondary btn-sm" type="button" data-action="remove-subscription" data-id="${esc(item.media_type)}-${esc(item.tmdb_id)}">取消订阅</button>`
             : `<button class="btn btn-primary btn-sm" type="button" data-action="add-subscription" data-index="${index}" data-source="${source}">订阅</button>`}
-          ${added ? `<button class="btn btn-secondary btn-sm" type="button" data-action="view-subscription-detail" data-id="${esc(item.media_type)}-${esc(item.tmdb_id)}">${icon("search", 14)}查看详情</button>` : ""}
+          <button class="btn btn-secondary btn-sm" type="button" data-action="view-subscription-detail" ${subscriptionDetailAttrs(item, `${item.media_type}-${item.tmdb_id}`)}>${icon("search", 14)}查看详情</button>
         </div>
       </div>
     </article>`;
@@ -942,7 +946,18 @@
     state.modal = { type: "subscription-detail", id, title: "订阅详情", loading: true, data: null, error: null };
     renderModal();
     try {
-      const data = await api("/api/subscriptions/detail", { method: "POST", body: { id } });
+      const data = await api("/api/subscriptions/detail", {
+        method: "POST",
+        body: {
+          id,
+          title: button.dataset.title || "",
+          original_title: button.dataset.originalTitle || "",
+          media_type: button.dataset.mediaType || "",
+          tmdb_id: button.dataset.tmdbId || "",
+          year: button.dataset.year || "",
+          overview: button.dataset.overview || "",
+        },
+      });
       if (!state.modal || state.modal.type !== "subscription-detail" || state.modal.id !== id) return;
       state.modal.data = data;
       state.modal.loading = false;
@@ -1263,7 +1278,7 @@
                     <p class="subscription-overview">${esc(item.overview || "TMDB 暂无简介")}</p>
                     <div class="subscription-card-actions">
                       <span class="badge badge-muted">TMDB ${esc(item.tmdb_id)}</span>
-                      <button class="btn btn-secondary btn-sm" type="button" data-action="view-subscription-detail" data-id="${esc(item.id)}">${icon("search", 14)}查看详情</button>
+                      <button class="btn btn-secondary btn-sm" type="button" data-action="view-subscription-detail" ${subscriptionDetailAttrs(item, item.id)}>${icon("search", 14)}查看详情</button>
                       <button class="btn btn-ghost btn-danger-ghost btn-sm" type="button" data-action="remove-subscription" data-id="${esc(item.id)}">${icon("trash", 14)}取消订阅</button>
                     </div>
                   </div>

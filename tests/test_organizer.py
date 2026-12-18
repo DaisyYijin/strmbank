@@ -1756,6 +1756,38 @@ class OrganizerServiceTests(unittest.TestCase):
         self.assertEqual(sources["观影"]["status"], "empty")
         self.assertEqual(sources["RE0"]["status"], "disabled")
 
+    def test_subscription_detail_works_without_subscription(self) -> None:
+        self.service.update_subscription_settings(
+            {
+                "providers": {
+                    "盘搜": {"enabled": True, "base_url": "https://pansou.example"},
+                }
+            }
+        )
+        with patch(
+            "app.service.search_source",
+            return_value={
+                "status": "ok",
+                "message": "找到 1 条盘搜资源",
+                "items": [{"title": "埃什夫·泰克 4K", "url": "magnet:?xt=urn:btih:demo", "type": "magnet", "source": "盘搜"}],
+            },
+        ):
+            detail = self.service.get_subscription_detail(
+                {
+                    "id": "tv-337372",
+                    "title": "埃什夫·泰克",
+                    "media_type": "tv",
+                    "tmdb_id": "337372",
+                    "year": "2026",
+                    "overview": "测试简介",
+                }
+            )
+        self.assertEqual(detail["subscription"]["title"], "埃什夫·泰克")
+        self.assertFalse(detail["subscription"]["subscribed"])
+        self.assertEqual(detail["total"], 1)
+        sources = {item["name"]: item for item in detail["sources"]}
+        self.assertEqual(sources["盘搜"]["status"], "ok")
+
     def test_scraper_config_persists_and_auto_starts_after_sync(self) -> None:
         initial = self.service.get_scraper()
         self.assertFalse(initial["enabled"])

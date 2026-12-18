@@ -40,6 +40,7 @@ from .browser_runtime import BrowserRuntime
 from .browser_login import (
     fetch_guanying_browser_cookies,
     guanying_browser_login_start,
+    guanying_browser_search,
     guanying_browser_verify_captcha,
     verify_browser_login,
 )
@@ -56,6 +57,7 @@ from .subscription_sources import (
     _guanying_captcha_info,
     _guanying_login,
     _guanying_opener,
+    parse_guanying_search_results,
     search_pansou,
     search_source,
     USER_AGENT as GUANYING_USER_AGENT,
@@ -2514,6 +2516,12 @@ class AppService:
                         str(current.get("username") or ""),
                         str(current.get("password") or ""),
                     )
+                if browser_result.get("ok") and browser_result.get("storage_state"):
+                    self._save_guanying_browser_session(
+                        base,
+                        str(current.get("username") or ""),
+                        browser_result.get("storage_state"),
+                    )
                 return {
                     "ok": bool(browser_result.get("ok")),
                     "message": str(browser_result.get("message") or "观影登录失败"),
@@ -2698,6 +2706,61 @@ class AppService:
             browser_config["executable_path"] = executable
         return browser_config
 
+    def _save_guanying_browser_session(self, base: str, username: str, state: object) -> None:
+        if not isinstance(state, dict) or not state.get("cookies"):
+            return
+        payload = {
+            "base": str(base or "").rstrip("/"),
+            "username": str(username or ""),
+            "storage_state": state,
+            "created_at": time.time(),
+        }
+        try:
+            with self.db() as conn:
+                _set_meta(conn, "guanying_browser_session", json.dumps(payload, ensure_ascii=False))
+        except Exception:  # noqa: BLE001
+            logger.debug("保留观影浏览器会话失败", exc_info=True)
+
+    def _load_guanying_browser_session(self, base: str, username: str) -> dict:
+        try:
+            with self.db() as conn:
+                raw = _meta(conn).get("guanying_browser_session", "")
+            payload = json.loads(raw) if raw else {}
+        except Exception:  # noqa: BLE001
+            return {}
+        if not isinstance(payload, dict):
+            return {}
+        if str(payload.get("base") or "").rstrip("/") != str(base or "").rstrip("/"):
+            return {}
+        if str(payload.get("username") or "") != str(username or ""):
+            return {}
+        if time.time() - float(payload.get("created_at") or 0) > 7 * 86400:
+            return {}
+        state = payload.get("storage_state")
+        return state if isinstance(state, dict) and state.get("cookies") else {}
+
+    def _guanying_provider_search(self, provider: dict, query: str) -> dict:
+        base = self._subscription_test_url(str(provider.get("base_url") or ""))
+        username = str(provider.get("username") or "")
+        password = str(provider.get("password") or "")
+        browser_config = self._guanying_browser_config()
+        if browser_config:
+            state = self._load_guanying_browser_session(base, username)
+            if not state:
+                return {
+                    "status": "error",
+                    "message": "观影尚未完成浏览器登录，请点击测试连接并完成验证码登录",
+                    "items": [],
+                }
+            result = guanying_browser_search(base, query, state, browser_config)
+            if not result.get("ok"):
+                if result.get("session_expired"):
+                    return {"status": "error", "message": str(result.get("message") or "观影会话已失效"), "items": []}
+                return {"status": "error", "message": str(result.get("message") or "观影搜索失败"), "items": []}
+            parsed = parse_guanying_search_results(base, str(result.get("body") or ""), result.get("details") or [])
+            return parsed
+        return search_source("观影", provider, query)
+
     def _store_guanying_browser_captcha(
         self, result: dict, base: str, username: str, password: str
     ) -> dict:
@@ -2793,6 +2856,8 @@ class AppService:
                         return self._store_guanying_browser_captcha(
                             refreshed, base, existing["username"], existing["password"]
                         )
+                    if refreshed.get("ok") and refreshed.get("storage_state"):
+                        self._save_guanying_browser_session(base, existing["username"], refreshed.get("storage_state"))
                     return {"ok": bool(refreshed.get("ok")), "message": str(refreshed.get("message") or "观影登录失败")}
             return self._create_guanying_captcha(
                 base,
@@ -2833,6 +2898,10 @@ class AppService:
             if result.get("ok"):
                 with self._subscription_captcha_lock:
                     self._subscription_captcha_sessions.pop(captcha_id, None)
+                if result.get("storage_state"):
+                    self._save_guanying_browser_session(
+                        session["base"], session["username"], result.get("storage_state")
+                    )
             return result
         info = _guanying_captcha_info(points)
         ok, message = _guanying_captcha_check(session["opener"], session["base"], info)
@@ -2864,7 +2933,23 @@ class AppService:
             None,
         )
         if not subscription:
-            raise ServiceError("订阅条目不存在或已经取消订阅", 404, "subscription_not_found")
+            title = str(payload.get("title") or "").strip()
+            media_type = str(payload.get("media_type") or "").strip()
+            tmdb_id = str(payload.get("tmdb_id") or "").strip()
+            if not media_type and "-" in subscription_id:
+                media_type, tmdb_id = subscription_id.split("-", 1)
+            if not title and not tmdb_id:
+                raise ServiceError("订阅条目不存在或已经取消订阅", 404, "subscription_not_found")
+            subscription = {
+                "id": subscription_id,
+                "title": title,
+                "original_title": str(payload.get("original_title") or "").strip(),
+                "overview": str(payload.get("overview") or "").strip(),
+                "year": str(payload.get("year") or "").strip(),
+                "media_type": media_type,
+                "tmdb_id": tmdb_id,
+                "subscribed": False,
+            }
         with self.db() as conn:
             config = self._load_subscription_settings(
                 _meta(conn).get("subscription_provider_settings", "")
@@ -2888,7 +2973,11 @@ class AppService:
                     "message": "该来源尚未启用",
                     "items": [],
                 }
-            result = search_source(name, provider, query, browser_ready=browser_ready)
+            result = (
+                self._guanying_provider_search(provider, query)
+                if name == "观影"
+                else search_source(name, provider, query, browser_ready=browser_ready)
+            )
             return {
                 "name": name,
                 "enabled": True,

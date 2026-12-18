@@ -360,7 +360,12 @@ def guanying_browser_login_start(
         )
         payload = _guanying_parse_login_response(login_text or "")
         if str(payload.get("code")) in {"0", "200"}:
-            return {"ok": True, "need_captcha": False, "message": "观影账号登录通过"}
+            return {
+                "ok": True,
+                "need_captcha": False,
+                "message": "观影账号登录通过",
+                "storage_state": browser.storage_snapshot(base),
+            }
         message = str(payload.get("msg") or "观影登录失败")
         needs_captcha = bool(payload.get("captcha")) or "验证码" in message
         if not needs_captcha:
@@ -473,7 +478,12 @@ def guanying_browser_verify_captcha(
         )
         login_payload = _guanying_parse_login_response(login_text or "")
         if str(login_payload.get("code")) in {"0", "200"}:
-            return {"ok": True, "need_captcha": False, "message": "观影账号登录通过"}
+            return {
+                "ok": True,
+                "need_captcha": False,
+                "message": "观影账号登录通过",
+                "storage_state": browser.storage_snapshot(base),
+            }
         return {
             "ok": False,
             "need_captcha": bool(login_payload.get("captcha")),
@@ -481,6 +491,90 @@ def guanying_browser_verify_captcha(
         }
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "need_captcha": False, "message": f"观影验证码校验失败：{exc}"}
+    finally:
+        if browser is not None:
+            try:
+                browser.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+
+def guanying_browser_search(
+    base_url: str,
+    query: str,
+    storage_state: dict,
+    browser_config: dict,
+) -> dict:
+    """Run Guanying search and detail fetches inside the logged-in browser."""
+    base = str(base_url or "").rstrip("/")
+    executable = str(browser_config.get("executable_path") or "").strip()
+    if not executable:
+        return {"ok": False, "session_expired": False, "message": "请先下载内置浏览器或填写浏览器程序路径"}
+    browser = None
+    try:
+        from .cdp_client import CDPBrowser
+
+        timeout = max(12.0, min(60.0, float(browser_config.get("timeout") or 45)))
+        browser = CDPBrowser(
+            executable,
+            headless=bool(browser_config.get("headless", True)),
+            timeout=timeout,
+        )
+        browser.restore_storage(base, storage_state or {})
+        time.sleep(0.6)
+        search_url = base + "/search?q=" + urllib.parse.quote(query) + "&type=4"
+        body = browser.evaluate(
+            """(async ({url}) => {
+                try {
+                    const response = await fetch(url, {credentials: 'include'});
+                    return await response.text();
+                } catch (error) {
+                    return 'ERROR:' + error;
+                }
+            })"""
+            + f"({json.dumps({'url': search_url})})"
+        )
+        body = str(body or "")
+        if any(marker in body for marker in ("powSolve", "pow.core", "浏览器验证已过期", '"code":419')):
+            return {
+                "ok": False,
+                "session_expired": True,
+                "message": "观影登录状态已失效，请重新点击测试连接完成验证",
+            }
+        match = re.search(r"_obj\.search\s*=\s*(\{.*?\})\s*;", body, re.S)
+        detail_pages: list[str] = []
+        if match:
+            try:
+                payload = json.loads(match.group(1))
+                rows = payload.get("l") if isinstance(payload, dict) else {}
+                ids = rows.get("i") if isinstance(rows, dict) else []
+                dirs = rows.get("d") if isinstance(rows, dict) else []
+                urls = []
+                for index, item_id in enumerate((ids or [])[:15]):
+                    if not item_id:
+                        continue
+                    kind = str(dirs[index]) if index < len(dirs or []) and dirs[index] else "bt"
+                    urls.append(f"{base}/{'bt' if kind == 'bt' else kind}/{item_id}")
+                if urls:
+                    details = browser.evaluate(
+                        """(async ({urls}) => {
+                            return await Promise.all(urls.map(async (url) => {
+                                try {
+                                    const response = await fetch(url, {credentials: 'include'});
+                                    return await response.text();
+                                } catch (error) {
+                                    return '';
+                                }
+                            }));
+                        })"""
+                        + f"({json.dumps({'urls': urls})})"
+                    )
+                    detail_pages = [str(item or "") for item in (details or [])]
+            except Exception:  # noqa: BLE001
+                detail_pages = []
+        return {"ok": True, "body": body, "details": detail_pages}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "session_expired": False, "message": f"观影浏览器搜索失败：{exc}"}
     finally:
         if browser is not None:
             try:

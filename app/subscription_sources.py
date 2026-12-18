@@ -576,3 +576,38 @@ def search_source(name: str, provider: dict, query: str, browser_ready: bool = F
             "items": [],
         }
     return {"status": "unavailable", "message": "未知资源来源", "items": []}
+
+
+def parse_guanying_search_results(base: str, body: str, detail_pages: list | None = None) -> dict:
+    """Parse Guanying search HTML returned by the real browser session."""
+    base = str(base or "").rstrip("/")
+    try:
+        match = re.search(r"_obj\.search\s*=\s*(\{.*?\})\s*;", str(body or ""), re.S)
+        if not match:
+            return {"status": "empty", "message": "观影未返回搜索结果", "items": []}
+        obj = json.loads(match.group(1))
+        rows = obj.get("l") if isinstance(obj, dict) else None
+        if not isinstance(rows, dict):
+            return {"status": "empty", "message": "观影搜索响应中没有资源", "items": []}
+        titles = rows.get("title") or []
+        ids = rows.get("i") or []
+        dirs = rows.get("d") or []
+        sizes = rows.get("size") or []
+        details = detail_pages if isinstance(detail_pages, list) else []
+        items = []
+        for index, title in enumerate(titles[:15]):
+            if index >= len(ids):
+                break
+            item_id = str(ids[index])
+            kind = str(dirs[index]) if index < len(dirs) and dirs[index] else "bt"
+            detail_url = f"{base}/{'bt' if kind == 'bt' else kind}/{item_id}"
+            detail_body = str(details[index]) if index < len(details) and details[index] else ""
+            found = MAGNET_RE.search(detail_body) if detail_body else None
+            magnet = found.group(0) if found else ""
+            link = magnet or detail_url
+            items.append(_normalize_item(str(title), link, "观影", {"size": sizes[index] if index < len(sizes) else ""}))
+        if not items:
+            return {"status": "empty", "message": "观影没有找到匹配资源", "items": []}
+        return {"status": "ok", "message": f"找到 {len(items)} 条观影资源", "items": items}
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": f"观影搜索结果解析失败：{exc}", "items": []}
