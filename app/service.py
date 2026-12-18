@@ -57,10 +57,18 @@ from .subscription_sources import (
     _guanying_captcha_info,
     _guanying_login,
     _guanying_opener,
+    _resource_type,
+    parse_guanying_detail_items,
     parse_guanying_search_results,
     search_pansou,
     search_source,
     USER_AGENT as GUANYING_USER_AGENT,
+)
+from .source_browser_ops import (
+    dian_browser_operation,
+    guanying_browser_lookup,
+    mukaku_browser_lookup,
+    re0_browser_operation,
 )
 from .generator import (
     DEFAULT_DATA_EXTENSIONS,
@@ -2558,30 +2566,46 @@ class AppService:
                 return {"ok": False, "message": "请填写不太灵影视的访问令牌或账号密码"}
             if not token:
                 return {"ok": False, "message": "不太灵影视账号登录需要图形验证码，请粘贴浏览器登录后的 VIP Token"}
-            result = search_source("不太灵影视", current, "测试")
+            result = (
+                self._mukaku_provider_search(current, "测试")
+                if self._guanying_browser_config()
+                else search_source("不太灵影视", current, "测试")
+            )
             if result["status"] in {"ok", "empty"}:
-                return {"ok": True, "message": "不太灵影视访问令牌验证通过"}
+                return {"ok": True, "message": "不太灵影视浏览器通道和访问令牌验证通过"}
             return {"ok": False, "message": result.get("message") or "不太灵影视令牌验证未通过"}
         if name in {"RE0", "颠影"}:
-            executable = (
-                str(browser_config.get("executable_path") or "").strip()
-                or self.browser_runtime.installed_path()
-            )
-            if not executable and not str(browser_config.get("cdp_url") or "").strip():
+            check_browser = self._guanying_browser_config()
+            if not check_browser:
                 return {
                     "ok": False,
                     "message": f"{name} 需要浏览器模拟，请先下载内置浏览器或填写浏览器程序路径 / CDP 地址",
                 }
-            check_browser = dict(browser_config)
-            if executable:
-                check_browser["executable_path"] = executable
-            return verify_browser_login(
-                name,
-                str(current.get("base_url") or ""),
-                str(current.get("username") or current.get("email") or ""),
+            if name == "RE0":
+                base = str(current.get("base_url") or "https://re0.me").rstrip("/")
+                result = re0_browser_operation(
+                    base,
+                    str(current.get("username") or ""),
+                    str(current.get("password") or ""),
+                    "",
+                    "",
+                    check_browser,
+                    self._load_named_browser_session("re0_browser_session", base),
+                )
+                if result.get("ok") and result.get("storage_state"):
+                    self._save_named_browser_session("re0_browser_session", result["storage_state"], base)
+                return {"ok": bool(result.get("ok")), "message": str(result.get("message") or "RE0 登录失败")}
+            result = dian_browser_operation(
+                str(current.get("email") or current.get("username") or ""),
                 str(current.get("password") or ""),
+                "",
+                "",
                 check_browser,
+                self._load_named_browser_session("dian_browser_session", "https://m.dian115.com"),
             )
+            if result.get("ok") and result.get("storage_state"):
+                self._save_named_browser_session("dian_browser_session", result["storage_state"], "https://m.dian115.com")
+            return {"ok": bool(result.get("ok")), "message": str(result.get("message") or "颠影登录失败")}
         if name == "TG 频道":
             channels = [
                 line.strip().lstrip("@")
@@ -2739,10 +2763,46 @@ class AppService:
         state = payload.get("storage_state")
         return state if isinstance(state, dict) and state.get("cookies") else {}
 
-    def _guanying_provider_search(self, provider: dict, query: str) -> dict:
+    def _save_named_browser_session(self, key: str, state: object, base: str = "") -> None:
+        if not isinstance(state, dict) or not state.get("cookies"):
+            return
+        try:
+            with self.db() as conn:
+                _set_meta(
+                    conn,
+                    key,
+                    json.dumps({"base": str(base or "").rstrip("/"), "storage_state": state, "created_at": time.time()}, ensure_ascii=False),
+                )
+        except Exception:  # noqa: BLE001
+            logger.debug("保存浏览器会话失败：%s", key, exc_info=True)
+
+    def _load_named_browser_session(self, key: str, base: str = "") -> dict:
+        try:
+            with self.db() as conn:
+                raw = _meta(conn).get(key, "")
+            payload = json.loads(raw) if raw else {}
+        except Exception:  # noqa: BLE001
+            return {}
+        if not isinstance(payload, dict):
+            return {}
+        stored_base = str(payload.get("base") or "").rstrip("/")
+        if base and stored_base and stored_base != str(base).rstrip("/"):
+            return {}
+        state = payload.get("storage_state")
+        return state if isinstance(state, dict) and state.get("cookies") else {}
+
+    def _guanying_provider_search(
+        self,
+        provider: dict,
+        query: str,
+        *,
+        original_title: str = "",
+        media_type: str = "",
+        tmdb_id: str = "",
+        year: str = "",
+    ) -> dict:
         base = self._subscription_test_url(str(provider.get("base_url") or ""))
         username = str(provider.get("username") or "")
-        password = str(provider.get("password") or "")
         browser_config = self._guanying_browser_config()
         if browser_config:
             state = self._load_guanying_browser_session(base, username)
@@ -2752,18 +2812,76 @@ class AppService:
                     "message": "观影尚未完成浏览器登录，请点击测试连接并完成验证码登录",
                     "items": [],
                 }
-            result = guanying_browser_search(base, query, state, browser_config)
-            if not result.get("ok"):
-                if result.get("session_expired"):
-                    return {"status": "error", "message": str(result.get("message") or "观影会话已失效"), "items": []}
-                return {"status": "error", "message": str(result.get("message") or "观影搜索失败"), "items": []}
-            parsed = parse_guanying_search_results(
-                str(result.get("base") or base),
-                str(result.get("body") or ""),
-                result.get("details") or [],
-            )
-            return parsed
+            if media_type in {"movie", "tv"} and tmdb_id:
+                result = guanying_browser_lookup(
+                    base, query, original_title, media_type, str(tmdb_id), str(year or ""), state, browser_config
+                )
+                if not result.get("ok"):
+                    return {"status": "error", "message": str(result.get("message") or "观影查询失败"), "items": []}
+                if not result.get("found"):
+                    return {"status": "empty", "message": str(result.get("message") or "观影没有找到匹配影片"), "items": []}
+                items = parse_guanying_detail_items(result.get("detail") or {}, str(result.get("base") or base))
+                if not items:
+                    return {"status": "empty", "message": "观影影片清单暂无资源", "items": []}
+                return {"status": "ok", "message": f"找到 {len(items)} 条观影资源", "items": items}
+            result = search_source("观影", provider, query)
+            return result
         return search_source("观影", provider, query)
+
+    def _mukaku_provider_search(
+        self,
+        provider: dict,
+        query: str,
+        *,
+        original_title: str = "",
+        media_type: str = "",
+        tmdb_id: str = "",
+        year: str = "",
+    ) -> dict:
+        browser_config = self._guanying_browser_config()
+        if not browser_config:
+            return search_source("不太灵影视", provider, query, browser_ready=False)
+        token = str(provider.get("token") or "").strip()
+        if not token and provider.get("username") and provider.get("password"):
+            token = str(provider.get("token") or "")
+        result = mukaku_browser_lookup(
+            str(provider.get("base_url") or "https://web5.mukaku.com"),
+            query,
+            original_title,
+            media_type,
+            str(tmdb_id or ""),
+            str(year or ""),
+            token,
+            browser_config,
+            self._load_named_browser_session("mukaku_browser_session", str(provider.get("base_url") or "")),
+        )
+        if not result.get("ok"):
+            return {"status": "error", "message": str(result.get("message") or "不太灵查询失败"), "items": []}
+        if result.get("storage_state"):
+            self._save_named_browser_session(
+                "mukaku_browser_session",
+                result["storage_state"],
+                str(provider.get("base_url") or "https://web5.mukaku.com"),
+            )
+        if not result.get("found"):
+            return {"status": "empty", "message": str(result.get("message") or "不太灵没有找到匹配影片"), "items": []}
+        items = []
+        for row in result.get("items") or []:
+            link = str(row.get("link") or "").strip()
+            if not link:
+                continue
+            items.append({
+                "title": str(row.get("seed_name") or link),
+                "url": link,
+                "type": _resource_type(link),
+                "source": "不太灵影视",
+                "password": str(row.get("code") or ""),
+                "size": "",
+                "date": "",
+            })
+        if not items:
+            return {"status": "empty", "message": f"站内影片：{result.get('title') or ''}，没有读取到资源，确认 VIP Token 仍有效", "items": []}
+        return {"status": "ok", "message": f"找到 {len(items)} 条不太灵影视资源", "items": items}
 
     def _store_guanying_browser_captcha(
         self, result: dict, base: str, username: str, password: str
@@ -2959,6 +3077,10 @@ class AppService:
                 _meta(conn).get("subscription_provider_settings", "")
             )
         query = str(subscription.get("title") or "").strip()
+        original_title = str(subscription.get("original_title") or "").strip()
+        media_type = str(subscription.get("media_type") or "").strip().lower()
+        tmdb_id = str(subscription.get("tmdb_id") or "").strip()
+        year = str(subscription.get("year") or "").strip()
         definitions = self._subscription_provider_definitions()
         browser_config = config.get("browser") or {}
         browser_ready = bool(
@@ -2977,11 +3099,56 @@ class AppService:
                     "message": "该来源尚未启用",
                     "items": [],
                 }
-            result = (
-                self._guanying_provider_search(provider, query)
-                if name == "观影"
-                else search_source(name, provider, query, browser_ready=browser_ready)
-            )
+            if name == "观影":
+                result = self._guanying_provider_search(
+                    provider, query, original_title=original_title, media_type=media_type, tmdb_id=tmdb_id, year=year
+                )
+            elif name == "不太灵影视":
+                result = self._mukaku_provider_search(
+                    provider, query, original_title=original_title, media_type=media_type, tmdb_id=tmdb_id, year=year
+                )
+            elif name in {"RE0", "颠影"}:
+                browser_config = self._guanying_browser_config()
+                if not browser_config:
+                    result = {"status": "error", "message": f"{name} 需要内置浏览器，请先下载内置浏览器或填写程序路径", "items": []}
+                elif name == "RE0":
+                    base = str(provider.get("base_url") or "https://re0.me").rstrip("/")
+                    operation = re0_browser_operation(
+                        base,
+                        str(provider.get("username") or ""),
+                        str(provider.get("password") or ""),
+                        media_type,
+                        tmdb_id,
+                        browser_config,
+                        self._load_named_browser_session("re0_browser_session", base),
+                    )
+                    if operation.get("ok") and operation.get("storage_state"):
+                        self._save_named_browser_session("re0_browser_session", operation["storage_state"], base)
+                    items = operation.get("items") or []
+                    result = {
+                        "status": "ok" if operation.get("ok") and items else ("empty" if operation.get("ok") else "error"),
+                        "message": operation.get("message") or (f"找到 {len(items)} 条 RE0 资源" if operation.get("ok") else "RE0 查询失败"),
+                        "items": items,
+                    }
+                else:
+                    operation = dian_browser_operation(
+                        str(provider.get("email") or provider.get("username") or ""),
+                        str(provider.get("password") or ""),
+                        media_type,
+                        tmdb_id,
+                        browser_config,
+                        self._load_named_browser_session("dian_browser_session", "https://m.dian115.com"),
+                    )
+                    if operation.get("ok") and operation.get("storage_state"):
+                        self._save_named_browser_session("dian_browser_session", operation["storage_state"], "https://m.dian115.com")
+                    items = operation.get("items") or []
+                    result = {
+                        "status": "ok" if operation.get("ok") and items else ("empty" if operation.get("ok") else "error"),
+                        "message": operation.get("message") or (f"找到 {len(items)} 条颠影资源" if operation.get("ok") else "颠影查询失败"),
+                        "items": items,
+                    }
+            else:
+                result = search_source(name, provider, query, browser_ready=browser_ready)
             return {
                 "name": name,
                 "enabled": True,

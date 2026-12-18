@@ -410,7 +410,7 @@ class TransferServiceTests(unittest.TestCase):
         self.assertEqual(browser_guanying.call_args.args[:3], ("https://movie.example.com", "user", "pass"))
         guanying_login.assert_not_called()
         with patch(
-            "app.service.verify_browser_login",
+            "app.service.re0_browser_operation",
             return_value={"ok": True, "message": "RE0 账号登录通过"},
         ) as browser_login:
             verified = self.service.test_subscription_provider(
@@ -420,7 +420,7 @@ class TransferServiceTests(unittest.TestCase):
                 }
             )
         self.assertTrue(verified["ok"])
-        self.assertEqual(browser_login.call_args.args[0], "RE0")
+        self.assertEqual(browser_login.call_args.args[0], "https://re0.example.com")
 
     def test_guanying_captcha_flow(self) -> None:
         self.service.update_subscription_settings(

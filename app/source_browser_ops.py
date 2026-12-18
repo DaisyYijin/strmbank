@@ -1,0 +1,791 @@
+from __future__ import annotations
+
+import base64
+import json
+import random
+import re
+import time
+import urllib.parse
+from typing import Any
+
+from .cdp_client import CDPBrowser
+from .browser_login import GUANYING_BROWSER_UA
+
+
+def _browser(base: str, browser_config: dict, storage_state: dict | None = None, *, timeout: float | None = None) -> CDPBrowser:
+    executable = str(browser_config.get("executable_path") or "").strip()
+    if not executable:
+        raise RuntimeError("请先下载内置浏览器或填写浏览器程序路径")
+    value = float(timeout or max(35.0, min(90.0, float(browser_config.get("timeout") or 60))))
+    browser = CDPBrowser(executable, headless=bool(browser_config.get("headless", True)), timeout=value)
+    try:
+        if storage_state:
+            browser.restore_storage(base, storage_state)
+        else:
+            browser.goto(base.rstrip("/") + "/", wait_seconds=1.2)
+        return browser
+    except Exception:
+        browser.close()
+        raise
+
+
+def _origin(browser: CDPBrowser, base: str) -> str:
+    return str(browser.evaluate("location.origin", await_promise=False) or base).rstrip("/")
+
+
+def _fetch(browser: CDPBrowser, url: str, *, method: str = "GET", headers: dict | None = None, body: str | None = None) -> dict:
+    payload = json.dumps({"url": url, "method": method, "headers": headers or {}, "body": body}, ensure_ascii=False)
+    return browser.evaluate(
+        """(async ({url, method, headers, body}) => {
+            try {
+                const response = await fetch(url, {method, headers, body: body == null ? undefined : body, credentials: 'include'});
+                return {status: response.status, url: response.url, text: await response.text()};
+            } catch (error) {
+                return {status: 0, url, text: 'ERROR:' + error};
+            }
+        })("""
+        + payload
+        + ")"
+    ) or {}
+
+
+def _norm_title(value: object) -> str:
+    text = str(value or "").lower()
+    return re.sub(r"[^0-9a-z\u4e00-\u9fff]+", "", text)
+
+
+def _title_level(name: str, candidates: list[str]) -> int:
+    key = _norm_title(name)
+    if not key:
+        return 0
+    best = 0
+    for candidate in candidates:
+        other = _norm_title(candidate)
+        if not other:
+            continue
+        if key == other:
+            best = max(best, 3)
+        elif key in other or other in key:
+            best = max(best, 2)
+    return best
+
+
+def _parse_guanying_titles(body: str) -> list[dict]:
+    match = re.search(r"_obj\.search\s*=\s*(\{.*?\})\s*;", body or "", re.S)
+    if not match:
+        return []
+    try:
+        payload = json.loads(match.group(1))
+    except Exception:  # noqa: BLE001
+        return []
+    rows = payload.get("l") if isinstance(payload, dict) else None
+    if not isinstance(rows, dict):
+        return []
+    ids, dirs, titles, years = rows.get("i") or [], rows.get("d") or [], rows.get("title") or [], rows.get("year") or []
+    out = []
+    for index, item_id in enumerate(ids):
+        title = str(titles[index] if index < len(titles) else "").strip()
+        if not item_id or not title:
+            continue
+        out.append({
+            "id": str(item_id),
+            "d": str(dirs[index] if index < len(dirs) else ""),
+            "title": title,
+            "year": str(years[index] if index < len(years) else ""),
+        })
+    return out
+
+
+def _pick_guanying_title(media_type: str, names: list[str], year: str, titles: list[dict]) -> dict | None:
+    best = None
+    best_score = 0
+    try:
+        target_year = int(str(year or "")[:4])
+    except ValueError:
+        target_year = 0
+    for title in titles:
+        kind = str(title.get("d") or "")
+        if media_type == "movie" and kind != "mv":
+            continue
+        if media_type == "tv" and kind not in {"tv", "ac"}:
+            continue
+        names_to_try = [title.get("title") or ""] + str(title.get("title") or "").split()
+        level = max((_title_level(name, names_to_try) for name in names if name), default=0)
+        if not level:
+            continue
+        score = level * 10
+        try:
+            site_year = int(str(title.get("year") or "")[:4])
+        except ValueError:
+            site_year = 0
+        if target_year and site_year:
+            diff = abs(site_year - target_year)
+            if diff > 1:
+                continue
+            score += 5 if diff == 0 else 2
+        if score > best_score:
+            best, best_score = title, score
+    return best
+
+
+def guanying_browser_lookup(
+    base_url: str,
+    query: str,
+    original_title: str,
+    media_type: str,
+    tmdb_id: str,
+    year: str,
+    storage_state: dict,
+    browser_config: dict,
+) -> dict:
+    """Reference-style Guanying lookup: search movie title, match, then read downurl JSON."""
+    base = str(base_url or "").rstrip("/")
+    browser = None
+    try:
+        browser = _browser(base, browser_config, storage_state)
+        origin = _origin(browser, base)
+        names = [query, original_title]
+        candidates = []
+        body = str(_fetch(browser, origin + "/search?q=" + urllib.parse.quote(query) + "&type=0&mode=2").get("text") or "")
+        if any(marker in body for marker in ("powSolve", "pow.core", "浏览器验证已过期", '"code":419')):
+            return {"ok": False, "session_expired": True, "message": "观影登录状态已失效，请重新点击测试连接完成验证"}
+        candidates = _parse_guanying_titles(body)
+        selected = _pick_guanying_title(media_type, names, year, candidates)
+        if selected is None and original_title and _norm_title(original_title) != _norm_title(query):
+            more_body = str(_fetch(browser, origin + "/search?q=" + urllib.parse.quote(original_title) + "&type=0&mode=2").get("text") or "")
+            more = _parse_guanying_titles(more_body)
+            seen = {(item["d"], item["id"]) for item in candidates}
+            for item in more:
+                if (item["d"], item["id"]) not in seen:
+                    candidates.append(item)
+            selected = _pick_guanying_title(media_type, names, year, candidates)
+        if selected is None:
+            return {"ok": True, "found": False, "base": origin, "message": f"站内搜到 {len(candidates)} 部影片，类型、片名或年份没有匹配", "detail": {}}
+        detail_path = "/res/downurl/" + urllib.parse.quote(str(selected["d"])) + "/" + urllib.parse.quote(str(selected["id"]))
+        detail_text = str(_fetch(browser, origin + detail_path).get("text") or "")
+        try:
+            detail = json.loads(detail_text)
+        except Exception:  # noqa: BLE001
+            return {"ok": False, "found": False, "message": "观影资源清单不是有效 JSON，站点可能已改版", "body": detail_text[:300]}
+        return {"ok": True, "found": True, "base": origin, "selected": selected, "detail": detail}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "found": False, "message": f"观影浏览器查询失败：{exc}"}
+    finally:
+        if browser is not None:
+            browser.close()
+
+
+MUKAKU_APP_ID = "83768d9ad4"
+MUKAKU_IDENTITY = "23734adac0301bccdcb107c4aa21f96c"
+
+
+def _mukaku_on_waf(browser: CDPBrowser) -> bool:
+    return bool(browser.evaluate(
+        "() => location.pathname.toUpperCase().startsWith('/WAF/VERIFY/') || !!document.querySelector('input[name=GOEDGE_WAF_CAPTCHA_ID]')",
+        await_promise=False,
+    ))
+
+
+def _mukaku_drag_slider(browser: CDPBrowser) -> bool:
+    deadline = time.time() + 10
+    pos = None
+    while time.time() < deadline:
+        pos = browser.evaluate(
+            """() => {
+                const h = document.getElementById('handler'), i = document.getElementById('input');
+                if (!h || !i) return null;
+                const a = h.getBoundingClientRect(), b = i.getBoundingClientRect();
+                if (!a.width || !b.width) return null;
+                return {hx: a.left + a.width / 2, hy: a.top + a.height / 2, ex: b.right - a.width / 2};
+            }""",
+            await_promise=False,
+        )
+        if isinstance(pos, dict) and pos.get("hx"):
+            break
+        time.sleep(0.4)
+    if not isinstance(pos, dict) or not pos.get("hx"):
+        return False
+    x, y = float(pos["hx"]) + random.randint(-3, 3), float(pos["hy"]) + random.randint(-3, 3)
+    sx, sy = x - 120 - random.randint(0, 70), y + 60 + random.randint(0, 50)
+    for index in range(13):
+        f = index / 12
+        browser.send("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": sx + (x - sx) * f, "y": sy + (y - sy) * f})
+        time.sleep(0.008 + random.random() * 0.01)
+    time.sleep(0.12 + random.random() * 0.1)
+    browser.send("Input.dispatchMouseEvent", {"type": "mousePressed", "x": x, "y": y, "button": "left", "buttons": 1, "clickCount": 1})
+    ex = float(pos["ex"]) + 6 + random.randint(0, 9)
+    steps = 25 + random.randint(0, 9)
+    cx, cy = x, y
+    for index in range(1, steps + 1):
+        f = index / steps
+        f = f * f * (3 - 2 * f)
+        cx, cy = x + (ex - x) * f, y + random.randint(-1, 1)
+        browser.send("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": cx, "y": cy, "button": "left", "buttons": 1})
+        time.sleep(0.01 + random.random() * 0.015)
+    time.sleep(0.1 + random.random() * 0.1)
+    browser.send("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": cx, "y": cy, "button": "left", "buttons": 0, "clickCount": 1})
+    return True
+
+
+def _mukaku_pass_waf(browser: CDPBrowser) -> None:
+    try:
+        on_waf = _mukaku_on_waf(browser)
+    except Exception:  # noqa: BLE001
+        time.sleep(1)
+        on_waf = _mukaku_on_waf(browser)
+    if not on_waf:
+        return
+    for attempt in range(3):
+        if not _mukaku_drag_slider(browser):
+            time.sleep(0.6)
+            continue
+        deadline = time.time() + 15
+        while time.time() < deadline:
+            time.sleep(0.7)
+            try:
+                if not _mukaku_on_waf(browser):
+                    time.sleep(0.8)
+                    return
+            except Exception:  # noqa: BLE001
+                continue
+        try:
+            browser.send("Page.reload", {"ignoreCache": True})
+            time.sleep(1.2)
+        except Exception:  # noqa: BLE001
+            pass
+    raise RuntimeError("拖了 3 次滑块都没有通过不太灵 WAF 验证")
+
+
+def _mukaku_fetch(browser: CDPBrowser, origin: str, method: str, full_url: str, body: str | None, token: str) -> dict:
+    parsed = urllib.parse.urlsplit(full_url)
+    relative = parsed.path + (("?" + parsed.query) if parsed.query else "")
+    expression = """(async ({method, url, body, token}) => {
+        const headers = {'Accept': 'application/json;charset=UTF-8'};
+        if (body != null) headers['Content-Type'] = 'application/json;charset=UTF-8';
+        if (token) headers['Authorization'] = 'Bearer ' + token;
+        try {
+            const r = await fetch(url, {method, headers, body: body == null ? undefined : body, credentials: 'include'});
+            const text = await r.text();
+            return {status: r.status, text, waf: /\\/WAF\\/VERIFY\\//i.test(r.url) || text.includes('GOEDGE_WAF_CAPTCHA_ID')};
+        } catch (error) { return {status: 0, text: 'ERROR:' + error, waf: false}; }
+    })(""" + json.dumps({"method": method, "url": relative, "body": body, "token": token}, ensure_ascii=False) + ")"
+    result = browser.evaluate(expression) or {}
+    if result.get("waf"):
+        browser.goto(origin + relative, wait_seconds=0.8)
+        _mukaku_pass_waf(browser)
+        result = browser.evaluate(expression) or {}
+        if result.get("waf"):
+            raise RuntimeError("通过 WAF 后接口仍被拦截")
+    return result
+
+
+def _mukaku_envelope(result: dict) -> Any:
+    if int(result.get("status") or 0) != 200:
+        raise RuntimeError(f"不太灵返回 HTTP {result.get('status')}：{str(result.get('text') or '')[:100]}")
+    payload = json.loads(result.get("text") or "{}")
+    if int(payload.get("code") or 0) != 200 or not payload.get("success"):
+        raise RuntimeError(str(payload.get("message") or "不太灵接口返回失败"))
+    return payload.get("data")
+
+
+def _mukaku_scan_resources(node: Any, depth: int = 0, out: list | None = None, seen: set | None = None) -> list[dict]:
+    out = out if out is not None else []
+    seen = seen if seen is not None else set()
+    if depth > 20:
+        return out
+    if isinstance(node, dict):
+        link = node.get("link")
+        if isinstance(link, str) and link and link not in seen:
+            seen.add(link)
+            code = node.get("code")
+            out.append({"link": link, "seed_name": str(node.get("seed_name") or ""), "code": "" if code in (None, "null") else str(code)})
+        for value in node.values():
+            _mukaku_scan_resources(value, depth + 1, out, seen)
+    elif isinstance(node, list):
+        for value in node:
+            _mukaku_scan_resources(value, depth + 1, out, seen)
+    return out
+
+
+def mukaku_browser_lookup(
+    base_url: str,
+    query: str,
+    original_title: str,
+    media_type: str,
+    tmdb_id: str,
+    year: str,
+    token: str,
+    browser_config: dict,
+    storage_state: dict | None = None,
+) -> dict:
+    base = str(base_url or "https://web5.mukaku.com").rstrip("/")
+    browser = None
+    try:
+        browser = _browser(base, browser_config, storage_state)
+        browser.send("Emulation.setDeviceMetricsOverride", {"width": 1920, "height": 947, "deviceScaleFactor": 1, "mobile": False})
+        origin = _origin(browser, base)
+        _mukaku_pass_waf(browser)
+        token = str(token or "").strip().strip('"').strip("'")
+        if token.lower().startswith("bearer "):
+            token = token[7:].strip()
+
+        def search(keyword: str) -> list[dict]:
+            params = urllib.parse.urlencode({"sb": keyword, "page": "1", "limit": "20", "app_id": MUKAKU_APP_ID, "identity": MUKAKU_IDENTITY})
+            result = _mukaku_fetch(browser, origin, "GET", origin + "/prod/api/v1/getVideoList?" + params, None, token)
+            data = _mukaku_envelope(result) or {}
+            rows = data.get("data") if isinstance(data, dict) else data
+            return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+
+        videos = search(query)
+        if not videos and original_title and _norm_title(original_title) != _norm_title(query):
+            videos = search(original_title)
+        best, best_score = None, 0
+        target_year = str(year or "")[:4]
+        for video in videos:
+            level = max((_title_level(name, [str(video.get("title") or ""), str(video.get("otitle") or "")]) for name in (query, original_title) if name), default=0)
+            if not level:
+                continue
+            score = level * 10
+            if target_year and str(video.get("years") or "").strip().startswith(target_year):
+                score += 5
+            if score > best_score:
+                best, best_score = video, score
+        if best is None:
+            message = f"站内搜到 {len(videos)} 部影片，但片名或年份没有匹配" if videos else "不太灵没有找到匹配影片"
+            return {"ok": True, "found": False, "message": message, "items": [], "storage_state": browser.storage_snapshot(base)}
+        resources = []
+        if token:
+            params = urllib.parse.urlencode({"id": str(best.get("id") or ""), "app_id": MUKAKU_APP_ID, "identity": MUKAKU_IDENTITY})
+            result = _mukaku_fetch(browser, origin, "GET", origin + "/prod/api/v1/getVideoDetail?" + params, None, token)
+            resources = _mukaku_scan_resources(_mukaku_envelope(result))
+        return {
+            "ok": True,
+            "found": True,
+            "title": str(best.get("title") or ""),
+            "year": str(best.get("years") or ""),
+            "items": resources,
+            "storage_state": browser.storage_snapshot(base),
+        }
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "found": False, "message": f"不太灵浏览器操作失败：{exc}", "items": []}
+    finally:
+        if browser is not None:
+            browser.close()
+
+
+DIAN_BASE = "https://m.dian115.com"
+DIAN_SIGN_JS = r'''() => {
+  if (window.__s115dian) return
+  const b64u = (buf) => { let s = ''; const a = new Uint8Array(buf); for (let i = 0; i < a.length; i++) s += String.fromCharCode(a[i]); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') }
+  const DB = 'portal-browser-security-v1', STORE = 'keys', KID = 'request-signing-p256'
+  const st = { key: null, proof: null, proofExp: 0, sess: false, skew: 0 }
+  const base = { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
+  const openDB = () => new Promise((ok, bad) => {
+    const r = indexedDB.open(DB, 1)
+    r.onupgradeneeded = () => { if (!r.result.objectStoreNames.contains(STORE)) r.result.createObjectStore(STORE, { keyPath: 'id' }) }
+    r.onsuccess = () => ok(r.result); r.onerror = () => bad(r.error)
+  })
+  async function loadKey() {
+    if (st.key) return st.key
+    try {
+      const db = await openDB()
+      const rec = await new Promise((ok) => { const q = db.transaction(STORE, 'readonly').objectStore(STORE).get(KID); q.onsuccess = () => ok(q.result || null); q.onerror = () => ok(null) })
+      db.close()
+      if (rec && rec.privateKey && rec.publicJWK && rec.publicJWK.x) { st.key = rec; return rec }
+    } catch (e) {}
+    const kp = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify'])
+    const jwk = await crypto.subtle.exportKey('jwk', kp.publicKey)
+    const rec = { id: KID, privateKey: kp.privateKey, publicJWK: jwk }
+    try {
+      const db = await openDB()
+      await new Promise((ok) => { const t = db.transaction(STORE, 'readwrite'); t.objectStore(STORE).put(rec); t.oncomplete = ok; t.onerror = ok; t.onabort = ok })
+      db.close()
+    } catch (e) {}
+    st.key = rec
+    return rec
+  }
+  async function proof(force) {
+    if (!force && st.proof && st.proofExp - Date.now() > 30000) return st.proof
+    const r = await fetch('/api/portal/auth/browser-challenge', { credentials: 'include', headers: base })
+    const j = await r.json().catch(() => ({}))
+    if (j.enabled === false || !j.proof) { st.proof = null; return null }
+    st.proof = String(j.proof)
+    st.proofExp = j.expires_at ? Date.parse(j.expires_at) : Date.now() + Math.max(Number(j.ttl) || 600, 60) * 1000
+    return st.proof
+  }
+  async function session(pf, force) {
+    if (st.sess && !force) return
+    const k = await loadKey()
+    const h = { ...base }; if (pf) h['X-Portal-Browser-Proof'] = pf
+    const { kty, crv, x, y } = k.publicJWK
+    const r = await fetch('/api/portal/auth/browser-session', { method: 'POST', credentials: 'include', headers: h, body: JSON.stringify({ public_jwk: { kty, crv, x, y } }) })
+    const j = await r.json().catch(() => ({}))
+    const srv = Number(j.server_time_ms)
+    st.skew = Number.isFinite(srv) ? srv - Date.now() : 0
+    st.sess = true
+  }
+  async function call(method, path, body, retried) {
+    const pf = await proof(retried)
+    await session(pf, retried)
+    const u = '/api/portal' + path
+    const pathname = new URL(u, location.origin).pathname
+    const ts = String(Math.round(Date.now() + st.skew))
+    const nb = new Uint8Array(24); crypto.getRandomValues(nb); const nonce = b64u(nb)
+    const msg = 'portal-browser-request/v1\n' + method.toUpperCase() + '\n' + pathname + '\n' + ts + '\n' + nonce
+    const k = await loadKey()
+    const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, k.privateKey, new TextEncoder().encode(msg))
+    const h = { ...base, 'X-Portal-Browser-TS': ts, 'X-Portal-Browser-Nonce': nonce, 'X-Portal-Browser-Sig': b64u(sig) }
+    if (pf) h['X-Portal-Browser-Proof'] = pf
+    const r = await fetch(u, { method, credentials: 'include', headers: h, body: body == null ? undefined : JSON.stringify(body) })
+    const text = await r.text()
+    if (!retried && r.status === 403 && /browser_proof/.test(text)) return call(method, path, body, true)
+    return { status: r.status, text }
+  }
+  window.__s115dian = (method, path, body) => call(method, path, body, false)
+}'''
+
+
+def dian_resource_key(media_type: str, tmdb_id: str) -> str:
+    raw = bytearray(f"1|tmdb|{media_type}|{tmdb_id}|0".encode("utf-8"))
+    mask = [55, 161, 92, 233]
+    for index in range(len(raw)):
+        raw[index] ^= mask[index % 4]
+    return base64.urlsafe_b64encode(bytes(raw)).decode("ascii").rstrip("=")
+
+
+def _dian_call(browser: CDPBrowser, method: str, path: str, body: Any = None) -> tuple[int, dict]:
+    expression = (
+        "(async (m, p, b) => await window.__s115dian(m, p, b))("
+        + ", ".join(json.dumps(item, ensure_ascii=False) for item in (method, path, body))
+        + ")"
+    )
+    result = browser.evaluate(expression) or {}
+    status = int(result.get("status") or 0)
+    text = str(result.get("text") or "")
+    try:
+        payload = json.loads(text) if text else {}
+    except Exception:  # noqa: BLE001
+        payload = {}
+    return status, payload if isinstance(payload, dict) else {}
+
+
+def _dian_error(status: int, payload: dict) -> str:
+    code = str(payload.get("code") or "")
+    return str(payload.get("msg") or payload.get("message") or code or f"HTTP {status}")
+
+
+def _dian_ensure_login(browser: CDPBrowser, email: str, password: str) -> dict:
+    status, me_payload = _dian_call(browser, "GET", "/me")
+    if status == 200 and str(me_payload.get("code") or "ok") == "ok":
+        return me_payload.get("user") or {}
+    code = str(me_payload.get("code") or "")
+    if status != 401 and code not in {"no_token", "invalid_token", "token_revoked", "unauthorized"}:
+        raise RuntimeError(f"癫影账号状态查询失败：{_dian_error(status, me_payload)}")
+    if not email or not password:
+        raise RuntimeError("未配置癫影邮箱和密码")
+    status, policy = _dian_call(browser, "GET", "/auth/policy")
+    if status == 200 and policy.get("turnstile_enabled"):
+        raise RuntimeError("癫影登录要求人机验证，请在浏览器中完成")
+    status, login_payload = _dian_call(browser, "POST", "/auth/login", {"email": email, "password": password})
+    if status not in {200, 201} or str(login_payload.get("code") or "ok") != "ok":
+        raise RuntimeError(f"癫影登录失败：{_dian_error(status, login_payload)}")
+    status, me_payload = _dian_call(browser, "GET", "/me")
+    if status != 200 or str(me_payload.get("code") or "ok") != "ok":
+        raise RuntimeError("癫影登录后读取账号失败")
+    return me_payload.get("user") or {}
+
+
+def _dian_title(share: dict, fallback: str) -> str:
+    name = next((str(share.get(key) or "").strip() for key in ("title_override", "offline_title", "file_name", "resource_title") if str(share.get(key) or "").strip()), "") or fallback
+    tags = share.get("tag_decoded") if isinstance(share.get("tag_decoded"), dict) else {}
+    extra = []
+    low = name.lower()
+    for key in ("resolution", "source", "video_codec", "hdr", "audio_codec"):
+        value = str(tags.get(key) or "").strip()
+        if value and value.lower() not in low:
+            extra.append(value)
+    if str(share.get("media_type") or "") == "tv":
+        seasons = [int(x) for x in str(share.get("seasons_csv") or "").split(",") if str(x).strip().isdigit()]
+        if not seasons and int(share.get("season") or 0) > 0:
+            seasons = [int(share.get("season") or 0)]
+        if seasons:
+            mark = f"S{seasons[0]:02d}-S{seasons[-1]:02d}" if len(seasons) > 1 else f"S{seasons[0]:02d}"
+            if mark.upper() not in name.upper():
+                name = f"[{mark}] {name}"
+    return name + ((" " + " ".join(extra)) if extra else "")
+
+
+def dian_browser_operation(
+    email: str,
+    password: str,
+    media_type: str,
+    tmdb_id: str,
+    browser_config: dict,
+    storage_state: dict | None = None,
+) -> dict:
+    """Signed Dianying API calls inside a real browser page, mirroring dianweb.go."""
+    browser = None
+    try:
+        browser = _browser(DIAN_BASE, browser_config, storage_state)
+        for _ in range(25):
+            try:
+                title = str(browser.evaluate("document.title", await_promise=False) or "")
+            except Exception:  # noqa: BLE001
+                title = ""
+            if title and not any(marker in title.lower() for marker in ("just a moment", "attention required", "cloudflare")):
+                break
+            time.sleep(1.0)
+        browser.evaluate("(" + DIAN_SIGN_JS + ")()")
+        user = _dian_ensure_login(browser, email, password)
+        if not media_type and not tmdb_id:
+            return {"ok": True, "message": f"癫影登录正常：{user.get('nickname') or email}", "storage_state": browser.storage_snapshot(DIAN_BASE)}
+        key = dian_resource_key(media_type, str(tmdb_id))
+        status, payload = _dian_call(browser, "GET", "/resource-detail?key=" + urllib.parse.quote(key))
+        if status != 200 or str(payload.get("code") or "ok") != "ok":
+            raise RuntimeError(f"读取癫影资源失败：{_dian_error(status, payload)}")
+        resource = payload.get("resource") if isinstance(payload.get("resource"), dict) else {}
+        fallback = str(resource.get("title") or "")
+        items = []
+        for share in payload.get("shares") or []:
+            if not isinstance(share, dict) or int(share.get("id") or 0) <= 0:
+                continue
+            if share.get("status") and share.get("status") != "active":
+                continue
+            title = _dian_title(share, fallback)
+            url = str(share.get("url_115") or share.get("url") or "").strip()
+            code = str(share.get("receive_code") or "").strip()
+            if not url and share.get("share_code"):
+                url = "https://115cdn.com/s/" + str(share.get("share_code"))
+                if code:
+                    url += "?password=" + urllib.parse.quote(code)
+            locked = not bool(url)
+            if locked:
+                cost = share.get("unlock_cost")
+                if cost is not None:
+                    title += f" · 待解锁（{cost} 积分）"
+                url = DIAN_BASE + "/"
+            item = {
+                "title": title,
+                "url": url,
+                "type": "115" if "115" in url else ("magnet" if url.startswith("magnet:") else "link"),
+                "source": "颠影",
+                "password": code,
+                "size": str(share.get("total_size_human") or ""),
+                "date": str(share.get("created_at") or "")[:10],
+                "needs_unlock": locked,
+            }
+            items.append(item)
+        return {"ok": True, "items": items, "storage_state": browser.storage_snapshot(DIAN_BASE)}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "message": f"癫影浏览器操作失败：{exc}", "items": []}
+    finally:
+        if browser is not None:
+            browser.close()
+
+
+def _re0_visible_selector(browser: CDPBrowser, selector: str) -> bool:
+    try:
+        return bool(browser.evaluate(
+            "((sel) => !!([...document.querySelectorAll(sel)].find(e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden')))("
+            + json.dumps(selector)
+            + ")",
+            await_promise=False,
+        ))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _re0_login(base: str, username: str, password: str, browser_config: dict, storage_state: dict | None = None) -> tuple[CDPBrowser | None, str]:
+    browser = None
+    try:
+        browser = _browser(base, browser_config, storage_state)
+        user_sel = "input[name='username'], input[name='email'], input[type='email'], input[autocomplete='username'], input[placeholder*='邮箱'], input[placeholder*='email'], input[placeholder*='用户名']"
+        pass_sel = "input[name='password'], input[type='password']"
+        menu_sel = "button[aria-label='打开用户菜单'], button[aria-label='Open user menu']"
+        deadline = time.time() + 20
+        need_login = False
+        while time.time() < deadline:
+            path = str(browser.evaluate("location.pathname", await_promise=False) or "")
+            if path.rstrip("/") == "/login" or _re0_visible_selector(browser, pass_sel):
+                need_login = True
+                break
+            if _re0_visible_selector(browser, menu_sel):
+                break
+            time.sleep(0.4)
+        if need_login:
+            if not username or not password:
+                raise RuntimeError("未配置 RE0 账号和密码")
+            if not browser.evaluate("(u) => { const el = document.querySelector(" + json.dumps(user_sel) + "); if (!el) return false; const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(el, u); el.dispatchEvent(new Event('input', {bubbles:true})); el.dispatchEvent(new Event('change', {bubbles:true})); return true; }(" + json.dumps(username) + ")", await_promise=False):
+                raise RuntimeError("RE0 登录页没有找到账号输入框")
+            if not browser.evaluate("(v) => { const el = document.querySelector(" + json.dumps(pass_sel) + "); if (!el) return false; const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(el, v); el.dispatchEvent(new Event('input', {bubbles:true})); el.dispatchEvent(new Event('change', {bubbles:true})); return true; }(" + json.dumps(password) + ")", await_promise=False):
+                raise RuntimeError("RE0 登录页没有找到密码输入框")
+            time.sleep(0.5)
+            browser.evaluate("""() => {
+                const visible = (el) => el && el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
+                const btn = [...document.querySelectorAll("button[type='submit'], button")].find(el => visible(el) && /^\\s*(登录|登 录|Login|Sign in)\\s*$/.test(el.innerText || ''));
+                if (btn) btn.click();
+                else { const form = document.querySelector('form'); if (form) form.requestSubmit(); }
+            }""", await_promise=False)
+            deadline = time.time() + 30
+            while time.time() < deadline:
+                path = str(browser.evaluate("location.pathname", await_promise=False) or "")
+                if path.rstrip("/") != "/login" and _re0_visible_selector(browser, menu_sel):
+                    break
+                time.sleep(0.4)
+            else:
+                hint = str(browser.evaluate("() => { const el = document.querySelector('[role=alert], [data-slot=toast], .error, [class*=error], [class*=Error]'); return el ? (el.innerText || '').trim() : ''; }", await_promise=False) or "")
+                raise RuntimeError("RE0 登录失败：" + (hint[:120] if hint else "登录超时，请检查账号密码或站点验证"))
+        return browser, "RE0 登录状态正常"
+    except Exception as exc:  # noqa: BLE001
+        if browser is not None:
+            browser.close()
+        return None, str(exc)
+
+
+def _re0_resolve(value: Any, records: dict, seen: set | None = None, depth: int = 0) -> Any:
+    if depth > 60:
+        return None
+    seen = seen or set()
+    if isinstance(value, str) and re.fullmatch(r"\$[0-9a-fA-F]+", value):
+        key = value[1:]
+        if key in seen or key not in records:
+            return None
+        return _re0_resolve(records[key], records, seen | {key}, depth + 1)
+    if isinstance(value, dict):
+        return {key: _re0_resolve(child, records, seen, depth + 1) for key, child in value.items()}
+    if isinstance(value, list):
+        return [_re0_resolve(child, records, seen, depth + 1) for child in value]
+    return value
+
+
+def _re0_parse_resources(raw: str) -> list[dict]:
+    records: dict = {}
+    for line in str(raw or "").splitlines():
+        if ":" not in line:
+            continue
+        key, value = line.split(":", 1)
+        if not re.fullmatch(r"[0-9a-fA-F]+", key):
+            continue
+        try:
+            records[key] = json.loads(value)
+        except Exception:  # noqa: BLE001
+            continue
+    groups = []
+    for key in sorted(records):
+        stack = [records[key]]
+        while stack:
+            node = stack.pop()
+            if isinstance(node, list):
+                stack.extend(node)
+            elif isinstance(node, dict):
+                if "groupData" in node:
+                    group = _re0_resolve(node.get("groupData"), records)
+                    if isinstance(group, dict):
+                        groups.append(group)
+                stack.extend(node.values())
+    rows: list[dict] = []
+    seen_slugs: set[str] = set()
+    for group in groups:
+        values = _re0_resolve(group.get("115"), records)
+        if not isinstance(values, list):
+            continue
+        for item in values:
+            if not isinstance(item, dict):
+                continue
+            pan = str(item.get("website") or "115").lower()
+            if pan not in {"115", "ed2k"}:
+                continue
+            slug = str(item.get("slug") or "")
+            if not re.fullmatch(r"[A-Za-z0-9_-]+", slug):
+                match = re.search(r"/resource/115/([A-Za-z0-9_-]+)/?$", str(item.get("href") or ""))
+                slug = match.group(1) if match else ""
+            if not slug or slug in seen_slugs:
+                continue
+            seen_slugs.add(slug)
+            title = str(item.get("remark") or item.get("title") or "未命名").strip()
+            resolution = item.get("video_resolution") or item.get("resolution") or []
+            if isinstance(resolution, str):
+                resolution = [resolution]
+            source = item.get("source") or []
+            if isinstance(source, str):
+                source = [source]
+            title += (" " + " ".join(str(x) for x in resolution if x)) + (" " + " ".join(str(x) for x in source if x))
+            rows.append({
+                "slug": slug,
+                "title": title.strip(),
+                "pan_type": pan,
+                "size": str(item.get("share_size") or item.get("size") or ""),
+                "points": item.get("unlock_points"),
+                "owned": any(bool(item.get(key)) for key in ("is_unlocked", "unlocked", "is_owned", "already_owned")),
+                "created_at": str(item.get("submitted_at") or item.get("created_at") or item.get("posted_at") or ""),
+                "url": str(item.get("url") or item.get("full_url") or ""),
+                "code": str(item.get("access_code") or ""),
+            })
+    return rows
+
+
+def re0_browser_operation(
+    base_url: str,
+    username: str,
+    password: str,
+    media_type: str,
+    tmdb_id: str,
+    browser_config: dict,
+    storage_state: dict | None = None,
+) -> dict:
+    base = str(base_url or "https://re0.me").rstrip("/")
+    browser = None
+    try:
+        browser, message = _re0_login(base, username, password, browser_config, storage_state)
+        if browser is None:
+            return {"ok": False, "message": message}
+        if not media_type or not tmdb_id:
+            return {"ok": True, "message": message, "storage_state": browser.storage_snapshot(base)}
+        browser.goto(base + f"/tmdb/{urllib.parse.quote(str(media_type))}/{urllib.parse.quote(str(tmdb_id))}", wait_seconds=1.0)
+        raw = ""
+        deadline = time.time() + 20
+        while time.time() < deadline:
+            try:
+                raw = str(browser.evaluate(
+                    """() => [...document.scripts].flatMap(script => {
+                        const text = (script.textContent || '').trim(), prefix = 'self.__next_f.push(';
+                        if (!text.startsWith(prefix)) return [];
+                        try { const value = JSON.parse(text.slice(prefix.length, text.lastIndexOf(')'))); return value[0] === 1 && typeof value[1] === 'string' ? [value[1]] : []; }
+                        catch { return []; }
+                    }).join('')""",
+                    await_promise=False,
+                ) or "")
+            except Exception:  # noqa: BLE001
+                raw = ""
+            rows = _re0_parse_resources(raw)
+            if rows:
+                items = []
+                for row in rows:
+                    url = row.get("url") or (base + "/resource/115/" + row["slug"])
+                    if url and not url.startswith("http"):
+                        url = base + "/resource/115/" + row["slug"]
+                    title = row["title"]
+                    points = row.get("points")
+                    if not row.get("owned") and points is not None:
+                        title += f" · 待解锁（{points} 积分）"
+                    items.append({
+                        "title": title,
+                        "url": url,
+                        "type": "115" if row.get("pan_type") == "115" else "ed2k",
+                        "source": "RE0",
+                        "password": row.get("code") or "",
+                        "size": row.get("size") or "",
+                        "date": row.get("created_at") or "",
+                        "needs_unlock": not bool(row.get("owned") or row.get("url")),
+                    })
+                return {"ok": True, "items": items, "storage_state": browser.storage_snapshot(base)}
+            path = str(browser.evaluate("location.pathname", await_promise=False) or "")
+            if path.rstrip("/") == "/login":
+                return {"ok": False, "message": "RE0 登录状态已失效，请重新测试连接"}
+            time.sleep(0.35)
+        return {"ok": True, "items": [], "message": "RE0 页面没有解析出 115 或 ED2K 资源", "storage_state": browser.storage_snapshot(base)}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "message": f"RE0 浏览器操作失败：{exc}", "items": []}
+    finally:
+        if browser is not None:
+            browser.close()

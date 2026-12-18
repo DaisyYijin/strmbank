@@ -99,35 +99,59 @@ def search_pansou(base_url: str, query: str) -> dict:
     base = _normalize_base(base_url, "https://pansou.app")
     if not base:
         return {"status": "error", "message": "盘搜实例地址格式有误", "items": []}
-    try:
-        url = f"{base}/api/search?kw={urllib.parse.quote(query)}&res=merged_by_type"
-        status, raw = _get(url, headers={"Accept": "application/json"}, timeout=20)
-        if status != 200:
-            return {"status": "error", "message": f"盘搜返回 HTTP {status}", "items": []}
-        payload = json.loads(raw.decode("utf-8", errors="replace"))
-        if not isinstance(payload, dict) or payload.get("code") not in (0, 200, None) and payload.get("data") is None:
-            return {"status": "error", "message": str(payload.get("message") or "盘搜响应异常") if isinstance(payload, dict) else "盘搜响应异常", "items": []}
-        data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
-        merged = data.get("merged_by_type") if isinstance(data.get("merged_by_type"), dict) else {}
-        items = []
-        for cloud_type, entries in merged.items():
-            if not isinstance(entries, list):
+    url = f"{base}/api/search?kw={urllib.parse.quote(query)}&res=merged_by_type"
+    last_message = ""
+    payload = None
+    for attempt in range(2):
+        if attempt == 1:
+            time.sleep(1.5)
+        try:
+            status, raw = _get(url, headers={"Accept": "application/json"}, timeout=30 - 15 * attempt)
+            if status != 200:
+                last_message = f"盘搜返回 HTTP {status}"
                 continue
-            for entry in entries:
-                if not isinstance(entry, dict) or not entry.get("url"):
-                    continue
-                item = _normalize_item(str(entry.get("note") or cloud_type), str(entry["url"]), "盘搜", {
-                    "password": entry.get("password") or "",
-                    "date": entry.get("datetime") or "",
-                })
-                item["type"] = str(cloud_type or item["type"])
-                items.append(item)
-        items = items[:40]
-        if not items:
-            return {"status": "empty", "message": "盘搜没有找到匹配资源", "items": []}
-        return {"status": "ok", "message": f"找到 {len(items)} 条盘搜资源", "items": items}
-    except Exception as exc:  # noqa: BLE001
-        return {"status": "error", "message": f"盘搜搜索失败：{exc}", "items": []}
+            payload = json.loads(raw[: 32 * 1024 * 1024].decode("utf-8", errors="replace"))
+            last_message = ""
+            break
+        except Exception as exc:  # noqa: BLE001
+            last_message = f"盘搜搜索失败：{exc}"
+    if last_message or not isinstance(payload, dict):
+        return {"status": "error", "message": last_message or "盘搜响应异常", "items": []}
+    if payload.get("code") not in (0, 200, None) and payload.get("data") is None:
+        return {"status": "error", "message": str(payload.get("message") or "盘搜响应异常"), "items": []}
+    data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+    merged = data.get("merged_by_type") if isinstance(data.get("merged_by_type"), dict) else {}
+    blocked_types = {"123", "123pan", "pan123", "123云盘", "123网盘", "quark", "夸克", "ali", "aliyun", "aliyundrive", "alipan", "阿里"}
+    blocked_hosts = ("quark.cn", "alipan.com", "aliyundrive.com", "123pan.com", "123pan.cn", "123684.com", "123684.cn", "123865.com", "123865.cn", "123912.com", "123912.cn")
+    items = []
+    seen: set[str] = set()
+    for cloud_type, entries in merged.items():
+        if str(cloud_type or "").strip().lower() in blocked_types or not isinstance(entries, list):
+            continue
+        for entry in entries:
+            if not isinstance(entry, dict) or not entry.get("url"):
+                continue
+            link = str(entry["url"]).strip()
+            if not link or link in seen:
+                continue
+            host = (urllib.parse.urlsplit(link).hostname or "").lower()
+            if any(host == item or host.endswith("." + item) for item in blocked_hosts):
+                continue
+            seen.add(link)
+            item = _normalize_item(str(entry.get("note") or cloud_type), link, "盘搜", {
+                "password": entry.get("password") or "",
+                "date": entry.get("datetime") or "",
+            })
+            item["type"] = str(cloud_type or item["type"])
+            low = link.lower()
+            item["action"] = "offline" if low.startswith(("magnet:", "ed2k:")) else ("transfer" if item["type"] == "115" else "open")
+            items.append(item)
+    rank = {"115": 1, "baidu": 2, "uc": 3, "xunlei": 4}
+    items.sort(key=lambda item: str(item.get("date") or ""), reverse=True)
+    items.sort(key=lambda item: rank.get(str(item.get("type") or ""), 9))
+    if not items:
+        return {"status": "empty", "message": "盘搜没有找到匹配资源", "items": []}
+    return {"status": "ok", "message": f"找到 {len(items)} 条盘搜资源", "items": items}
 
 
 def _tg_cloud_links(text: str) -> list[str]:
@@ -611,3 +635,41 @@ def parse_guanying_search_results(base: str, body: str, detail_pages: list | Non
         return {"status": "ok", "message": f"找到 {len(items)} 条观影资源", "items": items}
     except Exception as exc:  # noqa: BLE001
         return {"status": "error", "message": f"观影搜索结果解析失败：{exc}", "items": []}
+
+
+def parse_guanying_detail_items(detail: dict, base: str = "") -> list[dict]:
+    """Build resource items from /res/downurl/{type}/{id} magnet + pan lists."""
+    if not isinstance(detail, dict):
+        return []
+    items: list[dict] = []
+    down = detail.get("downlist") if isinstance(detail.get("downlist"), dict) else {}
+    rows = down.get("list") if isinstance(down.get("list"), dict) else {}
+    hashes = rows.get("m") or []
+    titles = rows.get("t") or []
+    sizes = rows.get("s") or []
+    times = rows.get("n") or []
+    for index, raw_hash in enumerate(hashes):
+        value = str(raw_hash or "").strip()
+        if not re.fullmatch(r"[0-9a-fA-F]{40}|[A-Za-z2-7]{32}", value):
+            continue
+        name = str(titles[index] if index < len(titles) and titles[index] else value).strip()
+        magnet = "magnet:?xt=urn:btih:" + value.lower() + ("&dn=" + urllib.parse.quote(name) if name else "")
+        items.append(_normalize_item(name, magnet, "观影", {
+            "size": sizes[index] if index < len(sizes) else "",
+            "date": times[index] if index < len(times) else "",
+        }))
+    pan = detail.get("panlist") if isinstance(detail.get("panlist"), dict) else {}
+    urls = pan.get("url") or []
+    names = pan.get("name") or []
+    passwords = pan.get("p") or []
+    times = pan.get("time") or []
+    for index, raw_url in enumerate(urls):
+        link = str(raw_url or "").strip()
+        if not link:
+            continue
+        title = str(names[index] if index < len(names) and names[index] else link).strip()
+        items.append(_normalize_item(title, link, "观影", {
+            "password": passwords[index] if index < len(passwords) else "",
+            "date": times[index] if index < len(times) else "",
+        }))
+    return items
