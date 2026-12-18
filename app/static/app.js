@@ -1462,8 +1462,17 @@
     if (points.length >= needed) return;
     const rect = image.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
-    const x = Math.max(0, Math.min(350, Math.round(((event.clientX - rect.left) / rect.width) * 350)));
-    const y = Math.max(0, Math.min(200, Math.round(((event.clientY - rect.top) / rect.height) * 200)));
+    // Use offsetX/offsetY when the image itself is the click target: this stays
+    // correct when the page is scrolled or when the browser reports viewport
+    // coordinates differently for image elements.
+    let relativeX = event.clientX - rect.left;
+    let relativeY = event.clientY - rect.top;
+    if (event.target === image && Number.isFinite(event.offsetX) && Number.isFinite(event.offsetY)) {
+      relativeX = event.offsetX;
+      relativeY = event.offsetY;
+    }
+    const x = Math.max(0, Math.min(350, Math.round((relativeX / (image.clientWidth || rect.width)) * 350)));
+    const y = Math.max(0, Math.min(200, Math.round((relativeY / (image.clientHeight || rect.height)) * 200)));
     state.subscriptionCaptcha = { ...captcha, points: [...points, [x, y]], message: "" };
     render();
   }
