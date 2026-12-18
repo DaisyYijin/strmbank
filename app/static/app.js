@@ -1008,6 +1008,18 @@
     </section>`;
   }
 
+  function subscriptionCaptchaDotsHtml(points) {
+    if (!Array.isArray(points)) return "";
+    return points
+      .map((point, index) => {
+        const px = Number(point[0]);
+        const py = Number(point[1]);
+        if (!Number.isFinite(px) || !Number.isFinite(py)) return "";
+        return `<span class="subscription-captcha-dot" data-x="${px}" data-y="${py}" style="position:absolute;transform:translate(-50%,-50%);left:${(px / 3.5).toFixed(2)}%;top:${(py / 2).toFixed(2)}%">${index + 1}</span>`;
+      })
+      .join("");
+  }
+
   function subscriptionCaptchaHtml(captcha) {
     if (!captcha || !captcha.image) return "";
     const points = Array.isArray(captcha.points) ? captcha.points : [];
@@ -1022,16 +1034,9 @@
         <span>请按顺序点击图片中对应的文字：${promptHtml}</span>
         <small>已点击 ${points.length}/${needed}</small>
       </div>
-      <div class="subscription-captcha-image-wrap">
+      <div class="subscription-captcha-image-wrap" style="position:relative">
         <img class="subscription-captcha-image" src="${esc(captcha.image)}" data-action="guanying-captcha-click" alt="观影验证码">
-        ${points
-          .map((point, index) => {
-            const px = Number(point[0]);
-            const py = Number(point[1]);
-            if (!Number.isFinite(px) || !Number.isFinite(py)) return "";
-            return `<span class="subscription-captcha-dot" style="position:absolute;transform:translate(-50%,-50%);left:${(px / 3.5).toFixed(2)}%;top:${(py / 2).toFixed(2)}%">${index + 1}</span>`;
-          })
-          .join("")}
+        <div class="subscription-captcha-markers">${subscriptionCaptchaDotsHtml(points)}</div>
       </div>
       ${captcha.message ? `<p class="subscription-captcha-message">${esc(captcha.message)}</p>` : ""}
       <div class="subscription-captcha-actions">
@@ -1503,7 +1508,13 @@
     const y = Math.max(0, Math.min(200, Math.round((relative[1] / rect.height) * 200)));
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
     state.subscriptionCaptcha = { ...captcha, points: [...points, [x, y]], message: "" };
-    render();
+    const wrap = image.closest(".subscription-captcha-image-wrap");
+    const markerLayer = wrap?.querySelector(".subscription-captcha-markers");
+    if (markerLayer) markerLayer.innerHTML = subscriptionCaptchaDotsHtml(state.subscriptionCaptcha.points);
+    const countEl = wrap?.closest(".subscription-captcha-box")?.querySelector(".subscription-captcha-head small");
+    if (countEl) countEl.textContent = `已点击 ${state.subscriptionCaptcha.points.length}/${needed}`;
+    const verifyButton = wrap?.closest(".subscription-captcha-box")?.querySelector('[data-action="guanying-captcha-verify"]');
+    if (verifyButton) verifyButton.disabled = state.subscriptionCaptcha.points.length < needed;
   }
 
   async function verifyGuanyingCaptcha(button) {

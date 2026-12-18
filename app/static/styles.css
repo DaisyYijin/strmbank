@@ -6259,3 +6259,4 @@ html[data-theme="dark"] .subscription-source-test-result.error { color: #fca5a5;
 .subscription-captcha-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .subscription-captcha-prompt { display: inline-flex; align-items: center; gap: 4px; vertical-align: middle; }
 .subscription-captcha-prompt img { height: 30px; width: auto; max-width: 60px; object-fit: contain; border: 1px solid var(--line); border-radius: 4px; background: #fff; }
+.subscription-captcha-markers { position: absolute; inset: 0; pointer-events: none; }
