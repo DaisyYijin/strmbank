@@ -4317,6 +4317,25 @@ adult:
             </div>
             <span class="help">在 Emby 的 Webhooks 插件中直接填写此地址；通知事件完全由 Emby 的 Webhooks 插件设置，本页接收该地址发送的事件。保存时 Token 留空会自动生成。</span>
           </div>
+          <div class="emby-notify-guide">
+            <h3>在 Emby 中设置通知</h3>
+            <ol>
+              <li>登录 Emby 管理后台，进入「控制台 → 高级 → 插件」，安装并启用 <strong>Webhooks</strong> 插件。</li>
+              <li>打开 Webhooks 插件设置，点击添加 Webhook，名称填写 <code>Strmbank</code>，请求方法选择 <code>POST</code>。</li>
+              <li>将上方「Emby Webhook 地址」完整复制到 URL 输入框，地址中的 <code>?token=...</code> 需要保留。</li>
+              <li>在 Emby Webhooks 插件的 Events / 通知事件中勾选希望发送的事件类型；本项目不再另外设置事件筛选。</li>
+              <li>保存插件设置。Emby 发送事件后，本项目会转发到已经启用的 Telegram、企业微信或 QQ 通知渠道。</li>
+            </ol>
+            <h4>支持的事件类型</h4>
+            <div class="emby-event-guide">
+              <div><code>library.new</code><span>入库：新电影或剧集加入媒体库</span></div>
+              <div><code>playback.start</code> / <code>playback.unpause</code><span>播放：开始播放或继续播放</span></div>
+              <div><code>playback.pause</code> / <code>playback.stop</code><span>暂停或停止播放</span></div>
+              <div><code>library.deleted</code><span>删除：媒体从媒体库移除</span></div>
+              <div><code>webhook.test</code> / <code>test</code><span>测试 Emby 到本项目的通知链路</span></div>
+            </div>
+            <p>未列出的 Emby 事件会被忽略。事件名称可能随 Emby 版本略有差异，以 Webhooks 插件提供的选项为准。</p>
+          </div>
           <div class="form-error" id="emby-notify-form-error" role="alert" hidden></div>
           <div class="form-actions">
             <button class="btn btn-secondary" type="button" data-action="test-emby-notify">${icon("pulse", 16)}测试通知</button>
