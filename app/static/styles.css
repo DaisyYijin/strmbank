@@ -6325,3 +6325,13 @@ html[data-theme="dark"] .subscription-source-test-result.error { color: #fca5a5;
   .scraper-option-row > .scraper-option-copy { flex: 1 1 100%; min-width: 0; }
   .scraper-panel .scraper-option-row > input.scraper-limit-input { flex: 0 0 auto; width: 100%; max-width: none; }
 }
+/* scraper automatic enable toggle */
+.scraper-actions-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-top: auto; padding-top: 4px; }
+.scraper-auto-status { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.scraper-auto-status strong { color: var(--text); font-size: 13px; }
+.scraper-auto-status small { color: var(--muted); font-size: 11.5px; line-height: 1.5; }
+.scraper-actions-row .btn { flex: 0 0 auto; }
+@media (max-width: 560px) {
+  .scraper-actions-row { align-items: stretch; flex-direction: column; }
+  .scraper-actions-row .btn { width: 100%; }
+}

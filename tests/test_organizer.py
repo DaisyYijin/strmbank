@@ -1756,6 +1756,45 @@ class OrganizerServiceTests(unittest.TestCase):
         self.assertEqual(sources["观影"]["status"], "empty")
         self.assertEqual(sources["RE0"]["status"], "disabled")
 
+    def test_scraper_config_persists_and_auto_starts_after_sync(self) -> None:
+        initial = self.service.get_scraper()
+        self.assertFalse(initial["enabled"])
+        self.assertTrue(initial["options"]["write_nfo"])
+        updated = self.service.update_scraper_config(
+            {
+                "enabled": True,
+                "options": {
+                    "write_nfo": False,
+                    "download_images": True,
+                    "overwrite": False,
+                    "limit": 50,
+                },
+            }
+        )
+        self.assertTrue(updated["enabled"])
+        self.assertEqual(
+            updated["options"],
+            {
+                "overwrite": False,
+                "download_images": True,
+                "write_nfo": False,
+                "limit": 50,
+            },
+        )
+        self.assertFalse(self.service.get_scraper()["options"]["write_nfo"])
+        with (
+            patch.object(self.service, "get_settings", return_value={"tmdb_api_key": "key"}),
+            patch.object(self.service, "start_scrape") as start,
+        ):
+            self.service._maybe_start_scraper_after_sync()
+        start.assert_called_once()
+        self.assertEqual(start.call_args.args[0]["limit"], 50)
+        self.assertFalse(start.call_args.args[0]["write_nfo"])
+        self.service.update_scraper_config({"enabled": False})
+        with patch.object(self.service, "start_scrape") as start_again:
+            self.service._maybe_start_scraper_after_sync()
+        start_again.assert_not_called()
+
     def test_subscription_tmdb_search_normalizes_results(self) -> None:
         class FakeSettings(dict):
             def get(self, key, default=None):

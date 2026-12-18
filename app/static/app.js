@@ -2523,7 +2523,7 @@ const yamlAnalysisTimers = {};
           </div>
           <div class="mini-list">${items.length ? items.map(scraperItemHtml).join("") : `<p class="mini-sub">本次没有可显示的媒体项目。</p>`}</div>
         </section>`
-      : `<section class="panel settings-card settings-card-wide"><h2>还没有刮削记录</h2><p class="help">选择媒体目录后点击「开始刮削」。项目会直接使用 TMDB 生成 NFO、海报和背景图，不依赖 Emby 刮削。</p></section>`;
+      : "";
     const mediaDir = data.media_dir || data.default_dir || "/media/Sync";
     const segmentHtml = (field, current, trueLabel, falseLabel) => `<div class="scraper-segment" data-segment="${field}">
       <button class="scraper-segment-btn ${current ? "active" : ""}" type="button" data-action="scraper-option" data-field="${field}" data-value="true" ${disabled}>${trueLabel}</button>
@@ -2538,7 +2538,7 @@ const yamlAnalysisTimers = {};
             <p>按 TMDB 生成标准 NFO 与海报，写入当前本地媒体目录，不需要设置媒体库。</p>
           </div>
           ${data.tmdb_configured ? "" : `<div class="inline-note spaced">${icon("info", 15)}<span>请先在 <a href="#/settings">设置 → TMDB</a> 中填写 API Key，刮削才能匹配影视信息。</span></div>`}
-          <form id="scraper-form" class="form-stack" novalidate>
+          <div id="scraper-form" class="form-stack">
             <input type="hidden" id="scraper-media-dir" name="media_dir" value="${esc(mediaDir)}">
             <div class="scraper-option-row">
               <div class="scraper-option-copy"><strong>NFO 元数据</strong><small>写入片名、年份、TMDB 编号、简介、类型、演员和评分。</small></div>
@@ -2556,10 +2556,14 @@ const yamlAnalysisTimers = {};
               <div class="scraper-option-copy"><strong>最大处理数量</strong><small>单次最多处理的视频数量，默认 200。</small></div>
               <input class="scraper-limit-input" id="scraper-limit" name="limit" type="number" min="1" max="5000" step="1" value="${esc(options.limit || 200)}" ${disabled}>
             </div>
-            <div class="form-actions scraper-form-actions">
-              <button class="btn btn-primary" type="submit" ${disabled}>${icon("sparkles", 16)}${running ? "刮削中…" : "开始刮削"}</button>
+            <div class="scraper-actions-row">
+              <div class="scraper-auto-status">
+                <strong>自动刮削</strong>
+                <small>${data.enabled ? "已启用：媒体同步完成后自动按以上方式刮削" : "已关闭：可点击右侧按钮启用自动刮削"}</small>
+              </div>
+              <button class="btn ${data.enabled ? "btn-secondary" : "btn-primary"}" type="button" data-action="toggle-scraper-enabled" ${disabled}>${icon("sparkles", 16)}${data.enabled ? "关闭刮削" : "启用刮削"}</button>
             </div>
-          </form>
+          </div>
         </section>
         <section class="panel settings-card scraper-panel scraper-destination-panel">
           <div class="scraper-card-head">
@@ -2573,7 +2577,7 @@ const yamlAnalysisTimers = {};
             </div>
             <div class="scraper-destination-row">
               <span class="scraper-destination-icon">${icon("sparkles", 18)}</span>
-              <div><small>元数据来源</small><strong>TMDB</strong></div>
+              <div><small>元数据来源</small><strong>TMDB / MetaTube</strong></div>
             </div>
             <div class="scraper-destination-row">
               <span class="scraper-destination-icon">${icon("film", 18)}</span>
@@ -2581,7 +2585,7 @@ const yamlAnalysisTimers = {};
             </div>
           </div>
           <div class="scraper-notes">
-            <p>${icon("info", 15)}电影生成同名 NFO 与 poster.jpg / fanart.jpg；剧集生成 tvshow.nfo、分集 NFO 与剧集海报。</p>
+            <p>${icon("info", 15)}电影与剧集使用 TMDB 生成 NFO、poster.jpg / fanart.jpg；成人内容使用 MetaTube 元数据。</p>
             <p>只处理本地媒体目录中已存在的视频或 STRM 文件；媒体同步输出目录修改后，这里会自动使用新目录。</p>
             <p>已有文件是否覆盖由左侧「覆盖模式」决定；强制覆盖会替换已有 NFO 和图片。</p>
           </div>
@@ -2612,6 +2616,45 @@ const yamlAnalysisTimers = {};
         if (error.status !== 401) showToast(error.message, "error");
       }
     }, 1500);
+  }
+
+  function scraperFormOptions(form) {
+    if (!form) return {};
+    const field = (name) => form.querySelector(`[name="${name}"]`);
+    return {
+      overwrite: Boolean(field("overwrite")?.checked),
+      write_nfo: Boolean(field("write_nfo")?.checked),
+      download_images: Boolean(field("download_images")?.checked),
+      limit: Number(field("limit")?.value || 200),
+    };
+  }
+
+  async function saveScraperOptions(form, enabled = null, button = null) {
+    if (!form) return;
+    if (button) setButtonBusy(button, true, "保存中…");
+    try {
+      const data = await api("/api/scraper/config", {
+        method: "POST",
+        body: {
+          enabled: enabled === null ? Boolean(state.scraper?.enabled) : Boolean(enabled),
+          options: scraperFormOptions(form),
+        },
+      });
+      state.scraper = data;
+      if (button) {
+        showToast(enabled ? "已启用自动刮削" : "已关闭自动刮削", "success");
+        render();
+      }
+    } catch (error) {
+      if (error.status !== 401) showToast(error.message || "保存刮削设置失败", "error");
+      if (button && document.body.contains(button)) setButtonBusy(button, false);
+    }
+  }
+
+  async function toggleScraperEnabled(button) {
+    const form = document.getElementById("scraper-form");
+    if (!form) return;
+    await saveScraperOptions(form, !Boolean(state.scraper?.enabled), button);
   }
 
   async function startScraperRun(form, button) {
@@ -6312,14 +6355,18 @@ adult:
       case "scraper-option": {
         const field = actionEl.dataset.field || "";
         const value = actionEl.dataset.value === "true";
-        const form = actionEl.closest("form");
+        const form = actionEl.closest("#scraper-form");
         const input = form?.querySelector(`input[name="${field}"]`);
         if (input) input.checked = value;
         actionEl.closest(".scraper-segment")?.querySelectorAll(".scraper-segment-btn").forEach((button) => {
           button.classList.toggle("active", button === actionEl);
         });
+        if (form) await saveScraperOptions(form, Boolean(state.scraper?.enabled));
         break;
       }
+      case "toggle-scraper-enabled":
+        await toggleScraperEnabled(actionEl);
+        break;
       case "remove-tag": {
         const editor = actionEl.closest(".tag-editor");
         const chip = actionEl.closest(".tag-chip");
@@ -6604,6 +6651,10 @@ adult:
 
   document.addEventListener("change", async (event) => {
     const target = event.target;
+    if (target instanceof HTMLInputElement && target.id === "scraper-limit") {
+      await saveScraperOptions(target.closest("#scraper-form"), Boolean(state.scraper?.enabled));
+      return;
+    }
     if (
       target instanceof HTMLInputElement &&
       target.classList.contains("subscription-provider-enabled")

@@ -3818,11 +3818,84 @@ class AppService:
                 pass
         return (self.config.media_root / "Sync").resolve()
 
+    @staticmethod
+    def _scraper_config_defaults() -> dict:
+        return {
+            "enabled": False,
+            "options": {
+                "overwrite": True,
+                "download_images": True,
+                "write_nfo": True,
+                "limit": 200,
+            },
+        }
+
+    @staticmethod
+    def _scraper_bool(value: object, default: bool = True) -> bool:
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str):
+            lowered = value.strip().lower()
+            if lowered in {"1", "true", "yes", "on"}:
+                return True
+            if lowered in {"0", "false", "no", "off", ""}:
+                return False
+        if value is None:
+            return default
+        return bool(value)
+
+    @classmethod
+    def _load_scraper_config(cls, raw: str) -> dict:
+        config = cls._scraper_config_defaults()
+        if not raw:
+            return config
+        try:
+            stored = json.loads(raw)
+        except (TypeError, json.JSONDecodeError):
+            return config
+        if not isinstance(stored, dict):
+            return config
+        config["enabled"] = bool(stored.get("enabled"))
+        incoming = stored.get("options") if isinstance(stored.get("options"), dict) else stored
+        options = config["options"]
+        for key in ("overwrite", "download_images", "write_nfo"):
+            if key in incoming:
+                options[key] = cls._scraper_bool(incoming.get(key), options[key])
+        try:
+            limit = int(incoming.get("limit", options["limit"]) or options["limit"])
+        except (TypeError, ValueError):
+            limit = options["limit"]
+        options["limit"] = max(1, min(limit, 5000))
+        return config
+
+    def update_scraper_config(self, payload: object) -> dict:
+        if not isinstance(payload, dict):
+            raise ServiceError("提交的数据格式有误")
+        with self.db() as conn:
+            current = self._load_scraper_config(_meta(conn).get("scraper_config", ""))
+        if "enabled" in payload:
+            current["enabled"] = bool(payload.get("enabled"))
+        incoming = payload.get("options") if isinstance(payload.get("options"), dict) else payload
+        options = current["options"]
+        for key in ("overwrite", "download_images", "write_nfo"):
+            if key in incoming:
+                options[key] = self._scraper_bool(incoming.get(key), options[key])
+        if "limit" in incoming:
+            try:
+                limit = int(incoming.get("limit") or options["limit"])
+            except (TypeError, ValueError) as exc:
+                raise ServiceError("最大处理数量需填写数字", 400, "invalid_scraper_limit") from exc
+            options["limit"] = max(1, min(limit, 5000))
+        with self.db() as conn:
+            _set_meta(conn, "scraper_config", json.dumps(current, ensure_ascii=False))
+        return self.get_scraper()
+
     def get_scraper(self) -> dict:
         settings = self.get_settings()
         default_dir = self._default_scraper_directory()
         with self.db() as conn:
             raw_last = _meta(conn).get("scraper_last_run", "")
+            scraper_config = self._load_scraper_config(_meta(conn).get("scraper_config", ""))
         last_run = None
         if raw_last:
             try:
@@ -3840,11 +3913,31 @@ class AppService:
             "running": bool(state.get("running")),
             "stage": state.get("stage") or ("running" if state.get("running") else "idle"),
             "progress": state.get("progress") or {},
-            "options": state.get("options") or {},
+            "enabled": bool(scraper_config["enabled"]),
+            "options": scraper_config["options"],
             "error": state.get("error") or "",
             "last_run": last_run,
             "tmdb_configured": bool(str(settings.get("tmdb_api_key") or "").strip()),
         }
+
+    def _maybe_start_scraper_after_sync(self) -> None:
+        try:
+            with self.db() as conn:
+                config = self._load_scraper_config(_meta(conn).get("scraper_config", ""))
+            if not config.get("enabled"):
+                return
+            settings = self.get_settings()
+            if not str(settings.get("tmdb_api_key") or "").strip():
+                self.add_log("媒体同步完成，但尚未配置 TMDB API Key，跳过自动刮削", "warning", "scraper")
+                return
+            if self.scraper_lock.locked():
+                self.add_log("已有影视刮削任务在运行，跳过本次自动刮削", "warning", "scraper")
+                return
+            self.start_scrape(dict(config["options"]))
+            self.add_log("媒体同步完成，已按刮削设置自动启动影视刮削", "info", "scraper")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("自动启动影视刮削失败：%s", exc)
+            self.add_log(f"自动启动影视刮削失败：{exc}", "warning", "scraper")
 
     def start_scrape(self, payload: object) -> dict:
         if not isinstance(payload, dict):
@@ -5593,6 +5686,8 @@ class AppService:
                     "warning",
                     "sync",
                 )
+            if final_status in {"success", "partial"}:
+                self._maybe_start_scraper_after_sync()
         except Exception as exc:  # noqa: BLE001 - a failed run must be recorded
             final_status = "failed"
             if isinstance(exc, ServiceError):
