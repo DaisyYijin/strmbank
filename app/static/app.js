@@ -1008,14 +1008,17 @@
     </section>`;
   }
 
-  function subscriptionCaptchaDotsHtml(points) {
+  function subscriptionCaptchaDotsSvg(points) {
     if (!Array.isArray(points)) return "";
     return points
       .map((point, index) => {
         const px = Number(point[0]);
         const py = Number(point[1]);
         if (!Number.isFinite(px) || !Number.isFinite(py)) return "";
-        return `<span class="subscription-captcha-dot" data-x="${px}" data-y="${py}" style="position:absolute;transform:translate(-50%,-50%);left:${(px / 3.5).toFixed(2)}%;top:${(py / 2).toFixed(2)}%">${index + 1}</span>`;
+        return `<g class="subscription-captcha-marker" data-x="${px}" data-y="${py}">
+          <circle cx="${px}" cy="${py}" r="9"></circle>
+          <text x="${px}" y="${py}" text-anchor="middle" dominant-baseline="central">${index + 1}</text>
+        </g>`;
       })
       .join("");
   }
@@ -1034,9 +1037,11 @@
         <span>请按顺序点击图片中对应的文字：${promptHtml}</span>
         <small>已点击 ${points.length}/${needed}</small>
       </div>
-      <div class="subscription-captcha-image-wrap" style="position:relative">
-        <img class="subscription-captcha-image" src="${esc(captcha.image)}" data-captcha-image="guanying" alt="观影验证码" draggable="false">
-        <div class="subscription-captcha-markers">${subscriptionCaptchaDotsHtml(points)}</div>
+      <div class="guanying-captcha-stage">
+        <img class="guanying-captcha-image" src="${esc(captcha.image)}" alt="观影验证码" draggable="false">
+        <svg class="guanying-captcha-overlay" viewBox="0 0 350 200" preserveAspectRatio="none" role="img" aria-label="点击验证码中的对应文字">
+          <g class="guanying-captcha-markers">${subscriptionCaptchaDotsSvg(points)}</g>
+        </svg>
       </div>
       ${captcha.message ? `<p class="subscription-captcha-message">${esc(captcha.message)}</p>` : ""}
       <div class="subscription-captcha-actions">
@@ -1464,7 +1469,7 @@
     }
   }
 
-  function handleGuanyingCaptchaClick(event, image) {
+  function handleGuanyingCaptchaClick(event, overlay) {
     const captcha = state.subscriptionCaptcha;
     if (!captcha) return;
     const textImages = Array.isArray(captcha.text_images) ? captcha.text_images : [];
@@ -1472,63 +1477,49 @@
     if (!needed) return;
     const points = Array.isArray(captcha.points) ? captcha.points : [];
     if (points.length >= needed) return;
-    const rect = image.getBoundingClientRect();
+    let clientX = Number(event.clientX);
+    let clientY = Number(event.clientY);
+    if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) {
+      const touch =
+        (event.changedTouches && event.changedTouches[0]) ||
+        (event.touches && event.touches[0]);
+      if (touch) {
+        clientX = Number(touch.clientX);
+        clientY = Number(touch.clientY);
+      }
+    }
+    if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) return;
+    const rect = overlay.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
-    const touch =
-      (event.changedTouches && event.changedTouches[0]) ||
-      (event.touches && event.touches[0]);
-    const candidates = [];
-    const addCandidate = (x, y) => {
-      const nx = Number(x);
-      const ny = Number(y);
-      if (Number.isFinite(nx) && Number.isFinite(ny)) candidates.push([nx, ny]);
-    };
-    addCandidate(event.clientX, event.clientY);
-    if (touch) addCandidate(touch.clientX, touch.clientY);
-    addCandidate(
-      Number.isFinite(event.pageX) ? event.pageX - window.scrollX : NaN,
-      Number.isFinite(event.pageY) ? event.pageY - window.scrollY : NaN
-    );
-    const addRelative = (x, y) => {
-      const nx = Number(x);
-      const ny = Number(y);
-      if (Number.isFinite(nx) && Number.isFinite(ny)) candidates.push([rect.left + nx, rect.top + ny]);
-    };
-    if (event.target === image) {
-      const offsetX = Number(event.offsetX);
-      const offsetY = Number(event.offsetY);
-      if (
-        Number.isFinite(offsetX) &&
-        Number.isFinite(offsetY) &&
-        (offsetX > 0 || offsetY > 0)
-      ) {
-        addRelative(offsetX, offsetY);
-      }
+    let x;
+    let y;
+    try {
+      const matrix = overlay.getScreenCTM();
+      if (!matrix) return;
+      const svgPoint = overlay.createSVGPoint();
+      svgPoint.x = clientX;
+      svgPoint.y = clientY;
+      const mapped = svgPoint.matrixTransform(matrix.inverse());
+      x = mapped.x;
+      y = mapped.y;
+    } catch (error) {
+      x = ((clientX - rect.left) / rect.width) * 350;
+      y = ((clientY - rect.top) / rect.height) * 200;
     }
-    let relative = null;
-    for (const [candidateX, candidateY] of candidates) {
-      const rx = candidateX - rect.left;
-      const ry = candidateY - rect.top;
-      if (rx >= -2 && ry >= -2 && rx <= rect.width + 2 && ry <= rect.height + 2) {
-        relative = [Math.max(0, Math.min(rect.width, rx)), Math.max(0, Math.min(rect.height, ry))];
-        break;
-      }
-    }
-    if (!relative) {
+    if (x < -1 || y < -1 || x > 351 || y > 201) {
       state.subscriptionCaptcha = { ...captcha, message: "请在验证码图片内部点击" };
       render();
       return;
     }
-    const x = Math.max(0, Math.min(350, Math.round((relative[0] / rect.width) * 350)));
-    const y = Math.max(0, Math.min(200, Math.round((relative[1] / rect.height) * 200)));
-    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    x = Math.max(0, Math.min(350, Math.round(x)));
+    y = Math.max(0, Math.min(200, Math.round(y)));
     state.subscriptionCaptcha = { ...captcha, points: [...points, [x, y]], message: "" };
-    const wrap = image.closest(".subscription-captcha-image-wrap");
-    const markerLayer = wrap?.querySelector(".subscription-captcha-markers");
-    if (markerLayer) markerLayer.innerHTML = subscriptionCaptchaDotsHtml(state.subscriptionCaptcha.points);
-    const countEl = wrap?.closest(".subscription-captcha-box")?.querySelector(".subscription-captcha-head small");
+    const markerLayer = overlay.querySelector(".guanying-captcha-markers");
+    if (markerLayer) markerLayer.innerHTML = subscriptionCaptchaDotsSvg(state.subscriptionCaptcha.points);
+    const box = overlay.closest(".subscription-captcha-box");
+    const countEl = box?.querySelector(".subscription-captcha-head small");
     if (countEl) countEl.textContent = `已点击 ${state.subscriptionCaptcha.points.length}/${needed}`;
-    const verifyButton = wrap?.closest(".subscription-captcha-box")?.querySelector('[data-action="guanying-captcha-verify"]');
+    const verifyButton = box?.querySelector('[data-action="guanying-captcha-verify"]');
     if (verifyButton) verifyButton.disabled = state.subscriptionCaptcha.points.length < needed;
   }
 
@@ -6141,10 +6132,10 @@ adult:
 
   document.addEventListener("pointerdown", (event) => {
     const target = event.target instanceof Element ? event.target : null;
-    const image = target?.closest(".subscription-captcha-image");
-    if (!image || !(event instanceof PointerEvent)) return;
+    const overlay = target?.closest(".guanying-captcha-overlay");
+    if (!overlay || !(event instanceof PointerEvent)) return;
     event.preventDefault();
-    handleGuanyingCaptchaClick(event, image);
+    handleGuanyingCaptchaClick(event, overlay);
   });
 
   document.addEventListener("click", async (event) => {
@@ -6226,9 +6217,6 @@ adult:
         break;
       case "test-subscription-source":
         await testSubscriptionSource(actionEl);
-        break;
-      case "guanying-captcha-click":
-        handleGuanyingCaptchaClick(event, actionEl);
         break;
       case "guanying-captcha-verify":
         await verifyGuanyingCaptcha(actionEl);

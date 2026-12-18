@@ -6260,3 +6260,9 @@ html[data-theme="dark"] .subscription-source-test-result.error { color: #fca5a5;
 .subscription-captcha-prompt { display: inline-flex; align-items: center; gap: 4px; vertical-align: middle; }
 .subscription-captcha-prompt img { height: 30px; width: auto; max-width: 60px; object-fit: contain; border: 1px solid var(--line); border-radius: 4px; background: #fff; }
 .subscription-captcha-markers { position: absolute; inset: 0; pointer-events: none; }
+/* rewritten Guanying captcha: image + SVG coordinate overlay */
+.guanying-captcha-stage { position: relative; width: min(100%, 350px); aspect-ratio: 350 / 200; overflow: hidden; border: 1px solid var(--line); border-radius: 10px; background: #fff; user-select: none; touch-action: none; }
+.guanying-captcha-image { display: block; width: 100%; height: 100%; object-fit: fill; pointer-events: none; user-select: none; }
+.guanying-captcha-overlay { position: absolute; inset: 0; display: block; width: 100%; height: 100%; cursor: crosshair; touch-action: none; }
+.guanying-captcha-marker circle { fill: var(--accent); stroke: rgba(255, 255, 255, .92); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.guanying-captcha-marker text { fill: #fff; font-size: 10px; font-weight: 700; pointer-events: none; user-select: none; }
