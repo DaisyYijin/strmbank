@@ -1029,7 +1029,7 @@
             const px = Number(point[0]);
             const py = Number(point[1]);
             if (!Number.isFinite(px) || !Number.isFinite(py)) return "";
-            return `<span class="subscription-captcha-dot" style="left:${(px / 3.5).toFixed(2)}%;top:${(py / 2).toFixed(2)}%">${index + 1}</span>`;
+            return `<span class="subscription-captcha-dot" style="position:absolute;transform:translate(-50%,-50%);left:${(px / 3.5).toFixed(2)}%;top:${(py / 2).toFixed(2)}%">${index + 1}</span>`;
           })
           .join("")}
       </div>
@@ -1469,27 +1469,38 @@
     if (points.length >= needed) return;
     const rect = image.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
-    let clientX = Number(event.clientX);
-    let clientY = Number(event.clientY);
-    if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) {
-      const touch =
-        (event.changedTouches && event.changedTouches[0]) ||
-        (event.touches && event.touches[0]);
-      if (touch) {
-        clientX = Number(touch.clientX);
-        clientY = Number(touch.clientY);
+    const touch =
+      (event.changedTouches && event.changedTouches[0]) ||
+      (event.touches && event.touches[0]);
+    const candidates = [];
+    const addCandidate = (x, y) => {
+      const nx = Number(x);
+      const ny = Number(y);
+      if (Number.isFinite(nx) && Number.isFinite(ny)) candidates.push([nx, ny]);
+    };
+    addCandidate(event.clientX, event.clientY);
+    if (touch) addCandidate(touch.clientX, touch.clientY);
+    addCandidate(
+      Number.isFinite(event.pageX) ? event.pageX - window.scrollX : NaN,
+      Number.isFinite(event.pageY) ? event.pageY - window.scrollY : NaN
+    );
+    if (event.target === image) addCandidate(event.offsetX, event.offsetY);
+    let relative = null;
+    for (const [candidateX, candidateY] of candidates) {
+      const rx = candidateX - rect.left;
+      const ry = candidateY - rect.top;
+      if (rx >= -2 && ry >= -2 && rx <= rect.width + 2 && ry <= rect.height + 2) {
+        relative = [Math.max(0, Math.min(rect.width, rx)), Math.max(0, Math.min(rect.height, ry))];
+        break;
       }
     }
-    if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) return;
-    const relativeX = clientX - rect.left;
-    const relativeY = clientY - rect.top;
-    if (relativeX < -2 || relativeY < -2 || relativeX > rect.width + 2 || relativeY > rect.height + 2) {
+    if (!relative) {
       state.subscriptionCaptcha = { ...captcha, message: "请在验证码图片内部点击" };
       render();
       return;
     }
-    const x = Math.max(0, Math.min(350, Math.round((relativeX / rect.width) * 350)));
-    const y = Math.max(0, Math.min(200, Math.round((relativeY / rect.height) * 200)));
+    const x = Math.max(0, Math.min(350, Math.round((relative[0] / rect.width) * 350)));
+    const y = Math.max(0, Math.min(200, Math.round((relative[1] / rect.height) * 200)));
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
     state.subscriptionCaptcha = { ...captcha, points: [...points, [x, y]], message: "" };
     render();
