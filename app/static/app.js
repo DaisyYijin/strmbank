@@ -1494,7 +1494,17 @@
       const ny = Number(y);
       if (Number.isFinite(nx) && Number.isFinite(ny)) candidates.push([rect.left + nx, rect.top + ny]);
     };
-    if (event.target === image) addRelative(event.offsetX, event.offsetY);
+    if (event.target === image) {
+      const offsetX = Number(event.offsetX);
+      const offsetY = Number(event.offsetY);
+      if (
+        Number.isFinite(offsetX) &&
+        Number.isFinite(offsetY) &&
+        (offsetX > 0 || offsetY > 0)
+      ) {
+        addRelative(offsetX, offsetY);
+      }
+    }
     let relative = null;
     for (const [candidateX, candidateY] of candidates) {
       const rx = candidateX - rect.left;
