@@ -2696,15 +2696,7 @@ const yamlAnalysisTimers = {};
           </div>
           ${syncConfigFormHtml(config, { running, p115Ready })}
         </section>`;
-    return `<section class="sync-hero panel">
-        <div class="sync-hero-copy">
-          <span class="eyebrow">115 MEDIA SYNC</span>
-          <h2>直接用全量同步和增量同步，生成 STRM 文件</h2>
-          <p>${esc(intro)}</p>
-        </div>
-        ${running ? `<div class="sync-running-pill"><span class="spinner"></span>同步任务运行中</div>` : ""}
-      </section>
-      <div class="sync-tabbar" role="tablist" aria-label="媒体同步模式">
+    return `<div class="sync-tabbar" role="tablist" aria-label="媒体同步模式">
         <button class="sync-tab ${!incremental ? "active" : ""}" type="button" role="tab" aria-selected="${!incremental}" data-action="switch-sync-tab" data-tab="full">${icon("play", 15)}<span><strong>全量同步</strong><small>配置 115 来源并读取全部生活日志</small></span></button>
         <button class="sync-tab ${incremental ? "active" : ""}" type="button" role="tab" aria-selected="${incremental}" data-action="switch-sync-tab" data-tab="incremental">${icon("refresh", 15)}<span><strong>增量同步</strong><small>填写 Cron 定时更新</small></span></button>
       </div>
