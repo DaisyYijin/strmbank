@@ -139,7 +139,74 @@
     watchedRuns: new Set(),
     pollTimer: null,
     polling: false,
+    sidebarCollapsed: false,
+    scrollPositions: {},
   };
+
+  const UI_PREFS_KEY = "strmbank_ui_prefs_v1";
+  let scrollSaveTimer = null;
+
+  function readUiPrefs() {
+    try {
+      const raw = window.localStorage.getItem(UI_PREFS_KEY);
+      const parsed = raw ? JSON.parse(raw) : {};
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch (error) {
+      return {};
+    }
+  }
+
+  function saveUiPrefs() {
+    try {
+      window.localStorage.setItem(
+        UI_PREFS_KEY,
+        JSON.stringify({
+          sidebarCollapsed: Boolean(state.sidebarCollapsed),
+          syncTab: state.syncTab,
+          settingsTab: state.settingsTab,
+          notificationsTab: state.notificationsTab,
+          organizerTab: state.organizerTab,
+          accountTab: state.accountTab,
+          subscriptionTab: state.subscriptionTab,
+          subscriptionSourceKey: state.subscriptionSourceKey,
+          subscriptionMediaType: state.subscriptionMediaType,
+          subscriptionGenre: state.subscriptionGenre,
+          subscriptionCountry: state.subscriptionCountry,
+          subscriptionYear: state.subscriptionYear,
+          subscriptionSort: state.subscriptionSort,
+          scrollPositions: state.scrollPositions || {},
+        })
+      );
+    } catch (error) {
+      /* local storage may be unavailable */
+    }
+  }
+
+  function restoreUiPrefs() {
+    const prefs = readUiPrefs();
+    state.sidebarCollapsed = Boolean(prefs.sidebarCollapsed);
+    state.syncTab = prefs.syncTab === "incremental" ? "incremental" : "full";
+    state.settingsTab = typeof prefs.settingsTab === "string" ? prefs.settingsTab || "tmdb" : "tmdb";
+    state.notificationsTab = typeof prefs.notificationsTab === "string" ? prefs.notificationsTab || "telegram" : "telegram";
+    state.organizerTab = typeof prefs.organizerTab === "string" ? prefs.organizerTab || "directories" : "directories";
+    state.accountTab = prefs.accountTab === "aliyun" ? "aliyun" : "p115";
+    state.subscriptionTab = typeof prefs.subscriptionTab === "string" ? prefs.subscriptionTab || "subscriptions" : "subscriptions";
+    state.subscriptionSourceKey = typeof prefs.subscriptionSourceKey === "string" ? prefs.subscriptionSourceKey : "";
+    state.subscriptionMediaType = ["all", "movie", "tv"].includes(prefs.subscriptionMediaType) ? prefs.subscriptionMediaType : "all";
+    state.subscriptionGenre = typeof prefs.subscriptionGenre === "string" ? prefs.subscriptionGenre : "";
+    state.subscriptionCountry = typeof prefs.subscriptionCountry === "string" ? prefs.subscriptionCountry : "";
+    state.subscriptionYear = typeof prefs.subscriptionYear === "string" ? prefs.subscriptionYear : "";
+    state.subscriptionSort = ["popularity", "rating", "newest"].includes(prefs.subscriptionSort) ? prefs.subscriptionSort : "popularity";
+    state.scrollPositions = prefs.scrollPositions && typeof prefs.scrollPositions === "object" ? prefs.scrollPositions : {};
+  }
+
+  function restoreViewScroll(view) {
+    const top = Number(state.scrollPositions?.[view] || 0);
+    if (!Number.isFinite(top) || top <= 0) return;
+    window.requestAnimationFrame(() => window.scrollTo({ top, behavior: "instant" }));
+  }
+
+  restoreUiPrefs();
 
   class ApiError extends Error {
     constructor(message, status = 0, code = "error") {
@@ -714,12 +781,15 @@
     const meta = VIEW_META[state.view] || VIEW_META.dashboard;
     const username = state.user?.username || "admin";
     const initial = Array.from(username)[0] || "A";
-    return `<div class="shell">
+    return `<div class="shell${state.sidebarCollapsed ? " sidebar-collapsed" : ""}">
       <aside class="sidebar">
-        <a class="brand" href="#/dashboard" aria-label="Strmbank 概览">
-          ${logoMark("")}
-          <div class="brand-text"><strong>Strmbank</strong><small>${esc(siteName())} · STRM 工坊</small></div>
-        </a>
+        <div class="sidebar-head">
+          <a class="brand" href="#/dashboard" aria-label="Strmbank 概览">
+            ${logoMark("")}
+            <div class="brand-text"><strong>Strmbank</strong><small>${esc(siteName())} · STRM 工坊</small></div>
+          </a>
+          <button class="sidebar-collapse-btn btn btn-icon btn-ghost" type="button" data-action="toggle-sidebar" title="${state.sidebarCollapsed ? "展开侧边栏" : "收起侧边栏"}" aria-label="${state.sidebarCollapsed ? "展开侧边栏" : "收起侧边栏"}" aria-expanded="${!state.sidebarCollapsed}">${icon("chevronRight", 16)}</button>
+        </div>
         <nav class="nav" aria-label="主导航">${navHtml()}</nav>
         <div class="sidebar-spacer"></div>
         <div class="user-row">
@@ -5113,6 +5183,10 @@ adult:
       if (!VIEW_META[view]) view = "dashboard";
       if (view !== "logs") stopLogsPolling();
       if (view !== "subscriptions") stopSubscriptionHero();
+      if (state.user && state.view && state.view !== view && !state.loadingView) {
+        state.scrollPositions = state.scrollPositions || {};
+        state.scrollPositions[state.view] = Math.round(window.scrollY || 0);
+      }
       const token = ++state.loadToken;
     state.view = view;
     state.loadError = null;
@@ -5138,6 +5212,7 @@ adult:
     state.loadingView = false;
     if (failure && failure.status !== 401) state.loadError = failure.message;
     render();
+    restoreViewScroll(view);
   }
 
   async function reloadAfterChange() {
@@ -6219,6 +6294,11 @@ adult:
       case "toggle-theme":
         applyTheme(isDarkTheme() ? "light" : "dark");
         break;
+      case "toggle-sidebar":
+        state.sidebarCollapsed = !state.sidebarCollapsed;
+        saveUiPrefs();
+        render();
+        break;
       case "close-modal":
         closeModal();
         break;
@@ -6827,6 +6907,21 @@ adult:
   });
 
   window.addEventListener(
+    "scroll",
+    () => {
+      if (!state.user || state.loadingView) return;
+      window.clearTimeout(scrollSaveTimer);
+      scrollSaveTimer = window.setTimeout(() => {
+        if (!state.user || state.loadingView) return;
+        state.scrollPositions = state.scrollPositions || {};
+        state.scrollPositions[state.view] = Math.round(window.scrollY || 0);
+        saveUiPrefs();
+      }, 180);
+    },
+    { passive: true }
+  );
+
+  window.addEventListener(
     "error",
     (event) => {
       const target = event.target;
@@ -6926,6 +7021,7 @@ adult:
   function render() {
     const app = document.getElementById("app");
     if (!app) return;
+    saveUiPrefs();
     if (state.bootError) {
       app.innerHTML = fatalHtml();
       return;
@@ -6939,6 +7035,13 @@ adult:
       return;
     }
     app.innerHTML = renderApp();
+    if (window.matchMedia("(max-width: 980px)").matches) {
+      const nav = app.querySelector(".nav");
+      const activeNav = nav?.querySelector(".nav-item.active");
+      if (nav && activeNav) {
+        nav.scrollLeft = Math.max(0, activeNav.offsetLeft - (nav.clientWidth - activeNav.clientWidth) / 2);
+      }
+    }
     if (
       state.view === "organizer" &&
       (state.organizerTab === "category" || state.organizerTab === "wash")
