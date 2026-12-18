@@ -1024,7 +1024,14 @@
       </div>
       <div class="subscription-captcha-image-wrap">
         <img class="subscription-captcha-image" src="${esc(captcha.image)}" data-action="guanying-captcha-click" alt="观影验证码">
-        ${points.map((point, index) => `<span class="subscription-captcha-dot" style="left:${(Number(point[0]) / 3.5).toFixed(2)}%;top:${(Number(point[1]) / 2).toFixed(2)}%">${index + 1}</span>`).join("")}
+        ${points
+          .map((point, index) => {
+            const px = Number(point[0]);
+            const py = Number(point[1]);
+            if (!Number.isFinite(px) || !Number.isFinite(py)) return "";
+            return `<span class="subscription-captcha-dot" style="left:${(px / 3.5).toFixed(2)}%;top:${(py / 2).toFixed(2)}%">${index + 1}</span>`;
+          })
+          .join("")}
       </div>
       ${captcha.message ? `<p class="subscription-captcha-message">${esc(captcha.message)}</p>` : ""}
       <div class="subscription-captcha-actions">
@@ -1462,17 +1469,28 @@
     if (points.length >= needed) return;
     const rect = image.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
-    // Use offsetX/offsetY when the image itself is the click target: this stays
-    // correct when the page is scrolled or when the browser reports viewport
-    // coordinates differently for image elements.
-    let relativeX = event.clientX - rect.left;
-    let relativeY = event.clientY - rect.top;
-    if (event.target === image && Number.isFinite(event.offsetX) && Number.isFinite(event.offsetY)) {
-      relativeX = event.offsetX;
-      relativeY = event.offsetY;
+    let clientX = Number(event.clientX);
+    let clientY = Number(event.clientY);
+    if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) {
+      const touch =
+        (event.changedTouches && event.changedTouches[0]) ||
+        (event.touches && event.touches[0]);
+      if (touch) {
+        clientX = Number(touch.clientX);
+        clientY = Number(touch.clientY);
+      }
     }
-    const x = Math.max(0, Math.min(350, Math.round((relativeX / (image.clientWidth || rect.width)) * 350)));
-    const y = Math.max(0, Math.min(200, Math.round((relativeY / (image.clientHeight || rect.height)) * 200)));
+    if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) return;
+    const relativeX = clientX - rect.left;
+    const relativeY = clientY - rect.top;
+    if (relativeX < -2 || relativeY < -2 || relativeX > rect.width + 2 || relativeY > rect.height + 2) {
+      state.subscriptionCaptcha = { ...captcha, message: "请在验证码图片内部点击" };
+      render();
+      return;
+    }
+    const x = Math.max(0, Math.min(350, Math.round((relativeX / rect.width) * 350)));
+    const y = Math.max(0, Math.min(200, Math.round((relativeY / rect.height) * 200)));
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
     state.subscriptionCaptcha = { ...captcha, points: [...points, [x, y]], message: "" };
     render();
   }
