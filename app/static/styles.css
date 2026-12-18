@@ -6279,3 +6279,8 @@ html[data-theme="dark"] .subscription-source-test-result.error { color: #fca5a5;
 @media (max-width: 760px) {
   .wecom-form-grid { grid-template-columns: minmax(0, 1fr); }
 }
+/* desktop topbar background: full main width with no exposed bottom gap strip */
+@media (min-width: 981px) {
+  .main { --main-pad-x: 36px; padding-left: var(--main-pad-x); padding-right: var(--main-pad-x); }
+  .topbar { margin: 0 calc(-1 * var(--main-pad-x)) 0; padding: 26px var(--main-pad-x) 26px; }
+}
