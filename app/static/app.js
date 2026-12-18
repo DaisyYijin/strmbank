@@ -2524,55 +2524,72 @@ const yamlAnalysisTimers = {};
           <div class="mini-list">${items.length ? items.map(scraperItemHtml).join("") : `<p class="mini-sub">本次没有可显示的媒体项目。</p>`}</div>
         </section>`
       : `<section class="panel settings-card settings-card-wide"><h2>还没有刮削记录</h2><p class="help">选择媒体目录后点击「开始刮削」。项目会直接使用 TMDB 生成 NFO、海报和背景图，不依赖 Emby 刮削。</p></section>`;
-    const tab = state.scraperTab === "emby" ? "emby" : "project";
-    const tabs = [
-      ["project", "sparkles", "项目刮削"],
-      ["emby", "server", "Emby 媒体库"],
-    ]
-      .map(
-        ([key, iconName, label]) =>
-          `<button class="sync-tab settings-tab ${tab === key ? "active" : ""}" type="button" role="tab" aria-selected="${tab === key}" data-action="switch-scraper-tab" data-tab="${key}">${icon(iconName, 16)}<span><strong>${esc(label)}</strong></span></button>`
-      )
-      .join("");
+    const mediaDir = data.media_dir || data.default_dir || "/media/Sync";
+    const segmentHtml = (field, current, trueLabel, falseLabel) => `<div class="scraper-segment" data-segment="${field}">
+      <button class="scraper-segment-btn ${current ? "active" : ""}" type="button" data-action="scraper-option" data-field="${field}" data-value="true" ${disabled}>${trueLabel}</button>
+      <button class="scraper-segment-btn ${!current ? "active" : ""}" type="button" data-action="scraper-option" data-field="${field}" data-value="false" ${disabled}>${falseLabel}</button>
+      <input type="checkbox" name="${field}" ${current ? "checked" : ""} hidden ${disabled}>
+    </div>`;
     const projectContent = `
-      <section class="panel settings-card settings-card-wide">
-        <div class="card-title-row">
-          <div class="card-title"><span class="card-title-icon">${icon("sparkles", 19)}</span><div><h2>项目影视刮削</h2><p>扫描本地媒体目录，匹配 TMDB，生成 Kodi / Emby / Jellyfin 兼容的 NFO 和海报、背景图。</p></div></div>
-        </div>
-        ${data.tmdb_configured ? "" : `<div class="inline-note spaced">${icon("info", 15)}<span>请先在 <a href="#/settings">设置 → TMDB</a> 中填写 API Key，刮削才能匹配影视信息。</span></div>`}
-        <form id="scraper-form" class="form-stack" novalidate>
-          <div class="field">
-            <label for="scraper-media-dir">媒体目录</label>
-            <input id="scraper-media-dir" name="media_dir" type="text" value="${esc(data.media_dir || data.default_dir || "")}" placeholder="${esc(data.default_dir || "/media/Sync")}" spellcheck="false" autocomplete="off" ${disabled}>
-            <span class="help">默认使用「媒体同步」的本地输出目录；也可以填写其他包含视频或 STRM 的目录。</span>
+      <div class="scraper-layout">
+        <section class="panel settings-card scraper-panel">
+          <div class="scraper-card-head">
+            <h2>刮削内容</h2>
+            <p>按 TMDB 生成标准 NFO 与海报，写入当前本地媒体目录，不需要设置媒体库。</p>
           </div>
-          <div class="form-grid two">
-            <div class="field">
-              <label for="scraper-limit">最大处理数量</label>
-              <input id="scraper-limit" name="limit" type="number" min="1" max="5000" step="1" value="${esc(options.limit || 200)}" ${disabled}>
-              <span class="help">单次最多处理的视频数量，默认 200，避免一次性等待过久。</span>
+          ${data.tmdb_configured ? "" : `<div class="inline-note spaced">${icon("info", 15)}<span>请先在 <a href="#/settings">设置 → TMDB</a> 中填写 API Key，刮削才能匹配影视信息。</span></div>`}
+          <form id="scraper-form" class="form-stack" novalidate>
+            <input type="hidden" id="scraper-media-dir" name="media_dir" value="${esc(mediaDir)}">
+            <div class="scraper-option-row">
+              <div class="scraper-option-copy"><strong>NFO 元数据</strong><small>写入片名、年份、TMDB 编号、简介、类型、演员和评分。</small></div>
+              ${segmentHtml("write_nfo", checked("write_nfo", true), "生成", "跳过")}
             </div>
-            <div class="field">
-              <label>功能预览</label>
-              <div class="inline-note">${icon("info", 15)}<span>电影生成同名 NFO 与 poster.jpg / fanart.jpg；剧集生成 tvshow.nfo、分集 NFO 与剧集海报。</span></div>
+            <div class="scraper-option-row">
+              <div class="scraper-option-copy"><strong>图片海报</strong><small>保存 poster.jpg 与 fanart.jpg，图片来自 TMDB。</small></div>
+              ${segmentHtml("download_images", checked("download_images", true), "生成", "跳过")}
+            </div>
+            <div class="scraper-option-row">
+              <div class="scraper-option-copy"><strong>覆盖模式</strong><small>只补缺失时跳过已有文件；强制覆盖会重写已有 NFO 和图片。</small></div>
+              ${segmentHtml("overwrite", checked("overwrite", true), "强制覆盖", "只补缺失")}
+            </div>
+            <div class="scraper-option-row">
+              <div class="scraper-option-copy"><strong>最大处理数量</strong><small>单次最多处理的视频数量，默认 200。</small></div>
+              <input class="scraper-limit-input" id="scraper-limit" name="limit" type="number" min="1" max="5000" step="1" value="${esc(options.limit || 200)}" ${disabled}>
+            </div>
+            <div class="form-actions scraper-form-actions">
+              <button class="btn btn-primary" type="submit" ${disabled}>${icon("sparkles", 16)}${running ? "刮削中…" : "开始刮削"}</button>
+            </div>
+          </form>
+        </section>
+        <section class="panel settings-card scraper-panel scraper-destination-panel">
+          <div class="scraper-card-head">
+            <h2>去向与注意事项</h2>
+            <p>刮削结果直接写入当前本地媒体目录，不读取 Emby 媒体库配置。</p>
+          </div>
+          <div class="scraper-destination-list">
+            <div class="scraper-destination-row">
+              <span class="scraper-destination-icon">${icon("folder", 18)}</span>
+              <div><small>写到本地</small><code>${esc(mediaDir)}</code></div>
+            </div>
+            <div class="scraper-destination-row">
+              <span class="scraper-destination-icon">${icon("sparkles", 18)}</span>
+              <div><small>元数据来源</small><strong>TMDB</strong></div>
+            </div>
+            <div class="scraper-destination-row">
+              <span class="scraper-destination-icon">${icon("film", 18)}</span>
+              <div><small>生成文件</small><strong>NFO、海报、背景图</strong></div>
             </div>
           </div>
-          <div class="form-stack">
-            <label class="toggle-row"><span class="toggle-copy"><strong>覆盖已有 NFO 和图片</strong><small>关闭后只补全缺失的文件。</small></span><input type="checkbox" name="overwrite" ${checked("overwrite", true) ? "checked" : ""} ${disabled}><span class="switch" aria-hidden="true"></span></label>
-            <label class="toggle-row"><span class="toggle-copy"><strong>生成 NFO</strong><small>写入片名、年份、TMDB 编号、简介、类型、演员和评分。</small></span><input type="checkbox" name="write_nfo" ${checked("write_nfo", true) ? "checked" : ""} ${disabled}><span class="switch" aria-hidden="true"></span></label>
-            <label class="toggle-row"><span class="toggle-copy"><strong>下载海报和背景图</strong><small>保存 poster.jpg 与 fanart.jpg，图片来自 TMDB。</small></span><input type="checkbox" name="download_images" ${checked("download_images", true) ? "checked" : ""} ${disabled}><span class="switch" aria-hidden="true"></span></label>
+          <div class="scraper-notes">
+            <p>${icon("info", 15)}电影生成同名 NFO 与 poster.jpg / fanart.jpg；剧集生成 tvshow.nfo、分集 NFO 与剧集海报。</p>
+            <p>只处理本地媒体目录中已存在的视频或 STRM 文件；媒体同步输出目录修改后，这里会自动使用新目录。</p>
+            <p>已有文件是否覆盖由左侧「覆盖模式」决定；强制覆盖会替换已有 NFO 和图片。</p>
           </div>
-          <div class="form-actions">
-            <button class="btn btn-primary" type="submit" ${disabled}>${icon("sparkles", 16)}${running ? "刮削中…" : "开始刮削"}</button>
-          </div>
-        </form>
-      </section>
+        </section>
+      </div>
       ${progressHtml}
       ${lastHtml}`;
-    return `<div class="settings-page">
-      <div class="sync-tabbar settings-tabbar organizer-tabs" role="tablist" aria-label="影视刮削分类">${tabs}</div>
-      ${tab === "emby" ? embyLibrariesHtml() : projectContent}
-    </div>`;
+    return `<div class="settings-page">${projectContent}</div>`;
   }
 
   function watchScraper() {
@@ -6292,6 +6309,17 @@ adult:
         state.scraperTab = actionEl.dataset.tab === "emby" ? "emby" : "project";
         render();
         break;
+      case "scraper-option": {
+        const field = actionEl.dataset.field || "";
+        const value = actionEl.dataset.value === "true";
+        const form = actionEl.closest("form");
+        const input = form?.querySelector(`input[name="${field}"]`);
+        if (input) input.checked = value;
+        actionEl.closest(".scraper-segment")?.querySelectorAll(".scraper-segment-btn").forEach((button) => {
+          button.classList.toggle("active", button === actionEl);
+        });
+        break;
+      }
       case "remove-tag": {
         const editor = actionEl.closest(".tag-editor");
         const chip = actionEl.closest(".tag-chip");

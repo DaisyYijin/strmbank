@@ -6284,3 +6284,37 @@ html[data-theme="dark"] .subscription-source-test-result.error { color: #fca5a5;
   .main { --main-pad-x: 36px; padding-left: var(--main-pad-x); padding-right: var(--main-pad-x); }
   .topbar { margin: 0 calc(-1 * var(--main-pad-x)) 0; padding: 26px var(--main-pad-x) 26px; }
 }
+/* redesigned project scraper cards (no media library selector) */
+.scraper-layout { display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(300px, .88fr); gap: 16px; align-items: stretch; }
+.scraper-panel { display: flex; flex-direction: column; gap: 14px; padding: 20px; }
+.scraper-card-head h2 { margin: 0; color: var(--text); font-size: 18px; }
+.scraper-card-head p { margin: 5px 0 0; color: var(--muted); font-size: 12px; line-height: 1.55; }
+.scraper-option-row { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.scraper-option-copy { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.scraper-option-copy strong { color: var(--text); font-size: 13px; }
+.scraper-option-copy small { color: var(--muted); font-size: 11.5px; line-height: 1.5; }
+.scraper-segment { display: inline-flex; flex: 0 0 auto; padding: 3px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel-2); }
+.scraper-segment-btn { min-width: 62px; padding: 6px 12px; border: 0; border-radius: 999px; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; white-space: nowrap; }
+.scraper-segment-btn:hover { color: var(--text); }
+.scraper-segment-btn.active { background: var(--panel); color: var(--text); font-weight: 700; box-shadow: 0 1px 4px rgba(0, 0, 0, .12); }
+.scraper-segment-btn:disabled { cursor: default; opacity: .65; }
+.scraper-limit-input { width: 90px; height: 34px; flex: 0 0 auto; text-align: center; }
+.scraper-form-actions { margin-top: auto; justify-content: flex-end; }
+.scraper-destination-list { display: flex; flex-direction: column; gap: 8px; }
+.scraper-destination-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px; background: var(--panel-2); min-width: 0; }
+.scraper-destination-icon { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; flex: 0 0 30px; border-radius: 9px; background: var(--accent-soft); color: var(--accent); }
+.scraper-destination-row > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.scraper-destination-row small { color: var(--muted); font-size: 11px; }
+.scraper-destination-row code, .scraper-destination-row strong { color: var(--text); font-size: 12px; overflow-wrap: anywhere; }
+.scraper-notes { display: flex; flex-direction: column; gap: 8px; }
+.scraper-notes p { display: flex; gap: 7px; margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.scraper-notes p .icon { flex: 0 0 auto; margin-top: 2px; color: var(--accent); }
+@media (max-width: 980px) {
+  .scraper-layout { grid-template-columns: 1fr; }
+}
+@media (max-width: 560px) {
+  .scraper-option-row { align-items: flex-start; flex-direction: column; gap: 8px; }
+  .scraper-segment { align-self: flex-start; }
+  .scraper-form-actions { justify-content: stretch; }
+  .scraper-form-actions .btn { flex: 1 1 auto; }
+}
