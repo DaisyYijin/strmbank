@@ -37,7 +37,7 @@ from .cloud import (
 )
 from .config import Config
 from .browser_runtime import BrowserRuntime
-from .browser_login import verify_browser_login
+from .browser_login import fetch_guanying_browser_cookies, verify_browser_login
 from .cron import (
     CronError,
     cron_matches,
@@ -53,6 +53,7 @@ from .subscription_sources import (
     _guanying_opener,
     search_pansou,
     search_source,
+    USER_AGENT as GUANYING_USER_AGENT,
 )
 from .generator import (
     DEFAULT_DATA_EXTENSIONS,
@@ -2624,6 +2625,38 @@ class AppService:
             message = f"{label}站点可访问（HTTP {status}）"
         return {"ok": True, "message": message, "url": url, "status": status}
 
+    def _ensure_guanying_browser_verified(self, opener, base: str) -> None:
+        try:
+            jar = next(
+                handler.cookiejar
+                for handler in opener.handlers
+                if hasattr(handler, "cookiejar")
+            )
+        except (AttributeError, StopIteration):
+            return
+        values = getattr(jar, "_values", None)
+        if not isinstance(values, dict) or values.get("browser_verified"):
+            return
+        with self.db() as conn:
+            config = self._load_subscription_settings(
+                _meta(conn).get("subscription_provider_settings", "")
+            )
+        browser_config = dict(config.get("browser") or {})
+        executable = (
+            str(browser_config.get("executable_path") or "").strip()
+            or self.browser_runtime.installed_path()
+        )
+        cdp_url = str(browser_config.get("cdp_url") or "").strip()
+        if not executable and not cdp_url:
+            return
+        if executable:
+            browser_config["executable_path"] = executable
+        result = fetch_guanying_browser_cookies(
+            base, browser_config, GUANYING_USER_AGENT
+        )
+        if result.get("ok"):
+            values.update(result.get("cookies") or {})
+
     def _create_guanying_captcha(
         self,
         base: str,
@@ -2635,6 +2668,7 @@ class AppService:
     ) -> dict:
         if opener is None:
             opener = _guanying_opener(base)
+        self._ensure_guanying_browser_verified(opener, base)
         ok, captcha = _guanying_captcha_fetch(opener, base)
         if not ok:
             return {"ok": False, "need_captcha": False, "message": str(captcha)}

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+import time
 from pathlib import Path
 
 
@@ -94,6 +95,53 @@ def verify_browser_login(
             return {"ok": False, "message": "该来源没有浏览器登录验证流程"}
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "message": f"{name} 浏览器登录验证失败：{exc}"}
+    finally:
+        if browser is not None:
+            try:
+                browser.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+
+def fetch_guanying_browser_cookies(
+    base_url: str,
+    browser_config: dict,
+    user_agent: str,
+) -> dict:
+    """Let the real browser pass the site's current JS POW challenge.
+
+    The site now issues a ``browser_verified`` cookie from its page script.
+    We load that cookie into the HTTP session used for captcha + login.
+    """
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        return {"ok": False, "message": "浏览器组件未安装"}
+    executable = str(browser_config.get("executable_path") or "").strip()
+    cdp_url = str(browser_config.get("cdp_url") or "").strip()
+    headless = bool(browser_config.get("headless", True))
+    timeout_ms = max(8, min(30, int(browser_config.get("timeout") or 60))) * 1000
+    browser = None
+    try:
+        with sync_playwright() as playwright:
+            browser, _ = _launch(playwright, executable, cdp_url, headless)
+            context = browser.new_context(
+                ignore_https_errors=True,
+                user_agent=user_agent,
+                viewport={"width": 1280, "height": 900},
+            )
+            page = context.new_page()
+            page.goto(base_url.rstrip("/") + "/", wait_until="domcontentloaded", timeout=timeout_ms)
+            deadline = time.time() + min(20.0, timeout_ms / 1000)
+            while time.time() < deadline:
+                cookies = context.cookies()
+                values = {item["name"]: item["value"] for item in cookies if item.get("name") and item.get("value")}
+                if values.get("browser_verified"):
+                    return {"ok": True, "cookies": values}
+                page.wait_for_timeout(300)
+            return {"ok": False, "message": "浏览器未在等待时间内完成站点安全验证"}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "message": f"浏览器验证失败：{exc}"}
     finally:
         if browser is not None:
             try:
