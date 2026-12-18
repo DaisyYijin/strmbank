@@ -6318,3 +6318,10 @@ html[data-theme="dark"] .subscription-source-test-result.error { color: #fca5a5;
   .scraper-form-actions { justify-content: stretch; }
   .scraper-form-actions .btn { flex: 1 1 auto; }
 }
+/* scraper max-count row: keep description horizontal and number input compact */
+.scraper-option-row > .scraper-option-copy { flex: 1 1 auto; min-width: 180px; }
+.scraper-panel .scraper-option-row > input.scraper-limit-input { flex: 0 0 110px; width: 110px; max-width: 110px; height: 36px; }
+@media (max-width: 560px) {
+  .scraper-option-row > .scraper-option-copy { flex: 1 1 100%; min-width: 0; }
+  .scraper-panel .scraper-option-row > input.scraper-limit-input { flex: 0 0 auto; width: 100%; max-width: none; }
+}
