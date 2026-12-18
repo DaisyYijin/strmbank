@@ -1874,9 +1874,6 @@ class AppService:
         event = notifications.parse_emby_event(payload)
         if not event:
             return {"ok": True, "ignored": True}
-        selected = config.get("events") or []
-        if event["category"] != "test" and event["category"] not in selected:
-            return {"ok": True, "ignored": True}
         self.add_log(f"收到 Emby 事件：{event['title']}", "info", "emby")
         self.notify_event(event["title"], event["content"])
         return {
@@ -3826,7 +3823,6 @@ class AppService:
                 "overwrite": True,
                 "download_images": True,
                 "write_nfo": True,
-                "limit": 200,
             },
         }
 
@@ -3861,11 +3857,6 @@ class AppService:
         for key in ("overwrite", "download_images", "write_nfo"):
             if key in incoming:
                 options[key] = cls._scraper_bool(incoming.get(key), options[key])
-        try:
-            limit = int(incoming.get("limit", options["limit"]) or options["limit"])
-        except (TypeError, ValueError):
-            limit = options["limit"]
-        options["limit"] = max(1, min(limit, 5000))
         return config
 
     def update_scraper_config(self, payload: object) -> dict:
@@ -3880,12 +3871,6 @@ class AppService:
         for key in ("overwrite", "download_images", "write_nfo"):
             if key in incoming:
                 options[key] = self._scraper_bool(incoming.get(key), options[key])
-        if "limit" in incoming:
-            try:
-                limit = int(incoming.get("limit") or options["limit"])
-            except (TypeError, ValueError) as exc:
-                raise ServiceError("最大处理数量需填写数字", 400, "invalid_scraper_limit") from exc
-            options["limit"] = max(1, min(limit, 5000))
         with self.db() as conn:
             _set_meta(conn, "scraper_config", json.dumps(current, ensure_ascii=False))
         return self.get_scraper()
@@ -3989,16 +3974,11 @@ class AppService:
                         return False
                 return bool(value)
 
-            try:
-                limit = int(payload.get("limit", 200) or 200)
-            except (TypeError, ValueError):
-                limit = 200
-            limit = max(1, min(limit, 5000))
+            limit = 0
             options = {
                 "overwrite": flag("overwrite", True),
                 "download_images": flag("download_images", True),
                 "write_nfo": flag("write_nfo", True),
-                "limit": limit,
             }
             now = utc_now()
             with self._scraper_state_lock:
@@ -4075,7 +4055,7 @@ class AppService:
                 overwrite=bool(options.get("overwrite", True)),
                 download_images=bool(options.get("download_images", True)),
                 write_nfo=bool(options.get("write_nfo", True)),
-                limit=int(options.get("limit") or 200),
+                limit=int(options.get("limit") or 0),
                 progress=report,
             )
             with self.db() as conn:

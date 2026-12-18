@@ -47,15 +47,7 @@ DEFAULT_NOTIFICATIONS = {
     "emby": {
         "enabled": False,
         "token": "",
-        "events": ["added", "play", "stop", "deleted"],
     },
-}
-
-EMBY_EVENT_LABELS = {
-    "added": "入库",
-    "play": "播放",
-    "stop": "暂停/停止",
-    "deleted": "删除",
 }
 
 
@@ -107,8 +99,7 @@ def load_notification_config(raw: str | dict | None) -> dict:
         section = raw.get(channel)
         if isinstance(section, dict):
             config[channel].update(section)
-    if not isinstance(config["emby"].get("events"), list):
-        config["emby"]["events"] = list(DEFAULT_NOTIFICATIONS["emby"]["events"])
+    config["emby"].pop("events", None)
     return config
 
 
@@ -153,11 +144,6 @@ def _validate_qq(section: dict) -> None:
 
 
 def _validate_emby(section: dict) -> None:
-    events = section["events"]
-    if not isinstance(events, list) or any(
-        item not in EMBY_EVENT_LABELS for item in events
-    ):
-        raise ValueError("Emby 通知事件选项有误")
     if section["enabled"] and not section["token"]:
         section["token"] = secrets.token_urlsafe(24)
 
@@ -221,11 +207,6 @@ def merge_notification_config(current: dict | None, payload: object) -> dict:
                 section["event_token"] = secrets.token_urlsafe(24)
             _validate_qq(section)
         else:
-            if "events" in update:
-                events = update["events"]
-                if not isinstance(events, list):
-                    raise ValueError("Emby 通知事件选项有误")
-                section["events"] = [str(item) for item in events]
             if "token" in update:
                 section["token"] = _as_text(update["token"], 256, "Emby Webhook Token")
             if "enabled" in update:

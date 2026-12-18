@@ -60,10 +60,10 @@ class NotificationModuleTests(unittest.TestCase):
                 config,
                 {"wecom": {"enabled": True, "corp_id": "corp"}},
             )
-        with self.assertRaises(ValueError):
-            notifications.merge_notification_config(
-                config, {"emby": {"events": ["not-an-event"]}}
-            )
+        ignored = notifications.merge_notification_config(
+            config, {"emby": {"events": ["not-an-event"]}}
+        )
+        self.assertNotIn("events", ignored["emby"])
 
     def test_send_telegram(self) -> None:
         opener = QueuedOpener([{"ok": True}])

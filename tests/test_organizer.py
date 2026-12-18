@@ -1767,7 +1767,6 @@ class OrganizerServiceTests(unittest.TestCase):
                     "write_nfo": False,
                     "download_images": True,
                     "overwrite": False,
-                    "limit": 50,
                 },
             }
         )
@@ -1778,7 +1777,6 @@ class OrganizerServiceTests(unittest.TestCase):
                 "overwrite": False,
                 "download_images": True,
                 "write_nfo": False,
-                "limit": 50,
             },
         )
         self.assertFalse(self.service.get_scraper()["options"]["write_nfo"])
@@ -1788,7 +1786,7 @@ class OrganizerServiceTests(unittest.TestCase):
         ):
             self.service._maybe_start_scraper_after_sync()
         start.assert_called_once()
-        self.assertEqual(start.call_args.args[0]["limit"], 50)
+        self.assertNotIn("limit", start.call_args.args[0])
         self.assertFalse(start.call_args.args[0]["write_nfo"])
         self.service.update_scraper_config({"enabled": False})
         with patch.object(self.service, "start_scrape") as start_again:

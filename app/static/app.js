@@ -2559,10 +2559,6 @@ const yamlAnalysisTimers = {};
               <div class="scraper-option-copy"><strong>覆盖模式</strong><small>只补缺失时跳过已有文件；强制覆盖会重写已有 NFO 和图片。</small></div>
               ${segmentHtml("overwrite", checked("overwrite", true), "强制覆盖", "只补缺失")}
             </div>
-            <div class="scraper-option-row">
-              <div class="scraper-option-copy"><strong>最大处理数量</strong><small>单次最多处理的视频数量，默认 200。</small></div>
-              <input class="scraper-limit-input" id="scraper-limit" name="limit" type="number" min="1" max="5000" step="1" value="${esc(options.limit || 200)}" ${disabled}>
-            </div>
           </div>
         </section>
         <section class="panel settings-card scraper-panel scraper-destination-panel">
@@ -2625,7 +2621,6 @@ const yamlAnalysisTimers = {};
       overwrite: Boolean(field("overwrite")?.checked),
       write_nfo: Boolean(field("write_nfo")?.checked),
       download_images: Boolean(field("download_images")?.checked),
-      limit: Number(field("limit")?.value || 200),
     };
   }
 
@@ -2670,7 +2665,7 @@ const yamlAnalysisTimers = {};
         method: "POST",
         body: {
           media_dir: mediaDir,
-          limit: Number(form.elements.limit.value || 200),
+          limit: 0,
           overwrite: form.elements.overwrite.checked,
           write_nfo: form.elements.write_nfo.checked,
           download_images: form.elements.download_images.checked,
@@ -4294,19 +4289,6 @@ adult:
     } else if (tab === "emby") {
       const cfg = config.emby || {};
       const embyCallbackUrl = `${embyUrl}?token=${encodeURIComponent(cfg.token || "")}`;
-      const selected = new Set(cfg.events || []);
-      const eventLabels = [
-        ["added", "入库"],
-        ["play", "播放"],
-        ["stop", "暂停/停止"],
-        ["deleted", "删除"],
-      ];
-      const checks = eventLabels
-        .map(
-          ([value, label]) =>
-            `<label class="check-row"><input type="checkbox" name="emby_event" value="${value}" ${selected.has(value) ? "checked" : ""}><span>${label}</span></label>`
-        )
-        .join("");
       content = `<section class="panel settings-card settings-card-wide">
         <div class="card-title-row">
           <div class="card-title">
@@ -4333,12 +4315,7 @@ adult:
               <code id="emby-webhook-url">${esc(embyCallbackUrl)}</code>
               <button class="btn btn-secondary btn-sm" type="button" data-action="copy-notification-url" data-target="emby-webhook-url">${icon("link", 14)}复制</button>
             </div>
-            <span class="help">在 Emby 的 Webhooks 插件中直接填写此地址；保存时 Token 留空会自动生成。</span>
-          </div>
-          <div class="field">
-            <label>通知事件</label>
-            <div class="check-row-group">${checks}</div>
-            <span class="help">选择需要转发的 Emby 事件。</span>
+            <span class="help">在 Emby 的 Webhooks 插件中直接填写此地址；通知事件完全由 Emby 的 Webhooks 插件设置，本页接收该地址发送的事件。保存时 Token 留空会自动生成。</span>
           </div>
           <div class="form-error" id="emby-notify-form-error" role="alert" hidden></div>
           <div class="form-actions">
@@ -5679,9 +5656,6 @@ adult:
       }
     } else if (channel === "emby") {
       section.token = form.elements.token?.value.trim() || "";
-      section.events = Array.from(
-        form.querySelectorAll('input[name="emby_event"]:checked')
-      ).map((input) => input.value);
     }
     return section;
   }
@@ -6653,10 +6627,6 @@ adult:
     const target = event.target;
     if (target instanceof HTMLInputElement && target.id === "scraper-enabled-toggle") {
       await saveScraperOptions(target.closest("#scraper-form"), target.checked, null, true);
-      return;
-    }
-    if (target instanceof HTMLInputElement && target.id === "scraper-limit") {
-      await saveScraperOptions(target.closest("#scraper-form"), Boolean(state.scraper?.enabled));
       return;
     }
     if (
