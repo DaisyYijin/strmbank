@@ -3939,6 +3939,20 @@ class AppService:
             logger.warning("自动启动影视刮削失败：%s", exc)
             self.add_log(f"自动启动影视刮削失败：{exc}", "warning", "scraper")
 
+    def _notify_emby_after_strm(self) -> bool:
+        settings = self.get_settings()
+        base_url = str(settings.get("emby_url") or "").strip()
+        api_key = str(settings.get("emby_api_key") or "").strip()
+        if not base_url or not api_key:
+            return False
+        try:
+            emby.refresh_libraries(base_url, api_key)
+            self.add_log("已通知 Emby 刷新媒体库，入库新生成的 STRM 文件", "success", "emby")
+            return True
+        except emby.EmbyError as exc:
+            self.add_log(f"提醒 Emby 入库失败：{exc}", "warning", "emby")
+            return False
+
     def start_scrape(self, payload: object) -> dict:
         if not isinstance(payload, dict):
             raise ServiceError("提交的数据格式有误")
@@ -5687,6 +5701,7 @@ class AppService:
                     "sync",
                 )
             if final_status in {"success", "partial"}:
+                self._notify_emby_after_strm()
                 self._maybe_start_scraper_after_sync()
         except Exception as exc:  # noqa: BLE001 - a failed run must be recorded
             final_status = "failed"

@@ -1795,6 +1795,27 @@ class OrganizerServiceTests(unittest.TestCase):
             self.service._maybe_start_scraper_after_sync()
         start_again.assert_not_called()
 
+    def test_strm_completion_notifies_emby_before_scraper(self) -> None:
+        events = []
+        with (
+            patch.object(
+                self.service,
+                "get_settings",
+                return_value={"emby_url": "http://emby.local:8096", "emby_api_key": "key"},
+            ),
+            patch(
+                "app.service.emby.refresh_libraries",
+                side_effect=lambda *args, **kwargs: events.append("emby"),
+            ),
+            patch.object(
+                self.service,
+                "_maybe_start_scraper_after_sync",
+                side_effect=lambda: events.append("scraper"),
+            ),
+        ):
+            self.assertTrue(self.service._notify_emby_after_strm())
+        self.assertEqual(events, ["emby"])
+
     def test_subscription_tmdb_search_normalizes_results(self) -> None:
         class FakeSettings(dict):
             def get(self, key, default=None):

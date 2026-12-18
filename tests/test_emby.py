@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import tempfile
 import unittest
@@ -9,6 +9,14 @@ from app import emby, organizer
 
 
 class EmbyLibraryTests(unittest.TestCase):
+    def test_refresh_libraries_posts_library_refresh(self) -> None:
+        with patch.object(emby, "request_json", return_value={}) as request:
+            result = emby.refresh_libraries("http://emby.local:8096", "key")
+        self.assertEqual(result, {})
+        request.assert_called_once_with(
+            "http://emby.local:8096", "key", "POST", "/Library/Refresh"
+        )
+
     def test_categories_use_second_level_names_and_chinese_tmdb_options(self) -> None:
         root = Path(tempfile.mkdtemp(prefix="strmbank-emby-"))
         self.addCleanup(lambda: __import__("shutil").rmtree(root, ignore_errors=True))

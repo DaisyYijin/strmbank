@@ -95,6 +95,12 @@ def list_virtual_folders(base_url: str, api_key: str) -> list[dict]:
     return []
 
 
+def refresh_libraries(base_url: str, api_key: str) -> dict:
+    """Ask Emby to scan all configured libraries so new STRM files appear."""
+    result = request_json(base_url, api_key, "POST", "/Library/Refresh")
+    return result if isinstance(result, dict) else {}
+
+
 def category_libraries(media_root: Path, category_yaml: str) -> list[dict]:
     try:
         rules = organizer.parse_category_yaml(category_yaml)
