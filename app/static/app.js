@@ -1035,7 +1035,7 @@
         <small>已点击 ${points.length}/${needed}</small>
       </div>
       <div class="subscription-captcha-image-wrap" style="position:relative">
-        <img class="subscription-captcha-image" src="${esc(captcha.image)}" data-action="guanying-captcha-click" alt="观影验证码">
+        <img class="subscription-captcha-image" src="${esc(captcha.image)}" data-captcha-image="guanying" alt="观影验证码" draggable="false">
         <div class="subscription-captcha-markers">${subscriptionCaptchaDotsHtml(points)}</div>
       </div>
       ${captcha.message ? `<p class="subscription-captcha-message">${esc(captcha.message)}</p>` : ""}
@@ -1489,7 +1489,12 @@
       Number.isFinite(event.pageX) ? event.pageX - window.scrollX : NaN,
       Number.isFinite(event.pageY) ? event.pageY - window.scrollY : NaN
     );
-    if (event.target === image) addCandidate(event.offsetX, event.offsetY);
+    const addRelative = (x, y) => {
+      const nx = Number(x);
+      const ny = Number(y);
+      if (Number.isFinite(nx) && Number.isFinite(ny)) candidates.push([rect.left + nx, rect.top + ny]);
+    };
+    if (event.target === image) addRelative(event.offsetX, event.offsetY);
     let relative = null;
     for (const [candidateX, candidateY] of candidates) {
       const rx = candidateX - rect.left;
@@ -6123,6 +6128,14 @@ adult:
     button.setAttribute("aria-label", showing ? "显示密码" : "隐藏密码");
     target.focus();
   }
+
+  document.addEventListener("pointerdown", (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    const image = target?.closest(".subscription-captcha-image");
+    if (!image || !(event instanceof PointerEvent)) return;
+    event.preventDefault();
+    handleGuanyingCaptchaClick(event, image);
+  });
 
   document.addEventListener("click", async (event) => {
     const actionEl = event.target.closest("[data-action]");
