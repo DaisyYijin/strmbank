@@ -4103,29 +4103,28 @@ adult:
           </div>
         </div>
         <form id="wecom-form" class="form-stack" novalidate>
-          <div class="toggle-group">
-            <label class="toggle-row">
-              <span class="toggle-copy"><strong>启用企业微信通知</strong><small>开启后向接收用户推送消息，并允许企业微信指令互动；关闭时保留已填写配置。</small></span>
-              <input id="wecom-enabled" name="enabled" type="checkbox" ${cfg.enabled ? "checked" : ""}>
-              <span class="switch" aria-hidden="true"></span>
-            </label>
+        <div class="toggle-group">
+          <label class="toggle-row">
+            <span class="toggle-copy"><strong>启用企业微信通知</strong><small>开启后向接收用户推送消息，并允许企业微信指令互动；关闭时保留已填写配置。</small></span>
+            <input id="wecom-enabled" name="enabled" type="checkbox" ${cfg.enabled ? "checked" : ""}>
+            <span class="switch" aria-hidden="true"></span>
+          </label>
+        </div>
+        <div class="form-grid two wecom-form-grid">
+          <div class="field">
+            <label for="wecom-corp-id">企业 ID（CorpID）</label>
+            <input id="wecom-corp-id" name="corp_id" type="text" value="${esc(cfg.corp_id || "")}" placeholder="ww 开头的企业 ID" spellcheck="false" autocomplete="off">
+            <span class="help">企业微信管理后台「企业信息」中的企业 ID。</span>
           </div>
-          <div class="form-grid two">
-            <div class="field">
-              <label for="wecom-corp-id">企业 ID（CorpID）</label>
-              <input id="wecom-corp-id" name="corp_id" type="text" value="${esc(cfg.corp_id || "")}" placeholder="ww 开头的企业 ID" spellcheck="false" autocomplete="off">
-            </div>
+          <div class="field">
+            <label for="wecom-agent-id">应用 Agent ID</label>
+            <input id="wecom-agent-id" name="agent_id" type="text" value="${esc(cfg.agent_id || "")}" placeholder="自建应用的 Agent ID" spellcheck="false" autocomplete="off">
+            <span class="help">自建应用详情页中的 Agent ID。</span>
           </div>
-          <div class="form-grid two">
-            <div class="field">
-              <label for="wecom-agent-id">应用 Agent ID</label>
-              <input id="wecom-agent-id" name="agent_id" type="text" value="${esc(cfg.agent_id || "")}" placeholder="自建应用的 Agent ID" spellcheck="false" autocomplete="off">
-            </div>
-            <div class="field">
-              <label for="wecom-to-user">接收用户</label>
-              <input id="wecom-to-user" name="to_user" type="text" value="${esc(cfg.to_user || "@all")}" placeholder="@all 或用户 ID" spellcheck="false" autocomplete="off">
-              <span class="help">填写 <code>@all</code> 或用逗号分隔的用户 ID。</span>
-            </div>
+          <div class="field">
+            <label for="wecom-to-user">接收用户</label>
+            <input id="wecom-to-user" name="to_user" type="text" value="${esc(cfg.to_user || "@all")}" placeholder="@all 或用户 ID" spellcheck="false" autocomplete="off">
+            <span class="help">填写 <code>@all</code> 或用逗号分隔的用户 ID。</span>
           </div>
           <div class="field">
             <label for="wecom-secret">应用 Secret</label>
@@ -4133,17 +4132,17 @@ adult:
               <input id="wecom-secret" name="secret" type="password" maxlength="512" value="${esc(cfg.secret || "")}" autocomplete="off" placeholder="自建应用的 Secret">
               <button class="input-affix" type="button" data-action="toggle-password" data-target="wecom-secret" aria-label="显示企业微信应用 Secret">${icon("eye", 17)}</button>
             </div>
+            <span class="help">自建应用详情页中的 Secret，用于获取接口凭证。</span>
           </div>
-          <div class="form-grid two">
-            <div class="field">
-              <label for="wecom-api-url">企业微信 API 地址</label>
-              <input id="wecom-api-url" name="api_url" type="url" value="${esc(cfg.api_url || "https://qyapi.weixin.qq.com")}" placeholder="https://qyapi.weixin.qq.com" spellcheck="false" autocomplete="off">
-            </div>
-            <div class="field">
-              <label for="wecom-token">回调 Token</label>
-              <input id="wecom-token" name="token" type="text" maxlength="256" value="${esc(cfg.token || "")}" placeholder="接收消息服务器配置的 Token" spellcheck="false" autocomplete="off">
-              <span class="help">仅配置通知时可留空；互动需要填写。</span>
-            </div>
+          <div class="field">
+            <label for="wecom-api-url">企业微信 API 地址</label>
+            <input id="wecom-api-url" name="api_url" type="url" value="${esc(cfg.api_url || "https://qyapi.weixin.qq.com")}" placeholder="https://qyapi.weixin.qq.com" spellcheck="false" autocomplete="off">
+            <span class="help">使用企业微信官方地址即可；私有化部署可修改。</span>
+          </div>
+          <div class="field">
+            <label for="wecom-token">回调 Token</label>
+            <input id="wecom-token" name="token" type="text" maxlength="256" value="${esc(cfg.token || "")}" placeholder="接收消息服务器配置的 Token" spellcheck="false" autocomplete="off">
+            <span class="help">仅配置通知时可留空；互动需要填写。</span>
           </div>
           <div class="field">
             <label for="wecom-aes-key">回调 EncodingAESKey</label>
@@ -4158,14 +4157,16 @@ adult:
             </div>
             <span class="help">在自建应用的「接收消息」中填写此 URL，并设置同一个 Token 与 EncodingAESKey。服务器需要可从企业微信访问。</span>
           </div>
-          <div class="form-error" id="wecom-form-error" role="alert" hidden></div>
-          <div class="form-actions">
-            <button class="btn btn-secondary" type="button" data-action="test-wecom">${icon("pulse", 16)}测试通知</button>
-            <button class="btn btn-primary" type="submit">${icon("save", 16)}保存企业微信配置</button>
-          </div>
-        </form>
-      </section>`;
-    } else if (tab === "qq") {
+        </div>
+        <div class="form-error" id="wecom-form-error" role="alert" hidden></div>
+        <div class="form-actions">
+          <button class="btn btn-secondary" type="button" data-action="test-wecom">${icon("pulse", 16)}测试通知</button>
+          <button class="btn btn-primary" type="submit">${icon("save", 16)}保存企业微信配置</button>
+        </div>
+      </form>
+    </section>`;
+
+  } else if (tab === "qq") {
       const cfg = config.qq || {};
       const qqCallbackUrl = `${qqUrl}?token=${encodeURIComponent(cfg.event_token || "")}`;
       content = `<section class="panel settings-card settings-card-wide">

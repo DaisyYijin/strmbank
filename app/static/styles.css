@@ -6272,3 +6272,10 @@ html[data-theme="dark"] .subscription-source-test-result.error { color: #fca5a5;
 .subscription-card-actions .badge { flex: 0 0 auto; }
 .subscription-card-actions .btn { flex: 0 0 auto; max-width: 100%; padding: 6px 10px; min-height: 32px; font-size: 12px; white-space: nowrap; }
 .subscription-card-main { min-width: 0; overflow: hidden; }
+/* unified WeCom notification form grid */
+.wecom-form-grid { align-items: start; }
+.wecom-form-grid .field { min-width: 0; }
+.wecom-form-grid .field > input, .wecom-form-grid .input-wrap { width: 100%; }
+@media (max-width: 760px) {
+  .wecom-form-grid { grid-template-columns: minmax(0, 1fr); }
+}
