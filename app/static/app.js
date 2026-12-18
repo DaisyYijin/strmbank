@@ -1565,6 +1565,10 @@
       if (data.need_captcha && data.captcha) {
         state.subscriptionCaptcha = { ...data.captcha, points: [], message: data.message || "" };
         render();
+      } else if (data.ok) {
+        state.subscriptionCaptcha = null;
+        showToast(data.message || "观影账号登录通过", "success");
+        render();
       } else {
         state.subscriptionCaptcha = null;
         showToast(data.message || "获取验证码失败", "error");

@@ -37,7 +37,12 @@ from .cloud import (
 )
 from .config import Config
 from .browser_runtime import BrowserRuntime
-from .browser_login import fetch_guanying_browser_cookies, verify_browser_login
+from .browser_login import (
+    fetch_guanying_browser_cookies,
+    guanying_browser_login_start,
+    guanying_browser_verify_captcha,
+    verify_browser_login,
+)
 from .cron import (
     CronError,
     cron_matches,
@@ -2494,6 +2499,25 @@ class AppService:
             base = self._subscription_test_url(str(current.get("base_url") or ""))
             if not base:
                 return {"ok": False, "message": "请先填写观影站点地址"}
+            browser_config = self._guanying_browser_config()
+            if browser_config:
+                browser_result = guanying_browser_login_start(
+                    base,
+                    str(current.get("username") or ""),
+                    str(current.get("password") or ""),
+                    browser_config,
+                )
+                if browser_result.get("need_captcha"):
+                    return self._store_guanying_browser_captcha(
+                        browser_result,
+                        base,
+                        str(current.get("username") or ""),
+                        str(current.get("password") or ""),
+                    )
+                return {
+                    "ok": bool(browser_result.get("ok")),
+                    "message": str(browser_result.get("message") or "观影登录失败"),
+                }
             ok, message, opener = _guanying_login(
                 base,
                 str(current.get("username") or ""),
@@ -2654,6 +2678,52 @@ class AppService:
         if result.get("ok"):
             values.update(result.get("cookies") or {})
 
+    def _guanying_browser_config(self) -> dict:
+        try:
+            with self.db() as conn:
+                config = self._load_subscription_settings(
+                    _meta(conn).get("subscription_provider_settings", "")
+                )
+        except Exception:  # noqa: BLE001
+            return {}
+        browser_config = dict(config.get("browser") or {})
+        executable = (
+            str(browser_config.get("executable_path") or "").strip()
+            or self.browser_runtime.installed_path()
+        )
+        cdp_url = str(browser_config.get("cdp_url") or "").strip()
+        if not executable and not cdp_url:
+            return {}
+        if executable:
+            browser_config["executable_path"] = executable
+        return browser_config
+
+    def _store_guanying_browser_captcha(
+        self, result: dict, base: str, username: str, password: str
+    ) -> dict:
+        captcha_id = secrets.token_urlsafe(18)
+        now = time.time()
+        with self._subscription_captcha_lock:
+            for key in list(self._subscription_captcha_sessions):
+                if now - self._subscription_captcha_sessions[key].get("created_at", 0) > 600:
+                    self._subscription_captcha_sessions.pop(key, None)
+            self._subscription_captcha_sessions[captcha_id] = {
+                "mode": "browser",
+                "storage_state": result.get("storage_state") or {},
+                "base": base,
+                "username": username,
+                "password": password,
+                "created_at": now,
+            }
+        captcha = dict(result.get("captcha") or {})
+        captcha["id"] = captcha_id
+        return {
+            "ok": False,
+            "need_captcha": True,
+            "captcha": captcha,
+            "message": str(result.get("message") or "请完成观影验证码"),
+        }
+
     def _create_guanying_captcha(
         self,
         base: str,
@@ -2711,6 +2781,19 @@ class AppService:
         with self._subscription_captcha_lock:
             existing = self._subscription_captcha_sessions.get(existing_id)
         if existing and existing.get("base") == base:
+            if existing.get("mode") == "browser":
+                browser_config = self._guanying_browser_config()
+                if browser_config:
+                    refreshed = guanying_browser_login_start(
+                        base, existing["username"], existing["password"], browser_config
+                    )
+                    with self._subscription_captcha_lock:
+                        self._subscription_captcha_sessions.pop(existing_id, None)
+                    if refreshed.get("need_captcha"):
+                        return self._store_guanying_browser_captcha(
+                            refreshed, base, existing["username"], existing["password"]
+                        )
+                    return {"ok": bool(refreshed.get("ok")), "message": str(refreshed.get("message") or "观影登录失败")}
             return self._create_guanying_captcha(
                 base,
                 existing["username"],
@@ -2735,6 +2818,22 @@ class AppService:
             session = self._subscription_captcha_sessions.get(captcha_id)
         if not session or time.time() - session.get("created_at", 0) > 600:
             return {"ok": False, "need_captcha": False, "message": "验证码已过期，请重新点击测试连接获取验证码"}
+        if session.get("mode") == "browser":
+            browser_config = self._guanying_browser_config()
+            if not browser_config:
+                return {"ok": False, "need_captcha": False, "message": "浏览器登录组件未就绪，请先下载内置浏览器"}
+            result = guanying_browser_verify_captcha(
+                session["base"],
+                session.get("storage_state") or {},
+                session["username"],
+                session["password"],
+                points,
+                browser_config,
+            )
+            if result.get("ok"):
+                with self._subscription_captcha_lock:
+                    self._subscription_captcha_sessions.pop(captcha_id, None)
+            return result
         info = _guanying_captcha_info(points)
         ok, message = _guanying_captcha_check(session["opener"], session["base"], info)
         if not ok:

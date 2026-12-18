@@ -374,6 +374,10 @@ class TransferServiceTests(unittest.TestCase):
                 "app.service._guanying_login",
                 return_value=(True, "观影账号登录通过", None),
             ) as guanying_login,
+            patch(
+                "app.service.guanying_browser_login_start",
+                return_value={"ok": True, "need_captcha": False, "message": "观影账号登录通过"},
+            ) as browser_guanying,
         ):
             movie = self.service.test_subscription_provider(
                 {"name": "观影", "fields": {"base_url": "https://movie.example.com", "username": "user", "password": "pass"}}
@@ -402,7 +406,9 @@ class TransferServiceTests(unittest.TestCase):
         )
         requested_urls = [call.args[0].full_url for call in urlopen.call_args_list]
         self.assertIn("https://t.me/s/demo_channel", requested_urls)
-        self.assertEqual(guanying_login.call_args.args[:3], ("https://movie.example.com", "user", "pass"))
+        browser_guanying.assert_called_once()
+        self.assertEqual(browser_guanying.call_args.args[:3], ("https://movie.example.com", "user", "pass"))
+        guanying_login.assert_not_called()
         with patch(
             "app.service.verify_browser_login",
             return_value={"ok": True, "message": "RE0 账号登录通过"},
