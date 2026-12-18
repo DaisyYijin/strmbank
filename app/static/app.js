@@ -2540,6 +2540,13 @@ const yamlAnalysisTimers = {};
           ${data.tmdb_configured ? "" : `<div class="inline-note spaced">${icon("info", 15)}<span>请先在 <a href="#/settings">设置 → TMDB</a> 中填写 API Key，刮削才能匹配影视信息。</span></div>`}
           <div id="scraper-form" class="form-stack">
             <input type="hidden" id="scraper-media-dir" name="media_dir" value="${esc(mediaDir)}">
+            <div class="scraper-option-row scraper-auto-row">
+              <div class="scraper-option-copy"><strong>自动刮削</strong><small>${data.enabled ? "已启用：媒体同步完成并通知 Emby 后自动刮削" : "已关闭：打开开关后自动刮削"}</small></div>
+              <label class="scraper-auto-switch" title="${data.enabled ? "关闭自动刮削" : "启用自动刮削"}">
+                <input id="scraper-enabled-toggle" type="checkbox" ${data.enabled ? "checked" : ""} ${disabled}>
+                <span class="switch" aria-hidden="true"></span>
+              </label>
+            </div>
             <div class="scraper-option-row">
               <div class="scraper-option-copy"><strong>NFO 元数据</strong><small>写入片名、年份、TMDB 编号、简介、类型、演员和评分。</small></div>
               ${segmentHtml("write_nfo", checked("write_nfo", true), "生成", "跳过")}
@@ -2555,13 +2562,6 @@ const yamlAnalysisTimers = {};
             <div class="scraper-option-row">
               <div class="scraper-option-copy"><strong>最大处理数量</strong><small>单次最多处理的视频数量，默认 200。</small></div>
               <input class="scraper-limit-input" id="scraper-limit" name="limit" type="number" min="1" max="5000" step="1" value="${esc(options.limit || 200)}" ${disabled}>
-            </div>
-            <div class="scraper-actions-row">
-              <div class="scraper-auto-status">
-                <strong>自动刮削</strong>
-                <small>${data.enabled ? "已启用：媒体同步完成后自动按以上方式刮削" : "已关闭：可点击右侧按钮启用自动刮削"}</small>
-              </div>
-              <button class="btn ${data.enabled ? "btn-secondary" : "btn-primary"}" type="button" data-action="toggle-scraper-enabled" ${disabled}>${icon("sparkles", 16)}${data.enabled ? "关闭刮削" : "启用刮削"}</button>
             </div>
           </div>
         </section>
@@ -2629,7 +2629,7 @@ const yamlAnalysisTimers = {};
     };
   }
 
-  async function saveScraperOptions(form, enabled = null, button = null) {
+  async function saveScraperOptions(form, enabled = null, button = null, notify = false) {
     if (!form) return;
     if (button) setButtonBusy(button, true, "保存中…");
     try {
@@ -2641,7 +2641,7 @@ const yamlAnalysisTimers = {};
         },
       });
       state.scraper = data;
-      if (button) {
+      if (notify) {
         showToast(enabled ? "已启用自动刮削" : "已关闭自动刮削", "success");
         render();
       }
@@ -6651,6 +6651,10 @@ adult:
 
   document.addEventListener("change", async (event) => {
     const target = event.target;
+    if (target instanceof HTMLInputElement && target.id === "scraper-enabled-toggle") {
+      await saveScraperOptions(target.closest("#scraper-form"), target.checked, null, true);
+      return;
+    }
     if (target instanceof HTMLInputElement && target.id === "scraper-limit") {
       await saveScraperOptions(target.closest("#scraper-form"), Boolean(state.scraper?.enabled));
       return;

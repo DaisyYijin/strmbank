@@ -6335,3 +6335,10 @@ html[data-theme="dark"] .subscription-source-test-result.error { color: #fca5a5;
   .scraper-actions-row { align-items: stretch; flex-direction: column; }
   .scraper-actions-row .btn { width: 100%; }
 }
+/* auto scraper switch at top of scraper content */
+.scraper-auto-switch { position: relative; display: inline-flex; align-items: center; cursor: pointer; flex: 0 0 auto; }
+.scraper-auto-switch input { position: absolute; opacity: 0; pointer-events: none; }
+.scraper-auto-switch input:checked + .switch { background: var(--accent); border-color: transparent; }
+.scraper-auto-switch input:checked + .switch::after { background: #fff; transform: translateX(17px); }
+.scraper-auto-switch input:focus-visible + .switch { outline: 2px solid var(--accent); outline-offset: 3px; }
+.scraper-auto-switch input:disabled + .switch { opacity: .55; }
