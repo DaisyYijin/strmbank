@@ -117,7 +117,8 @@ def _movie_nfo(detail: dict) -> ET.Element:
     for company in detail.get("production_companies") or []:
         if isinstance(company, dict):
             _add_text(root, "studio", company.get("name"))
-    _add_uniqueid(root, "tmdb", detail.get("id"))
+    if not detail.get("_adult_meta"):
+        _add_uniqueid(root, "tmdb", detail.get("id"))
     external = detail.get("external_ids") or {}
     _add_uniqueid(root, "imdb", external.get("imdb_id") if isinstance(external, dict) else "")
     _add_actors(root, detail.get("credits"))
@@ -372,42 +373,67 @@ def scrape_directory(
         try:
             parsed = organizer.parse_media_filename(video.name)
             media_type = parsed.get("media_type")
-            if media_type not in {"movie", "tv"}:
+            if media_type not in {"movie", "tv", "adult"}:
                 result["skipped"] += 1
                 result["items"].append(
                     {"file": rel, "status": "skipped", "message": "跳过小姐姐或未识别媒体"}
                 )
                 continue
-            cache_key = (
-                media_type,
-                _text(parsed.get("title")),
-                parsed.get("year"),
-                parsed.get("season"),
-                parsed.get("episode"),
-            )
-            if cache_key not in detail_cache:
-                try:
-                    detail_cache[cache_key] = _tmdb_search(parsed, settings, proxy)
-                except organizer.OrganizerError as exc:
-                    detail_cache[cache_key] = None
-                    result["issues"].append(f"{rel}：TMDB 请求失败：{exc}")
+            if media_type == "adult":
+                cache_key = ("adult", _text(parsed.get("code")))
+                if cache_key not in detail_cache:
+                    meta = {}
+                    if settings.get("metatube_enabled") and _text(settings.get("metatube_server")):
+                        try:
+                            meta = organizer._metatube_lookup(parsed, settings, proxy)
+                        except Exception as exc:  # noqa: BLE001
+                            result["issues"].append(f"{rel}：MetaTube 请求失败：{exc}")
+                    if meta:
+                        code = _text(parsed.get("code"))
+                        detail_cache[cache_key] = {
+                            "_adult_meta": True,
+                            "id": code,
+                            "title": _text(meta.get("title")) or _text(parsed.get("title")) or code,
+                            "original_title": "",
+                            "overview": "",
+                            "release_date": f"{meta.get('year')}-01-01" if meta.get("year") else "",
+                            "genres": [{"name": item} for item in (meta.get("genres") or []) if _text(item)],
+                            "credits": {"cast": [{"name": item} for item in (meta.get("performers") or []) if _text(item)], "crew": []},
+                            "production_companies": [{"name": meta.get("studio")}] if _text(meta.get("studio")) else [],
+                        }
+                    else:
+                        detail_cache[cache_key] = None
+            else:
+                cache_key = (
+                    media_type,
+                    _text(parsed.get("title")),
+                    parsed.get("year"),
+                    parsed.get("season"),
+                    parsed.get("episode"),
+                )
+                if cache_key not in detail_cache:
+                    try:
+                        detail_cache[cache_key] = _tmdb_search(parsed, settings, proxy)
+                    except organizer.OrganizerError as exc:
+                        detail_cache[cache_key] = None
+                        result["issues"].append(f"{rel}：TMDB 请求失败：{exc}")
             detail = detail_cache.get(cache_key)
             if not detail:
                 result["failed"] += 1
-                result["issues"].append(f"{rel}：TMDB 未找到匹配结果")
+                result["issues"].append(f"{rel}：{'MetaTube 未找到匹配结果' if media_type == 'adult' else 'TMDB 未找到匹配结果'}")
                 result["items"].append(
-                    {"file": rel, "status": "failed", "message": "TMDB 未找到匹配结果"}
+                    {"file": rel, "status": "failed", "message": "MetaTube 未找到匹配结果" if media_type == "adult" else "TMDB 未找到匹配结果"}
                 )
                 continue
             title = _text(
-                detail.get("title") if media_type == "movie" else detail.get("name")
+                detail.get("title") if media_type in {"movie", "adult"} else detail.get("name")
             )
             year_text = _text(
                 detail.get("release_date")
-                if media_type == "movie"
+                if media_type in {"movie", "adult"}
                 else detail.get("first_air_date")
             )
-            if media_type == "movie":
+            if media_type in {"movie", "adult"}:
                 target_dir = video.parent
                 nfo_path = video.with_suffix(".nfo")
                 poster_path = target_dir / "poster.jpg"
