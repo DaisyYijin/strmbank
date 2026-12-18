@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import shutil
+import urllib.parse
 import time
 import os
 import re
@@ -276,103 +278,127 @@ def _guanying_parse_login_response(text: str) -> dict:
     return payload if isinstance(payload, dict) else {"code": 0, "msg": "站点返回内容格式有误"}
 
 
+def _guanying_cdp_open(base_url: str, browser_config: dict):
+    from .cdp_client import CDPBrowser
+
+    executable = str(browser_config.get("executable_path") or "").strip()
+    if not executable:
+        raise RuntimeError("请先下载内置浏览器或填写浏览器程序路径")
+    timeout = max(12.0, min(60.0, float(browser_config.get("timeout") or 45)))
+    browser = CDPBrowser(
+        executable,
+        headless=bool(browser_config.get("headless", True)),
+        timeout=timeout,
+    )
+    try:
+        base = base_url.rstrip("/")
+        browser.goto(base + "/")
+        host = (urllib.parse.urlparse(base).hostname or "").lower()
+        deadline = time.time() + min(25.0, timeout)
+        verified = False
+        while time.time() < deadline:
+            cookies = browser.cookies()
+            for cookie in cookies:
+                domain = str(cookie.get("domain") or "").lstrip(".").lower()
+                if (
+                    cookie.get("name") == "browser_verified"
+                    and cookie.get("value")
+                    and (
+                        not host
+                        or not domain
+                        or host == domain
+                        or host.endswith("." + domain)
+                        or domain.endswith("." + host)
+                    )
+                ):
+                    verified = True
+                    break
+            if verified:
+                break
+            time.sleep(0.4)
+        if not verified:
+            raise RuntimeError("浏览器未在等待时间内完成观影站点安全验证")
+        for _ in range(12):
+            try:
+                title = str(browser.evaluate("document.title", await_promise=False) or "")
+            except Exception:  # noqa: BLE001
+                title = ""
+            if title and "安全验证" not in title:
+                break
+            time.sleep(0.4)
+        time.sleep(0.5)
+        return browser
+    except Exception:
+        browser.close()
+        raise
+
+
 def guanying_browser_login_start(
     base_url: str,
     username: str,
     password: str,
     browser_config: dict,
 ) -> dict:
-    """Open the real browser, pass POW, try login and fetch captcha if needed."""
+    """Use direct CDP browser control to pass POW and start Guanying login."""
     base = str(base_url or "").rstrip("/")
     if not username or not password:
         return {"ok": False, "need_captcha": False, "message": "请填写观影账号和密码"}
-    try:
-        from playwright.sync_api import sync_playwright
-    except ImportError:
-        return {"ok": False, "need_captcha": False, "message": "浏览器登录组件未安装"}
-    executable = (
-        str(browser_config.get("executable_path") or "").strip()
-        or str(browser_config.get("cdp_url") or "").strip()
-    )
-    if not executable:
-        return {"ok": False, "need_captcha": False, "message": "请先下载内置浏览器或配置浏览器路径"}
-    timeout_ms = max(8, min(40, int(browser_config.get("timeout") or 60))) * 1000
     browser = None
     try:
-        with sync_playwright() as playwright:
-            browser, _ = _launch(
-                playwright,
-                str(browser_config.get("executable_path") or "").strip(),
-                str(browser_config.get("cdp_url") or "").strip(),
-                bool(browser_config.get("headless", True)),
-            )
-            context = browser.new_context(
-                ignore_https_errors=True,
-                user_agent=GUANYING_BROWSER_UA,
-                viewport={"width": 1280, "height": 900},
-            )
-            page = context.new_page()
-            page.goto(base + "/", wait_until="domcontentloaded", timeout=timeout_ms)
-            if not _guanying_wait_verified(context, page, timeout_ms):
-                return {"ok": False, "need_captcha": False, "message": "浏览器未在等待时间内完成观影站点安全验证"}
-            result = page.evaluate(
-                """async ({username, password}) => {
-                    const body = new URLSearchParams({code: '', siteid: '1', dosubmit: '1', username, password, cookietime: '10506240'});
-                    const response = await fetch('/user/login', {
-                        method: 'POST', credentials: 'include',
-                        headers: {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest'},
-                        body
-                    });
-                    return {status: response.status, text: await response.text()};
-                }""",
-                {"username": username, "password": password},
-            )
-            payload = _guanying_parse_login_response(result.get("text") or "")
-            if str(payload.get("code")) in {"0", "200"}:
-                return {"ok": True, "need_captcha": False, "message": "观影账号登录通过"}
-            message = str(payload.get("msg") or "观影登录失败")
-            needs_captcha = bool(payload.get("captcha")) or "验证码" in message
-            if not needs_captcha:
-                return {"ok": False, "need_captcha": False, "message": f"观影登录失败：{message}"}
-            captcha_result = page.evaluate(
-                """async () => {
-                    const response = await fetch('/res/captcha/2', {
-                        method: 'POST', credentials: 'include',
-                        headers: {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest'},
-                        body: 'webp='
-                    });
-                    return await response.text();
-                }"""
-            )
-            import json
-
-            captcha_payload = json.loads(captcha_result) if captcha_result else {}
-            if not captcha_payload.get("img"):
-                return {"ok": False, "need_captcha": False, "message": "取观影验证码失败"}
-            text_images = captcha_payload.get("text_img") if isinstance(captcha_payload.get("text_img"), list) else []
-            text = str(captcha_payload.get("text") or "")
-            return {
-                "ok": False,
-                "need_captcha": True,
-                "message": "请按顺序点击观影验证码图片，然后点击“验证并登录”",
-                "captcha": {
-                    "image": f"data:image/{captcha_payload.get('type') or 'jpeg'};base64,{captcha_payload['img']}",
-                    "text": text,
-                    "text_images": [f"data:image/png;base64,{item}" for item in text_images if str(item).strip()],
-                    "count": len(text) or len(text_images),
-                    "width": 350,
-                    "height": 200,
-                },
-                "storage_state": context.storage_state(),
-            }
+        browser = _guanying_cdp_open(base, browser_config)
+        login_text = browser.evaluate(
+            """(async ({username, password}) => {
+                const body = new URLSearchParams({code: '', siteid: '1', dosubmit: '1', username, password, cookietime: '10506240'});
+                const response = await fetch('/user/login', {
+                    method: 'POST', credentials: 'include',
+                    headers: {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest'},
+                    body
+                });
+                return await response.text();
+            })"""
+            + f"({json.dumps({'username': username, 'password': password})})",
+        )
+        payload = _guanying_parse_login_response(login_text or "")
+        if str(payload.get("code")) in {"0", "200"}:
+            return {"ok": True, "need_captcha": False, "message": "观影账号登录通过"}
+        message = str(payload.get("msg") or "观影登录失败")
+        needs_captcha = bool(payload.get("captcha")) or "验证码" in message
+        if not needs_captcha:
+            return {"ok": False, "need_captcha": False, "message": f"观影登录失败：{message}"}
+        captcha_text = browser.evaluate(
+            """(async () => {
+                const response = await fetch('/res/captcha/2', {
+                    method: 'POST', credentials: 'include',
+                    headers: {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest'},
+                    body: 'webp='
+                });
+                return await response.text();
+            })()"""
+        )
+        captcha_payload = json.loads(captcha_text) if captcha_text else {}
+        if not captcha_payload.get("img"):
+            return {"ok": False, "need_captcha": False, "message": "取观影验证码失败"}
+        text_images = captcha_payload.get("text_img") if isinstance(captcha_payload.get("text_img"), list) else []
+        text = str(captcha_payload.get("text") or "")
+        return {
+            "ok": False,
+            "need_captcha": True,
+            "message": "请按顺序点击观影验证码图片，然后点击“验证并登录”",
+            "captcha": {
+                "image": f"data:image/{captcha_payload.get('type') or 'jpeg'};base64,{captcha_payload['img']}",
+                "text": text,
+                "text_images": [f"data:image/png;base64,{item}" for item in text_images if str(item).strip()],
+                "count": len(text) or len(text_images),
+                "width": 350,
+                "height": 200,
+            },
+            "storage_state": browser.storage_snapshot(base),
+        }
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "need_captcha": False, "message": f"观影浏览器登录失败：{exc}"}
     finally:
         if browser is not None:
-            try:
-                _close_browser(browser)
-            except Exception:  # noqa: BLE001
-                pass
+            browser.close()
 
 
 def guanying_browser_verify_captcha(
@@ -383,7 +409,7 @@ def guanying_browser_verify_captcha(
     points: list,
     browser_config: dict,
 ) -> dict:
-    """Validate captcha and submit login inside the real browser origin."""
+    """Validate captcha and submit login in a direct-CDP browser session."""
     base = str(base_url or "").rstrip("/")
     coords = []
     for point in points or []:
@@ -396,78 +422,68 @@ def guanying_browser_verify_captcha(
     if not coords:
         return {"ok": False, "need_captcha": True, "message": "请先点击验证码文字"}
     info = "-".join(coords) + ";350;200"
-    try:
-        from playwright.sync_api import sync_playwright
-    except ImportError:
-        return {"ok": False, "need_captcha": False, "message": "浏览器登录组件未安装"}
-    timeout_ms = max(8, min(40, int(browser_config.get("timeout") or 60))) * 1000
     browser = None
     try:
-        with sync_playwright() as playwright:
-            browser, _ = _launch(
-                playwright,
-                str(browser_config.get("executable_path") or "").strip(),
-                str(browser_config.get("cdp_url") or "").strip(),
-                bool(browser_config.get("headless", True)),
-            )
-            context = browser.new_context(
-                ignore_https_errors=True,
-                user_agent=GUANYING_BROWSER_UA,
-                viewport={"width": 1280, "height": 900},
-                storage_state=storage_state or None,
-            )
-            page = context.new_page()
-            page.goto(base + "/", wait_until="domcontentloaded", timeout=timeout_ms)
-            page.wait_for_timeout(800)
-            check_text = page.evaluate(
-                """async ({info}) => {
-                    const body = new URLSearchParams({do: 'check', info});
-                    const response = await fetch('/res/captcha/2', {
-                        method: 'POST', credentials: 'include',
-                        headers: {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest'},
-                        body
-                    });
-                    return await response.text();
-                }""",
-                {"info": info},
-            )
-            import json
+        from .cdp_client import CDPBrowser
 
-            try:
-                check_payload = json.loads(check_text) if check_text else {}
-            except Exception:  # noqa: BLE001
-                check_payload = {}
-            if str(check_payload.get("code")) != "200":
-                return {
-                    "ok": False,
-                    "need_captcha": True,
-                    "message": str(check_payload.get("msg") or "未点中正确区域，请重试"),
-                }
-            login_text = page.evaluate(
-                """async ({username, password, info}) => {
-                    const body = new URLSearchParams({code: info, siteid: '1', dosubmit: '1', username, password, cookietime: '10506240'});
-                    const response = await fetch('/user/login', {
-                        method: 'POST', credentials: 'include',
-                        headers: {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest'},
-                        body
-                    });
-                    return await response.text();
-                }""",
-                {"username": username, "password": password, "info": info},
-            )
-            login_payload = _guanying_parse_login_response(login_text or "")
-            if str(login_payload.get("code")) in {"0", "200"}:
-                return {"ok": True, "need_captcha": False, "message": "观影账号登录通过"}
+        executable = str(browser_config.get("executable_path") or "").strip()
+        if not executable:
+            return {"ok": False, "need_captcha": False, "message": "请先下载内置浏览器或填写浏览器程序路径"}
+        timeout = max(12.0, min(60.0, float(browser_config.get("timeout") or 45)))
+        browser = CDPBrowser(
+            executable,
+            headless=bool(browser_config.get("headless", True)),
+            timeout=timeout,
+        )
+        browser.restore_storage(base, storage_state or {})
+        time.sleep(0.8)
+        check_text = browser.evaluate(
+            """(async ({info}) => {
+                const body = new URLSearchParams({do: 'check', info});
+                const response = await fetch('/res/captcha/2', {
+                    method: 'POST', credentials: 'include',
+                    headers: {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest'},
+                    body
+                });
+                return await response.text();
+            })"""
+            + f"({json.dumps({'info': info})})",
+        )
+        try:
+            check_payload = json.loads(check_text) if check_text else {}
+        except Exception:  # noqa: BLE001
+            check_payload = {}
+        if str(check_payload.get("code")) != "200":
             return {
                 "ok": False,
-                "need_captcha": bool(login_payload.get("captcha")),
-                "message": f"观影登录失败：{login_payload.get('msg') or '账号或验证码未通过'}",
+                "need_captcha": True,
+                "message": str(check_payload.get("msg") or "未点中正确区域，请重试"),
             }
+        login_text = browser.evaluate(
+            """(async ({username, password, info}) => {
+                const body = new URLSearchParams({code: info, siteid: '1', dosubmit: '1', username, password, cookietime: '10506240'});
+                const response = await fetch('/user/login', {
+                    method: 'POST', credentials: 'include',
+                    headers: {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest'},
+                    body
+                });
+                return await response.text();
+            })"""
+            + f"({json.dumps({'username': username, 'password': password, 'info': info})})",
+        )
+        login_payload = _guanying_parse_login_response(login_text or "")
+        if str(login_payload.get("code")) in {"0", "200"}:
+            return {"ok": True, "need_captcha": False, "message": "观影账号登录通过"}
+        return {
+            "ok": False,
+            "need_captcha": bool(login_payload.get("captcha")),
+            "message": f"观影登录失败：{login_payload.get('msg') or '账号或验证码未通过'}",
+        }
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "need_captcha": False, "message": f"观影验证码校验失败：{exc}"}
     finally:
         if browser is not None:
             try:
-                _close_browser(browser)
+                browser.close()
             except Exception:  # noqa: BLE001
                 pass
