@@ -4,20 +4,120 @@ from __future__ import annotations
 
 import shutil
 import time
+import os
+import re
+import subprocess
+import tempfile
+import threading
 from pathlib import Path
 
 
 def _launch(playwright, executable: str, cdp_url: str, headless: bool):
     if cdp_url:
         return playwright.chromium.connect_over_cdp(cdp_url), False
-    launch_args = ["--no-sandbox"]
     if executable:
-        browser = playwright.chromium.launch(
-            executable_path=executable, headless=headless, args=launch_args
+        # CloakBrowser is controlled through CDP by the reference project.  Playwright's
+        # default pipe launcher is not compatible with its custom Chromium build.
+        profile_dir = tempfile.mkdtemp(prefix="strmbank-browser-")
+        args = [
+            executable,
+            "--headless=new" if headless else "--headless",
+            "--no-sandbox",
+            "--disable-dev-shm-usage",
+            "--remote-debugging-port=0",
+            f"--user-data-dir={profile_dir}",
+            "--no-first-run",
+            "--no-default-browser-check",
+        ]
+        args.extend(["--fingerprint=93456789", "--fingerprint-platform=windows"])
+        process = subprocess.Popen(
+            args,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+            errors="replace",
+            bufsize=1,
         )
-    else:
-        browser = playwright.chromium.launch(headless=headless, args=launch_args)
+        lines: list[str] = []
+        endpoint: list[str] = []
+        done = threading.Event()
+
+        def read_stderr() -> None:
+            try:
+                assert process.stderr is not None
+                for line in process.stderr:
+                    lines.append(line.rstrip())
+                    found = re.search(r"DevTools listening on (ws://\S+)", line)
+                    if found and not endpoint:
+                        endpoint.append(found.group(1))
+                        done.set()
+                        return
+            except Exception:  # noqa: BLE001
+                pass
+            finally:
+                done.set()
+
+        threading.Thread(target=read_stderr, daemon=True).start()
+        deadline = time.time() + 20
+        while time.time() < deadline and not endpoint:
+            if process.poll() is not None:
+                break
+            done.wait(0.25)
+        if not endpoint:
+            try:
+                process.terminate()
+                process.wait(timeout=3)
+            except Exception:  # noqa: BLE001
+                try:
+                    process.kill()
+                except Exception:  # noqa: BLE001
+                    pass
+            shutil.rmtree(profile_dir, ignore_errors=True)
+            detail = " | ".join(lines[-6:]) if lines else "浏览器进程没有输出调试地址"
+            raise RuntimeError(f"浏览器启动失败：{detail[:500]}")
+        try:
+            browser = playwright.chromium.connect_over_cdp(endpoint[0])
+        except Exception:
+            try:
+                process.terminate()
+                process.wait(timeout=3)
+            except Exception:  # noqa: BLE001
+                try:
+                    process.kill()
+                except Exception:  # noqa: BLE001
+                    pass
+            shutil.rmtree(profile_dir, ignore_errors=True)
+            raise
+        setattr(browser, "_strmbank_process", process)
+        setattr(browser, "_strmbank_profile", profile_dir)
+        return browser, True
+    browser = playwright.chromium.launch(
+        headless=headless, args=["--no-sandbox"]
+    )
     return browser, True
+
+
+def _close_browser(browser) -> None:
+    if browser is None:
+        return
+    process = getattr(browser, "_strmbank_process", None)
+    profile_dir = getattr(browser, "_strmbank_profile", "")
+    try:
+        browser.close()
+    except Exception:  # noqa: BLE001
+        pass
+    if process is not None:
+        try:
+            if process.poll() is None:
+                process.terminate()
+                process.wait(timeout=3)
+        except Exception:  # noqa: BLE001
+            try:
+                process.kill()
+            except Exception:  # noqa: BLE001
+                pass
+    if profile_dir:
+        shutil.rmtree(profile_dir, ignore_errors=True)
 
 
 def verify_browser_login(
@@ -98,7 +198,7 @@ def verify_browser_login(
     finally:
         if browser is not None:
             try:
-                browser.close()
+                _close_browser(browser)
             except Exception:  # noqa: BLE001
                 pass
 
@@ -145,7 +245,7 @@ def fetch_guanying_browser_cookies(
     finally:
         if browser is not None:
             try:
-                browser.close()
+                _close_browser(browser)
             except Exception:  # noqa: BLE001
                 pass
 
@@ -270,7 +370,7 @@ def guanying_browser_login_start(
     finally:
         if browser is not None:
             try:
-                browser.close()
+                _close_browser(browser)
             except Exception:  # noqa: BLE001
                 pass
 
@@ -368,6 +468,6 @@ def guanying_browser_verify_captcha(
     finally:
         if browser is not None:
             try:
-                browser.close()
+                _close_browser(browser)
             except Exception:  # noqa: BLE001
                 pass
