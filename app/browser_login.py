@@ -522,7 +522,8 @@ def guanying_browser_search(
         )
         browser.restore_storage(base, storage_state or {})
         time.sleep(0.6)
-        search_url = base + "/search?q=" + urllib.parse.quote(query) + "&type=4"
+        origin = str(browser.evaluate("location.origin", await_promise=False) or base).rstrip("/")
+        search_url = origin + "/search?q=" + urllib.parse.quote(query) + "&type=4"
         body = browser.evaluate(
             """(async ({url}) => {
                 try {
@@ -554,7 +555,7 @@ def guanying_browser_search(
                     if not item_id:
                         continue
                     kind = str(dirs[index]) if index < len(dirs or []) and dirs[index] else "bt"
-                    urls.append(f"{base}/{'bt' if kind == 'bt' else kind}/{item_id}")
+                    urls.append(f"{origin}/{'bt' if kind == 'bt' else kind}/{item_id}")
                 if urls:
                     details = browser.evaluate(
                         """(async ({urls}) => {
@@ -572,7 +573,7 @@ def guanying_browser_search(
                     detail_pages = [str(item or "") for item in (details or [])]
             except Exception:  # noqa: BLE001
                 detail_pages = []
-        return {"ok": True, "body": body, "details": detail_pages}
+        return {"ok": True, "body": body, "details": detail_pages, "base": origin}
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "session_expired": False, "message": f"观影浏览器搜索失败：{exc}"}
     finally:

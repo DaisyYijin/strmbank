@@ -2757,7 +2757,11 @@ class AppService:
                 if result.get("session_expired"):
                     return {"status": "error", "message": str(result.get("message") or "观影会话已失效"), "items": []}
                 return {"status": "error", "message": str(result.get("message") or "观影搜索失败"), "items": []}
-            parsed = parse_guanying_search_results(base, str(result.get("body") or ""), result.get("details") or [])
+            parsed = parse_guanying_search_results(
+                str(result.get("base") or base),
+                str(result.get("body") or ""),
+                result.get("details") or [],
+            )
             return parsed
         return search_source("观影", provider, query)
 
