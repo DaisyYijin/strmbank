@@ -6455,8 +6455,16 @@ adult:
         ranges.push([start, previous]);
         const pad = (value) => String(value).padStart(2, "0");
         const rangeText = ranges.map(([from, to]) => from === to ? `E${pad(from)}` : `E${pad(from)}–E${pad(to)}`).join("、");
+        const gaps = [];
+        for (let index = 1; index < ranges.length; index += 1) {
+          const previousEnd = ranges[index - 1][1];
+          const nextStart = ranges[index][0];
+          if (nextStart > previousEnd + 1) gaps.push([previousEnd + 1, nextStart - 1]);
+        }
+        const gapText = gaps.map(([from, to]) => from === to ? `E${pad(from)}` : `E${pad(from)}–E${pad(to)}`).join("、");
         const count = episodes.length;
-        rendered.push(`第 ${season} 季 ${rangeText}${count > 1 ? `（共 ${count} 集）` : ""}`);
+        const info = count > 1 ? `共 ${count} 集${gaps.length ? `；缺少 ${gapText}` : ""}` : (gaps.length ? `缺少 ${gapText}` : "");
+        rendered.push(`第 ${season} 季 ${rangeText}${info ? `（${info}）` : ""}`);
       }
       return rendered.join(" / ") + tail;
     }
