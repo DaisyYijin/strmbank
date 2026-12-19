@@ -1064,49 +1064,6 @@
     return name === "盘搜" ? "盘搜 PanSou" : name;
   }
 
-  function subscriptionBrowserFieldsHtml(browser, browserStatus) {
-    return `<section class="subscription-browser-card">
-      <div class="subscription-provider-head">
-        <div>
-          <span class="eyebrow">BROWSER AUTOMATION</span>
-          <h3>浏览器模拟设置</h3>
-        </div>
-        <span class="badge badge-muted">浏览器模拟</span>
-      </div>
-      <p class="subscription-provider-description">该站点没有公开 API 或无法申请 API，使用浏览器模拟登录与操作。可填写本地浏览器程序路径，或连接已开启远程调试的浏览器 CDP 地址。</p>
-      <div class="form-grid two">
-        <div class="field">
-          <label>浏览器程序路径</label>
-          <input class="subscription-browser-input" data-browser-key="executable_path" type="text" value="${esc(browser.executable_path || "")}" placeholder="留空自动检测内置浏览器 / Chrome / Chromium" spellcheck="false" autocomplete="off">
-          <span class="help">下载内置浏览器后会自动填入；也可以填写系统浏览器可执行文件路径。</span>
-        </div>
-        <div class="field">
-          <label>浏览器 CDP 调试地址</label>
-          <input class="subscription-browser-input" data-browser-key="cdp_url" type="text" value="${esc(browser.cdp_url || "")}" placeholder="http://127.0.0.1:9222" spellcheck="false" autocomplete="off">
-          <span class="help">填写正在运行浏览器的远程调试地址，留空则按程序路径启动。</span>
-        </div>
-        <div class="field">
-          <label>浏览器用户数据目录</label>
-          <input class="subscription-browser-input" data-browser-key="user_data_dir" type="text" value="${esc(browser.user_data_dir || "")}" placeholder="留空使用项目数据目录" spellcheck="false" autocomplete="off">
-          <span class="help">保存登录态和 Cookie，便于站点复用会话。</span>
-        </div>
-        <div class="field">
-          <label>浏览器超时时间（秒）</label>
-          <input class="subscription-browser-input" data-browser-key="timeout" type="number" min="5" max="300" value="${esc(browser.timeout ?? 60)}" autocomplete="off">
-          <span class="help">单次打开页面和等待登录的操作超时时间。</span>
-        </div>
-      </div>
-      <div class="subscription-browser-actions">
-        <label class="subscription-provider-check">
-          <input class="subscription-browser-input" data-browser-key="headless" type="checkbox" ${browser.headless !== false ? "checked" : ""}>
-          <span>无头模式运行</span>
-        </label>
-        <button class="btn btn-secondary btn-sm" type="button" data-action="check-subscription-browser">${icon("pulse", 15)}检测浏览器</button>
-        <span class="subscription-browser-status">${esc(browserStatus?.message || "")}</span>
-      </div>
-    </section>`;
-  }
-
   function subscriptionCaptchaDotsSvg(points) {
     if (!Array.isArray(points)) return "";
     return points
@@ -1245,20 +1202,8 @@
       <div class="card-title-row">
         <div class="card-title">
           <span class="card-title-icon">${icon("sliders", 19)}</span>
-          <div><h2>订阅设置</h2><p>选择左侧资源来源，在右侧配置站点。没有公开 API 的站点使用浏览器模拟；敏感信息保存后不再回显。</p></div>
+          <div><h2>订阅设置</h2><p>选择左侧资源来源，在右侧填写账号并点击登录。敏感信息保存后不再回显。</p></div>
         </div>
-      </div>
-      <div class="subscription-browser-bar">
-        <div class="subscription-browser-bar-copy">
-          <div class="subscription-browser-bar-title">
-            ${icon("download", 18)}
-            <strong>内置浏览器</strong>
-            <span class="badge ${download.state === "ready" ? "badge-success" : download.state === "error" ? "badge-danger" : "badge-muted"}">${downloadLabels[download.state] || "未下载"}</span>
-          </div>
-          <p>${esc(downloadDetail)}</p>
-          ${downloadBusy ? `<div class="subscription-browser-progress" aria-label="内置浏览器下载进度"><span style="width:${percent}%"></span></div>` : ""}
-        </div>
-        <button class="btn ${download.state === "ready" ? "btn-secondary" : "btn-primary"} btn-sm" type="button" data-action="download-subscription-browser" ${downloadBusy || download.state === "ready" ? "disabled" : ""}>${icon("download", 15)}${downloadBusy ? "正在下载…" : download.state === "ready" ? "内置浏览器已就绪" : "下载内置浏览器"}</button>
       </div>
       <form id="subscription-settings-form" class="form-stack" novalidate>
         <div class="subscription-sources-layout">
@@ -1293,7 +1238,6 @@
               </div>
               ${selected.description ? `<p class="subscription-provider-description">${esc(selected.description)}</p>` : ""}
               <div class="subscription-provider-fields">${fieldsHtml}</div>
-            ${selected.browser_mode ? subscriptionBrowserFieldsHtml(browser, browserStatus) : ""}
             </section>` : `<div class="subscription-source-empty">暂无可配置的资源来源</div>`}
             <div class="form-error" id="subscription-settings-error" role="alert" hidden></div>
             <div class="subscription-source-test-result" id="subscription-source-test-result" role="status" hidden></div>
@@ -5183,19 +5127,13 @@ adult:
         }
       }
     } else if (view === "subscriptions") {
-      const [subscriptionsData, subscriptionSettings, browserDownload] = await Promise.all([
+      const [subscriptionsData, subscriptionSettings] = await Promise.all([
         api("/api/subscriptions"),
         api("/api/subscriptions/settings"),
-        api("/api/subscriptions/browser/status"),
       ]);
       state.subscriptions = subscriptionsData;
       state.subscriptionSettings = subscriptionSettings;
-      state.subscriptionBrowserDownload = browserDownload;
-      state.subscriptionBrowserStatus = null;
-      state.subscriptionSourceKey = "";
       state.subscriptionCaptcha = null;
-      window.setTimeout(() => scheduleSubscriptionBrowserPoll(), 0);
-      state.subscriptionTab = "subscriptions";
       state.subscriptionSearched = false;
       state.subscriptionResults = [];
       state.subscriptionQuery = "";

@@ -276,6 +276,12 @@ def _mukaku_fetch(browser: CDPBrowser, origin: str, method: str, full_url: str, 
         result = browser.evaluate(expression) or {}
         if result.get("waf"):
             raise RuntimeError("通过 WAF 后接口仍被拦截")
+    if int(result.get("status") or 0) in {307, 403, 501}:
+        # GoEdge can answer an API call with a short "request not completed"
+        # page without the usual WAF form fields. Refresh the clearance once.
+        browser.goto(origin + "/", wait_seconds=0.8)
+        _mukaku_pass_waf(browser)
+        result = browser.evaluate(expression) or {}
     return result
 
 
