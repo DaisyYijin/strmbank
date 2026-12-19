@@ -17,7 +17,12 @@ def _browser(base: str, browser_config: dict, storage_state: dict | None = None,
     if not executable:
         raise RuntimeError("请先下载内置浏览器或填写浏览器程序路径")
     value = float(timeout or max(35.0, min(90.0, float(browser_config.get("timeout") or 60))))
-    browser = CDPBrowser(executable, headless=bool(browser_config.get("headless", True)), timeout=value)
+    browser = CDPBrowser(
+        executable,
+        headless=bool(browser_config.get("headless", True)),
+        timeout=value,
+        proxy=str(browser_config.get("proxy") or ""),
+    )
     try:
         if storage_state:
             browser.restore_storage(base, storage_state)

@@ -282,7 +282,7 @@ class TransferServiceTests(unittest.TestCase):
         )
         self.assertEqual(
             list(fields_by_name["RE0"]),
-            ["base_url", "username", "password", "use_proxy"],
+            ["base_url", "username", "password"],
         )
         self.assertEqual(
             list(fields_by_name["颠影"]), ["base_url", "email", "password"]
@@ -318,12 +318,11 @@ class TransferServiceTests(unittest.TestCase):
         self.assertTrue(again_fields["password"]["saved"])
         self.assertEqual(again_fields["base_url"]["value"], "https://new.example.com")
         re0 = self.service.update_subscription_settings(
-            {"providers": {"RE0": {"use_proxy": True, "username": "re0-user"}}}
+            {"providers": {"RE0": {"username": "re0-user"}}}
         )
         re0_fields = {
             field["key"]: field for field in re0["providers"][2]["fields"]
         }
-        self.assertTrue(re0_fields["use_proxy"]["value"])
         self.assertEqual(re0_fields["username"]["value"], "re0-user")
         self.assertTrue(re0["providers"][2]["browser_mode"])
         self.assertTrue(re0["providers"][3]["browser_mode"])

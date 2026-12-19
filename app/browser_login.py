@@ -289,6 +289,7 @@ def _guanying_cdp_open(base_url: str, browser_config: dict):
         executable,
         headless=bool(browser_config.get("headless", True)),
         timeout=timeout,
+        proxy=str(browser_config.get("proxy") or ""),
     )
     try:
         base = base_url.rstrip("/")
@@ -439,6 +440,7 @@ def guanying_browser_verify_captcha(
             executable,
             headless=bool(browser_config.get("headless", True)),
             timeout=timeout,
+            proxy=str(browser_config.get("proxy") or ""),
         )
         browser.restore_storage(base, storage_state or {})
         time.sleep(0.8)
@@ -519,6 +521,7 @@ def guanying_browser_search(
             executable,
             headless=bool(browser_config.get("headless", True)),
             timeout=timeout,
+            proxy=str(browser_config.get("proxy") or ""),
         )
         browser.restore_storage(base, storage_state or {})
         time.sleep(0.6)

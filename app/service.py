@@ -2190,7 +2190,6 @@ class AppService:
                     {"key": "base_url", "label": "站点地址", "type": "url", "default": "https://re0.me", "placeholder": "https://re0.me", "help": "RE0 站点地址。"},
                     {"key": "username", "label": "账号 / 邮箱", "type": "text", "default": "", "placeholder": "账号 / 邮箱", "help": "RE0 网页登录账号。"},
                     {"key": "password", "label": "密码", "type": "password", "secret": True, "default": "", "placeholder": "密码", "help": "RE0 网页登录密码。"},
-                    {"key": "use_proxy", "label": "通过项目代理访问", "type": "checkbox", "default": False, "help": "开启后使用核心设置中的项目代理访问 RE0。"},
                 ],
             },
             "颠影": {
@@ -2854,6 +2853,12 @@ class AppService:
             return {}
         if executable:
             browser_config["executable_path"] = executable
+        try:
+            proxy = str(self.get_settings().get("project_proxy") or "").strip()
+        except Exception:  # noqa: BLE001
+            proxy = ""
+        if proxy:
+            browser_config["proxy"] = proxy
         return browser_config
 
     def _save_guanying_browser_session(self, base: str, username: str, state: object) -> None:

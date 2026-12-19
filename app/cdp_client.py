@@ -24,7 +24,7 @@ class CDPBrowser:
     the browser with a debugging port and speaks CDP directly.
     """
 
-    def __init__(self, executable: str, *, headless: bool = True, timeout: float = 30.0):
+    def __init__(self, executable: str, *, headless: bool = True, timeout: float = 30.0, proxy: str = ""):
         self.executable = str(executable or "").strip()
         if not self.executable:
             raise CDPError("请先下载内置浏览器或配置浏览器路径")
@@ -34,9 +34,9 @@ class CDPBrowser:
         self.ws = None
         self._next_id = 0
         self.session_id = ""
-        self._open_browser(executable, headless, timeout)
+        self._open_browser(executable, headless, timeout, proxy)
 
-    def _open_browser(self, executable: str, headless: bool, timeout: float) -> None:
+    def _open_browser(self, executable: str, headless: bool, timeout: float, proxy: str = "") -> None:
         import websocket
 
         args = [
@@ -51,6 +51,15 @@ class CDPBrowser:
             "--fingerprint=93456789",
             "--fingerprint-platform=windows",
         ]
+        proxy_text = str(proxy or "").strip()
+        if proxy_text:
+            normalized = proxy_text if "://" in proxy_text else "http://" + proxy_text
+            parsed = urllib.parse.urlsplit(normalized)
+            if parsed.hostname:
+                server = f"{parsed.scheme}://{parsed.hostname}"
+                if parsed.port:
+                    server += f":{parsed.port}"
+                args.append("--proxy-server=" + server)
         self.process = subprocess.Popen(
             args,
             stdout=subprocess.DEVNULL,
