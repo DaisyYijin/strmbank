@@ -799,8 +799,18 @@ def _re0_login(base: str, username: str, password: str, browser_config: dict, st
             while time.time() < deadline:
                 path = str(browser.evaluate("location.pathname", await_promise=False) or "")
                 if path.rstrip("/") != "/login":
-                    time.sleep(0.8)
-                    return browser, "RE0 登录状态正常"
+                    confirm_deadline = time.time() + 8
+                    while time.time() < confirm_deadline:
+                        current_path = str(browser.evaluate("location.pathname", await_promise=False) or "")
+                        if current_path.rstrip("/") == "/login" or _re0_visible_selector(browser, pass_sel):
+                            raise RuntimeError("RE0 登录后仍被跳回登录页，请检查账号密码或站点验证")
+                        if _re0_visible_selector(browser, menu_sel):
+                            return browser, "RE0 登录状态正常"
+                        time.sleep(0.3)
+                    current_path = str(browser.evaluate("location.pathname", await_promise=False) or "")
+                    if current_path.rstrip("/") != "/login" and not _re0_visible_selector(browser, pass_sel):
+                        return browser, "RE0 登录状态正常"
+                    raise RuntimeError("RE0 登录后页面没有保持登录状态，请检查账号密码或站点验证")
                 hint = str(browser.evaluate(
                     """(() => {
                         const nodes = [...document.querySelectorAll('[role=alert], [data-slot=toast], .error, [class*=error], [class*=Error]')];
@@ -1052,8 +1062,13 @@ def re0_browser_checkin(
         browser, message = _re0_login(base, username, password, browser_config, storage_state)
         if browser is None:
             return {"ok": False, "message": message}
-        browser.goto(base + "/", wait_seconds=1.5)
-        time.sleep(1.0)
+        time.sleep(0.7)
+        current_path = str(browser.evaluate("location.pathname", await_promise=False) or "")
+        if current_path.rstrip("/") == "/login" or _re0_visible_selector(browser, "input[name='password'], input[type='password']"):
+            return {
+                "ok": False,
+                "message": "RE0 登录状态未生效，页面仍停留在登录页；请检查账号密码或站点人机验证",
+            }
         browser.evaluate(
             """() => {
                 const visible = (el) => el && el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
