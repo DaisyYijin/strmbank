@@ -1076,7 +1076,7 @@
       .map((name) => sources.find((source) => source.name === name))
       .filter(Boolean)
       .concat(sources.filter((source) => !order.includes(source.name)));
-    const statusLabels = { ok: "找到资源", empty: "没有匹配", error: "查询失败", disabled: "未启用", unavailable: "待接入" };
+    const statusLabels = { loading: "查询中", ok: "找到资源", empty: "没有匹配", error: "查询失败", disabled: "未启用", unavailable: "待接入" };
     const activeSourceName = orderedSources.some((source) => source.name === modal.activeSource)
       ? modal.activeSource
       : (orderedSources.find((source) => source.status === "ok" && Array.isArray(source.items) && source.items.length)?.name || orderedSources[0]?.name || "");
@@ -1097,16 +1097,22 @@
     const tabsHtml = orderedSources.map((source) => {
       const active = source.name === activeSourceName;
       const count = Array.isArray(source.items) ? source.items.length : 0;
+      const status = String(source.status || "empty");
+      const light = status === "loading" ? "loading" : ["ok", "empty"].includes(status) ? "done" : status === "error" ? "error" : "off";
+      const statusText = status === "loading" ? "查询中…" : count > 0 ? `${count} 条` : (statusLabels[status] || "0 条");
       return `<button class="subscription-detail-tab ${active ? "active" : ""} status-${esc(source.status || "empty")}" type="button" role="tab" aria-selected="${active}" data-action="select-detail-source" data-source="${esc(source.name || "")}">
-        <strong>${esc(subscriptionSourceLabel(source.name || ""))}</strong>
-        <small>${count > 0 ? `${count} 条` : esc(statusLabels[source.status] || "0 条")}</small>
+        <span class="subscription-detail-tab-top"><strong>${esc(subscriptionSourceLabel(source.name || ""))}</strong><span class="subscription-detail-tab-light ${light}" aria-hidden="true"></span></span>
+        <small>${esc(statusText)}</small>
       </button>`;
     }).join("");
     let activeHtml = "";
     if (activeSource) {
       const items = Array.isArray(activeSource.items) ? activeSource.items : [];
       const groups = subscriptionDetailGroups(items, activeSource.name || "");
-      activeHtml = `<section class="subscription-detail-active status-${esc(activeSource.status || "empty")}">
+      if (activeSource.status === "loading") {
+        activeHtml = `<div class="loading-panel compact subscription-detail-source-loading"><span class="spinner"></span><p>正在查询 ${esc(subscriptionSourceLabel(activeSource.name || ""))} 的资源…</p></div>`;
+      } else {
+        activeHtml = `<section class="subscription-detail-active status-${esc(activeSource.status || "empty")}">
         <div class="subscription-detail-active-head">
           <div><strong>${esc(subscriptionSourceLabel(activeSource.name || ""))}</strong><span class="badge badge-muted">${esc(statusLabels[activeSource.status] || activeSource.status || "")}</span></div>
           <span>${items.length} 条资源</span>
@@ -1117,9 +1123,10 @@
           <div class="subscription-detail-resources">${rows.map(itemHtml).join("")}</div>
         </section>`).join("") : `<div class="empty-state compact"><span class="empty-icon">${icon("film", 22)}</span><h3>该来源暂无可用资源</h3><p>可以切换其他来源查看。</p></div>`}
       </section>`;
+      }
     }
     return `<div class="modal modal-lg rules-modal subscription-detail-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
-      ${modalHeader("SUBSCRIPTION DETAIL", subscription.title || "订阅详情", "选择资源来源，查看分类资源并转存到 115")}
+      ${modalHeader("SUBSCRIPTION DETAIL", subscription.title || "订阅详情", modal.loadingSources ? "各来源正在后台查询，结果会逐个显示" : "选择资源来源，查看分类资源并转存到 115")}
       <div class="modal-body">
         <section class="subscription-detail-media">
           ${subscription.poster_url ? `<img class="subscription-detail-poster" src="${esc(subscription.poster_url)}" alt="${esc(subscription.title || "")}">` : ""}
@@ -1134,8 +1141,8 @@
             <p class="subscription-detail-overview">${esc(subscription.overview || data.query || "暂无简介")}</p>
           </div>
         </section>
-        <div class="subscription-detail-tabs" role="tablist" aria-label="资源来源">${tabsHtml}</div>
-        <div class="subscription-detail-content">${activeHtml}</div>
+        ${orderedSources.length ? `<div class="subscription-detail-tabs" role="tablist" aria-label="资源来源">${tabsHtml}</div>` : ""}
+        <div class="subscription-detail-content">${!orderedSources.length && modal.loadingSources ? `<div class="loading-panel compact"><span class="spinner"></span><p>正在读取订阅来源…</p></div>` : modal.sourceError ? `<div class="form-error">${esc(modal.sourceError)}</div>` : activeHtml}</div>
       </div>
       <div class="modal-footer"><button class="btn btn-secondary" type="button" data-autofocus data-action="close-modal">关闭</button></div>
     </div>`;
@@ -1144,32 +1151,84 @@
   async function openSubscriptionDetail(button) {
     const id = button.dataset.id || "";
     if (!id) return;
-    state.modal = { type: "subscription-detail", id, title: "订阅详情", loading: true, data: null, error: null, activeSource: "" };
+    const base = {
+      id,
+      title: button.dataset.title || "",
+      original_title: button.dataset.originalTitle || "",
+      media_type: button.dataset.mediaType || "",
+      tmdb_id: button.dataset.tmdbId || "",
+      year: button.dataset.year || "",
+      overview: button.dataset.overview || "",
+      poster_url: button.dataset.poster || "",
+    };
+    state.modal = {
+      type: "subscription-detail",
+      id,
+      title: base.title || "订阅详情",
+      loading: false,
+      loadingSources: true,
+      sourceError: "",
+      data: { subscription: base, query: base.title, total: 0, sources: [] },
+      error: null,
+      activeSource: "",
+    };
     renderModal();
+    const isCurrent = () => Boolean(state.modal && state.modal.type === "subscription-detail" && state.modal.id === id);
     try {
-      const data = await api("/api/subscriptions/detail", {
-        method: "POST",
-        body: {
-          id,
-          title: button.dataset.title || "",
-          original_title: button.dataset.originalTitle || "",
-          media_type: button.dataset.mediaType || "",
-          tmdb_id: button.dataset.tmdbId || "",
-          year: button.dataset.year || "",
-          overview: button.dataset.overview || "",
-          poster_url: button.dataset.poster || "",
-        },
-      });
-      if (!state.modal || state.modal.type !== "subscription-detail" || state.modal.id !== id) return;
-      state.modal.data = data;
-      state.modal.loading = false;
-      state.modal.title = data.subscription?.title || "订阅详情";
+      let settings = state.subscriptionSettings;
+      if (!settings || !Array.isArray(settings.providers)) {
+        settings = await api("/api/subscriptions/settings");
+        state.subscriptionSettings = settings;
+      }
+      if (!isCurrent()) return;
+      const order = subscriptionSourceOrder();
+      const providers = Array.isArray(settings.providers) ? settings.providers : [];
+      const ordered = order.map((name) => providers.find((item) => item.name === name)).filter(Boolean)
+        .concat(providers.filter((item) => !order.includes(item.name)));
+      const sources = ordered.map((provider) => ({
+        name: provider.name,
+        enabled: Boolean(provider.enabled),
+        status: provider.enabled ? "loading" : "disabled",
+        message: provider.enabled ? "正在查询该来源的资源…" : "该来源尚未启用",
+        items: [],
+      }));
+      state.modal.data = { subscription: base, query: base.title, total: 0, sources };
       renderModal();
+      const pending = sources.filter((source) => source.enabled);
+      if (!pending.length) {
+        state.modal.loadingSources = false;
+        renderModal();
+        return;
+      }
+      await Promise.all(pending.map(async (source) => {
+        try {
+          const response = await api("/api/subscriptions/detail", {
+            method: "POST",
+            body: { ...base, source: source.name },
+            timeoutMs: 180000,
+          });
+          if (!isCurrent()) return;
+          const loaded = (response.sources || []).find((item) => item.name === source.name);
+          Object.assign(source, loaded || { status: "error", message: "来源没有返回结果", items: [] });
+          source.enabled = true;
+        } catch (error) {
+          if (!isCurrent()) return;
+          source.status = "error";
+          source.message = error.message || "查询失败";
+          source.items = [];
+        }
+        state.modal.data.total = sources.reduce((sum, item) => sum + (Array.isArray(item.items) ? item.items.length : 0), 0);
+        renderModal();
+      }));
+      if (isCurrent()) {
+        state.modal.loadingSources = false;
+        renderModal();
+      }
     } catch (error) {
       if (error.status === 401) return;
-      if (!state.modal || state.modal.type !== "subscription-detail" || state.modal.id !== id) return;
-      state.modal.loading = false;
-      state.modal.error = error.message || "订阅详情加载失败";
+      if (!isCurrent()) return;
+      state.modal.loadingSources = false;
+      state.modal.sourceError = error.message || "读取来源设置失败";
       renderModal();
     }
   }

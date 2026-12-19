@@ -591,6 +591,26 @@ class TransferServiceTests(unittest.TestCase):
         with self.assertRaises(ServiceError):
             self.service.submit_subscription_resource({"url": "https://example.com/video"})
 
+    def test_subscription_detail_can_query_single_source(self) -> None:
+        self.service.update_subscription_settings(
+            {"providers": {"盘搜": {"enabled": True, "base_url": "https://pansou.example"}}}
+        )
+        with patch(
+            "app.service.search_source",
+            return_value={"status": "ok", "message": "找到 1 条", "items": [{"title": "单人来源资源", "url": "magnet:?xt=urn:btih:demo", "type": "magnet"}]},
+        ):
+            detail = self.service.get_subscription_detail(
+                {
+                    "id": "movie-1",
+                    "title": "示例电影",
+                    "media_type": "movie",
+                    "tmdb_id": "1",
+                    "source": "盘搜",
+                }
+            )
+        self.assertEqual([source["name"] for source in detail["sources"]], ["盘搜"])
+        self.assertEqual(detail["total"], 1)
+
     def test_guanying_captcha_flow(self) -> None:
         self.service.update_subscription_settings(
             {

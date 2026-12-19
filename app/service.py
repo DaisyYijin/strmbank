@@ -3712,14 +3712,16 @@ class AppService:
                 "items": result.get("items") or [],
             }
 
-        names = list(self._subscription_provider_names())
+        requested_source = str(payload.get("source") or "").strip()
+        all_names = list(self._subscription_provider_names())
+        names = [requested_source] if requested_source in all_names else all_names
         with ThreadPoolExecutor(max_workers=min(4, max(1, len(names)))) as pool:
             sources = list(pool.map(lookup, names))
         total = sum(len(source["items"]) for source in sources)
         failed = [source for source in sources if source.get("status") == "error"]
         if failed:
             self.add_log(
-                f"影视详情查询部分失败：{query}",
+                f"影视详情查询部分失败：{query}" + (f"（{requested_source}）" if requested_source in all_names else ""),
                 "warning",
                 "subscription",
                 "\n".join(
@@ -3729,7 +3731,9 @@ class AppService:
             )
         else:
             self.add_log(
-                f"影视详情查询完成：{query}，共 {total} 条资源",
+                f"影视详情查询完成：{query}"
+                + (f"（{requested_source}）" if requested_source in all_names else "")
+                + f"，共 {total} 条资源",
                 "info",
                 "subscription",
             )
