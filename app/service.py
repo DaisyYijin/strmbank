@@ -2194,9 +2194,10 @@ class AppService:
                 ],
             },
             "颠影": {
-                "description": "癫影（m.dian115.com）使用邮箱和密码网页登录；资源列表和解锁依赖登录状态。",
+                "description": "癫影使用邮箱和密码网页登录；站点地址可配置，资源列表、签到和解锁依赖登录状态。",
                 "browser_mode": True,
                 "fields": [
+                    {"key": "base_url", "label": "站点地址", "type": "url", "default": "https://m.dian115.com", "placeholder": "https://m.dian115.com", "help": "默认为 https://m.dian115.com；站点更换域名时修改这里并重新登录。"},
                     {"key": "email", "label": "邮箱", "type": "text", "default": "", "placeholder": "癫影登录邮箱", "help": "癫影站内账号邮箱。"},
                     {"key": "password", "label": "密码", "type": "password", "secret": True, "default": "", "placeholder": "癫影登录密码", "help": "癫影站内登录密码。"},
                 ],
@@ -2334,20 +2335,24 @@ class AppService:
                     }
                 )
             logged_in = False
+            saved_login = bool(item.get("logged_in"))
             if name == "观影":
-                logged_in = has_session(
+                logged_in = saved_login and has_session(
                     "guanying_browser_session",
                     str(item.get("base_url") or "").rstrip("/"),
                     str(item.get("username") or ""),
                 )
             elif name == "不太灵影视":
-                logged_in = bool(str(item.get("token") or "").strip())
+                logged_in = saved_login and bool(str(item.get("token") or "").strip())
             elif name == "RE0":
-                logged_in = has_session(
+                logged_in = saved_login and has_session(
                     "re0_browser_session", str(item.get("base_url") or "https://re0.me").rstrip("/")
                 )
             elif name == "颠影":
-                logged_in = has_session("dian_browser_session", "https://m.dian115.com")
+                logged_in = saved_login and has_session(
+                    "dian_browser_session",
+                    str(item.get("base_url") or "https://m.dian115.com").rstrip("/"),
+                )
             elif name in {"盘搜", "TG 频道"}:
                 logged_in = bool(item.get("logged_in"))
             providers.append(
@@ -2397,6 +2402,7 @@ class AppService:
                 current = config["providers"][name]
                 if "enabled" in item:
                     current["enabled"] = bool(item.get("enabled"))
+                credential_changed = False
                 for field in definitions[name]["fields"]:
                     key = field["key"]
                     if field["type"] == "checkbox":
@@ -2407,11 +2413,31 @@ class AppService:
                         continue
                     if field.get("secret"):
                         if item.get(f"clear_{key}"):
+                            if str(current.get(key) or ""):
+                                credential_changed = True
                             current[key] = ""
                         elif str(item.get(key) or "").strip():
-                            current[key] = str(item.get(key)).strip()
+                            new_value = str(item.get(key)).strip()
+                            if new_value != str(current.get(key) or ""):
+                                credential_changed = True
+                            current[key] = new_value
                     else:
-                        current[key] = str(item.get(key) or "").strip()
+                        new_value = str(item.get(key) or "").strip()
+                        if new_value != str(current.get(key) or ""):
+                            credential_changed = True
+                        current[key] = new_value
+                if credential_changed:
+                    current["logged_in"] = False
+                    current["logged_in_at"] = ""
+                    if name == "不太灵影视":
+                        current["token"] = ""
+                    session_key = {
+                        "观影": "guanying_browser_session",
+                        "RE0": "re0_browser_session",
+                        "颠影": "dian_browser_session",
+                    }.get(name)
+                    if session_key:
+                        _set_meta(conn, session_key, "")
             _set_meta(
                 conn,
                 "subscription_provider_settings",
@@ -2682,20 +2708,23 @@ class AppService:
                         },
                     )
                 return {"ok": bool(result.get("ok")), "message": str(result.get("message") or "RE0 登录失败")}
+            dian_base = self._subscription_test_url(str(current.get("base_url") or "https://m.dian115.com"))
             result = dian_browser_operation(
                 str(current.get("email") or current.get("username") or ""),
                 str(current.get("password") or ""),
                 "",
                 "",
                 check_browser,
-                self._load_named_browser_session("dian_browser_session", "https://m.dian115.com"),
+                self._load_named_browser_session("dian_browser_session", dian_base),
+                base_url=dian_base,
             )
             if result.get("ok") and result.get("storage_state"):
-                self._save_named_browser_session("dian_browser_session", result["storage_state"], "https://m.dian115.com")
+                self._save_named_browser_session("dian_browser_session", result["storage_state"], dian_base)
             if result.get("ok"):
                 self._save_provider_credentials(
                     "颠影",
                     {
+                        "base_url": dian_base,
                         "email": current.get("email") or current.get("username") or "",
                         "password": current.get("password") or "",
                     },
@@ -3093,6 +3122,8 @@ class AppService:
                     value = str(values.get(key) or "").strip()
                     if value:
                         provider[key] = value
+                provider["logged_in"] = True
+                provider["logged_in_at"] = utc_now()
                 _set_meta(
                     conn,
                     "subscription_provider_settings",
@@ -3476,14 +3507,18 @@ class AppService:
                     if result.get("storage_state"):
                         self._save_named_browser_session("re0_browser_session", result["storage_state"], base)
                 else:
+                    dian_base = self._subscription_test_url(
+                        str(provider.get("base_url") or "https://m.dian115.com")
+                    )
                     result = dian_browser_checkin(
                         str(provider.get("email") or provider.get("username") or ""),
                         str(provider.get("password") or ""),
                         browser_config,
-                        self._load_named_browser_session("dian_browser_session", "https://m.dian115.com"),
+                        self._load_named_browser_session("dian_browser_session", dian_base),
+                        base_url=dian_base,
                     )
                     if result.get("storage_state"):
-                        self._save_named_browser_session("dian_browser_session", result["storage_state"], "https://m.dian115.com")
+                        self._save_named_browser_session("dian_browser_session", result["storage_state"], dian_base)
             ok = bool(result.get("ok"))
             message = str(result.get("message") or ("签到成功" if ok else "签到失败"))
             self._save_checkin_result(source, result=message, ok=ok)
@@ -3624,16 +3659,20 @@ class AppService:
                         "items": items,
                     }
                 else:
+                    dian_base = self._subscription_test_url(
+                        str(provider.get("base_url") or "https://m.dian115.com")
+                    )
                     operation = dian_browser_operation(
                         str(provider.get("email") or provider.get("username") or ""),
                         str(provider.get("password") or ""),
                         media_type,
                         tmdb_id,
                         browser_config,
-                        self._load_named_browser_session("dian_browser_session", "https://m.dian115.com"),
+                        self._load_named_browser_session("dian_browser_session", dian_base),
+                        base_url=dian_base,
                     )
                     if operation.get("ok") and operation.get("storage_state"):
-                        self._save_named_browser_session("dian_browser_session", operation["storage_state"], "https://m.dian115.com")
+                        self._save_named_browser_session("dian_browser_session", operation["storage_state"], dian_base)
                     items = operation.get("items") or []
                     result = {
                         "status": "ok" if operation.get("ok") and items else ("empty" if operation.get("ok") else "error"),

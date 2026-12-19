@@ -132,6 +132,7 @@
     subscriptionSourceKey: "",
     subscriptionCaptcha: null,
     sourceCheckins: null,
+    loginDirtyProviders: new Set(),
     aliyunQr: null,
     aliyunQrTimer: null,
     aliyunQrPolling: false,
@@ -1308,7 +1309,11 @@
             </div>
             <div class="form-error" id="subscription-settings-error" role="alert" hidden></div>
             <div class="form-actions">
-              <button class="btn btn-secondary" type="button" data-action="test-subscription-source" ${selected?.logged_in ? 'disabled aria-label="当前来源已登录"' : ""}>${icon(selected?.logged_in ? "check" : "user", 16)}${selected?.logged_in ? "已登录" : "登录"}</button>
+              ${(() => {
+                const loggedIn = Boolean(selected?.logged_in) && !state.loginDirtyProviders.has(selectedName);
+                const relogin = Boolean(selected?.logged_in) && state.loginDirtyProviders.has(selectedName);
+                return `<button class="btn btn-secondary" type="button" data-action="test-subscription-source" ${loggedIn ? 'disabled aria-label="当前来源已登录"' : ""}>${icon(loggedIn ? "check" : "user", 16)}${loggedIn ? "已登录" : relogin ? "重新登录" : "登录"}</button>`;
+              })()}
               <button class="btn btn-primary" type="submit">${icon("save", 16)}保存当前来源设置</button>
             </div>
           </div>
@@ -1635,7 +1640,10 @@
         return;
       }
       state.subscriptionCaptcha = null;
-      if (data.ok) await refreshSubscriptionSettingsState();
+      if (data.ok) {
+        state.loginDirtyProviders.delete(name);
+        await refreshSubscriptionSettingsState();
+      }
       showToast(data.message || (data.ok ? "登录成功" : "登录失败"), data.ok ? "success" : "error");
       render();
     } catch (error) {
@@ -1714,6 +1722,7 @@
       });
       if (data.ok) {
         state.subscriptionCaptcha = null;
+        state.loginDirtyProviders.clear();
         await refreshSubscriptionSettingsState();
         showToast(data.message || "观影账号登录通过", "success");
         render();
@@ -1749,6 +1758,7 @@
         renderModal();
       } else if (data.ok) {
         state.subscriptionCaptcha = null;
+        state.loginDirtyProviders.clear();
         await refreshSubscriptionSettingsState();
         showToast(data.message || "观影账号登录通过", "success");
         render();
@@ -6860,6 +6870,13 @@ adult:
       fields[key] = input.type === "checkbox" ? Boolean(input.checked) : input.value.trim();
     });
     rememberProviderFields(name, fields);
+    state.loginDirtyProviders.add(name);
+    const loginButton = target.closest(".subscription-source-detail")?.querySelector('[data-action="test-subscription-source"]');
+    if (loginButton) {
+      loginButton.disabled = false;
+      loginButton.removeAttribute("aria-label");
+      loginButton.innerHTML = `${icon("user", 16)}重新登录`;
+    }
   });
 
   document.addEventListener("change", async (event) => {

@@ -285,7 +285,7 @@ class TransferServiceTests(unittest.TestCase):
             ["base_url", "username", "password", "use_proxy"],
         )
         self.assertEqual(
-            list(fields_by_name["颠影"]), ["email", "password"]
+            list(fields_by_name["颠影"]), ["base_url", "email", "password"]
         )
         self.assertEqual(list(fields_by_name["盘搜"]), ["base_url"])
         self.assertEqual(list(fields_by_name["TG 频道"]), ["channels"])
@@ -542,6 +542,14 @@ class TransferServiceTests(unittest.TestCase):
             "https://movie.example.com",
             "movie-user",
             {"cookies": [{"name": "browser_verified", "value": "ok"}]},
+        )
+        self.service._save_provider_credentials(
+            "观影",
+            {
+                "base_url": "https://movie.example.com",
+                "username": "movie-user",
+                "password": "movie-pass",
+            },
         )
         movie = next(
             item for item in self.service.get_subscription_settings()["providers"] if item["name"] == "观影"

@@ -623,11 +623,13 @@ def dian_browser_operation(
     tmdb_id: str,
     browser_config: dict,
     storage_state: dict | None = None,
+    base_url: str = DIAN_BASE,
 ) -> dict:
     """Signed Dianying API calls inside a real browser page, mirroring dianweb.go."""
+    base = str(base_url or DIAN_BASE).rstrip("/")
     browser = None
     try:
-        browser = _browser(DIAN_BASE, browser_config, storage_state)
+        browser = _browser(base, browser_config, storage_state)
         for _ in range(25):
             try:
                 title = str(browser.evaluate("document.title", await_promise=False) or "")
@@ -639,7 +641,7 @@ def dian_browser_operation(
         browser.evaluate("(" + DIAN_SIGN_JS + ")()")
         user = _dian_ensure_login(browser, email, password)
         if not media_type and not tmdb_id:
-            return {"ok": True, "message": f"癫影登录正常：{user.get('nickname') or email}", "storage_state": browser.storage_snapshot(DIAN_BASE)}
+            return {"ok": True, "message": f"癫影登录正常：{user.get('nickname') or email}", "storage_state": browser.storage_snapshot(base)}
         key = dian_resource_key(media_type, str(tmdb_id))
         status, payload = _dian_call(browser, "GET", "/resource-detail?key=" + urllib.parse.quote(key))
         if status != 200 or str(payload.get("code") or "ok") != "ok":
@@ -664,7 +666,7 @@ def dian_browser_operation(
                 cost = share.get("unlock_cost")
                 if cost is not None:
                     title += f" · 待解锁（{cost} 积分）"
-                url = DIAN_BASE + "/"
+                url = base + "/"
             item = {
                 "title": title,
                 "url": url,
@@ -676,7 +678,7 @@ def dian_browser_operation(
                 "needs_unlock": locked,
             }
             items.append(item)
-        return {"ok": True, "items": items, "storage_state": browser.storage_snapshot(DIAN_BASE)}
+        return {"ok": True, "items": items, "storage_state": browser.storage_snapshot(base)}
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "message": f"癫影浏览器操作失败：{exc}", "items": []}
     finally:
@@ -966,11 +968,13 @@ def dian_browser_checkin(
     password: str,
     browser_config: dict,
     storage_state: dict | None = None,
+    base_url: str = DIAN_BASE,
 ) -> dict:
     """Dianying daily normal check-in through the signed browser API."""
+    base = str(base_url or DIAN_BASE).rstrip("/")
     browser = None
     try:
-        browser = _browser(DIAN_BASE, browser_config, storage_state)
+        browser = _browser(base, browser_config, storage_state)
         for _ in range(20):
             try:
                 title = str(browser.evaluate("document.title", await_promise=False) or "")
@@ -992,7 +996,7 @@ def dian_browser_checkin(
         if status not in {200, 201} or code not in {"ok", "200", "0"}:
             low = (code + " " + message).lower()
             if any(marker in low for marker in ("already", "已签", "已经签", "conflict")):
-                return {"ok": True, "message": "今日已签到" + points, "storage_state": browser.storage_snapshot(DIAN_BASE)}
+                return {"ok": True, "message": "今日已签到" + points, "storage_state": browser.storage_snapshot(base)}
             raise RuntimeError(message or code or f"HTTP {status}")
         award = payload.get("award")
         if isinstance(award, (int, float)):
@@ -1005,7 +1009,7 @@ def dian_browser_checkin(
                 message = "签到完成，本次空签"
         else:
             message = message or "签到成功"
-        return {"ok": True, "message": message + points, "storage_state": browser.storage_snapshot(DIAN_BASE)}
+        return {"ok": True, "message": message + points, "storage_state": browser.storage_snapshot(base)}
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "message": f"癫影签到失败：{exc}"}
     finally:
