@@ -2285,13 +2285,32 @@ class AppService:
                 for internal_key in ("token", "token_at"):
                     if item.get(internal_key):
                         current[internal_key] = str(item.get(internal_key))
+            for internal_key in ("logged_in", "logged_in_at"):
+                if item.get(internal_key):
+                    current[internal_key] = item.get(internal_key)
         return config
 
     def get_subscription_settings(self) -> dict:
         with self.db() as conn:
             raw = _meta(conn).get("subscription_provider_settings", "")
+            session_keys = ("guanying_browser_session", "re0_browser_session", "dian_browser_session")
+            stored_sessions = {key: _meta(conn).get(key, "") for key in session_keys}
         config = self._load_subscription_settings(raw)
         definitions = self._subscription_provider_definitions()
+
+        def has_session(key: str, base: str = "", username: str = "") -> bool:
+            try:
+                payload = json.loads(stored_sessions.get(key) or "{}")
+            except Exception:  # noqa: BLE001
+                return False
+            if not isinstance(payload, dict) or not isinstance(payload.get("storage_state"), dict):
+                return False
+            if base and str(payload.get("base") or "").rstrip("/") != str(base).rstrip("/"):
+                return False
+            if username and str(payload.get("username") or "") not in {"", username}:
+                return False
+            return True
+
         providers = []
         for name in self._subscription_provider_names():
             item = config["providers"][name]
@@ -2312,10 +2331,28 @@ class AppService:
                         "saved": bool(value) if secret else False,
                     }
                 )
+            logged_in = False
+            if name == "观影":
+                logged_in = has_session(
+                    "guanying_browser_session",
+                    str(item.get("base_url") or "").rstrip("/"),
+                    str(item.get("username") or ""),
+                )
+            elif name == "不太灵影视":
+                logged_in = bool(str(item.get("token") or "").strip())
+            elif name == "RE0":
+                logged_in = has_session(
+                    "re0_browser_session", str(item.get("base_url") or "https://re0.me").rstrip("/")
+                )
+            elif name == "颠影":
+                logged_in = has_session("dian_browser_session", "https://m.dian115.com")
+            elif name in {"盘搜", "TG 频道"}:
+                logged_in = bool(item.get("logged_in"))
             providers.append(
                 {
                     "name": name,
                     "enabled": bool(item.get("enabled")),
+                    "logged_in": logged_in,
                     "description": definitions[name]["description"],
                     "browser_mode": bool(definitions[name].get("browser_mode")),
                     "fields": fields,
@@ -2562,6 +2599,7 @@ class AppService:
             base = str(current.get("base_url") or "https://pansou.app")
             result = search_pansou(base, "测试")
             if result["status"] in {"ok", "empty"}:
+                self._mark_provider_logged_in("盘搜")
                 return {"ok": True, "message": "PanSou 搜索接口可正常调用"}
             return {"ok": False, "message": result.get("message") or "PanSou 接口测试失败"}
         if name == "不太灵影视":
@@ -2676,6 +2714,8 @@ class AppService:
             message = f"{label}公开预览可访问"
         else:
             message = f"{label}站点可访问（HTTP {status}）"
+        if name in {"盘搜", "TG 频道"}:
+            self._mark_provider_logged_in(name)
         return {"ok": True, "message": message, "url": url, "status": status}
 
     def _ensure_guanying_browser_verified(self, opener, base: str) -> None:
@@ -2933,6 +2973,25 @@ class AppService:
                 "subscription_provider_settings",
                 json.dumps(config, ensure_ascii=False),
             )
+
+    def _mark_provider_logged_in(self, name: str) -> None:
+        try:
+            with self.db() as conn:
+                config = self._load_subscription_settings(
+                    _meta(conn).get("subscription_provider_settings", "")
+                )
+                provider = config["providers"].get(name)
+                if not isinstance(provider, dict):
+                    return
+                provider["logged_in"] = True
+                provider["logged_in_at"] = utc_now()
+                _set_meta(
+                    conn,
+                    "subscription_provider_settings",
+                    json.dumps(config, ensure_ascii=False),
+                )
+        except Exception:  # noqa: BLE001
+            logger.debug("记录来源登录状态失败：%s", name, exc_info=True)
 
     def _start_mukaku_login(
         self,

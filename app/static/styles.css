@@ -6465,3 +6465,16 @@ body { overflow-x: clip; }
   .subscription-captcha-modal .modal-body { padding: 8px 14px 14px; }
   .subscription-captcha-modal .subscription-captcha-actions .btn { flex: 1 1 auto; }
 }
+/* unified top-center notifications and animated loading spinner */
+@keyframes strmbank-spin { to { transform: rotate(360deg); } }
+.spinner { animation: strmbank-spin .72s linear infinite; }
+.toast-root,
+.toast-root { top: max(14px, env(safe-area-inset-top)); right: auto; bottom: auto; left: 50%; align-items: center; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 24px); }
+.toast { pointer-events: auto; }
+@media (max-width: 680px) {
+  .toast-root { top: max(12px, env(safe-area-inset-top)); right: auto; bottom: auto; left: 50%; align-items: center; transform: translateX(-50%); }
+  .toast { max-width: calc(100vw - 24px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spinner { animation-duration: 1.4s; }
+}

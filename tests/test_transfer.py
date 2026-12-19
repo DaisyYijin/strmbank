@@ -463,6 +463,10 @@ class TransferServiceTests(unittest.TestCase):
         self.assertEqual(submit_login.call_args.args[:5], (
             "https://mukaku.example.com", "user", "secret", "abcd", "captcha-key"
         ))
+        settings = self.service.get_subscription_settings()
+        mukaku_settings = next(item for item in settings["providers"] if item["name"] == "不太灵影视")
+        self.assertTrue(mukaku_settings["logged_in"])
+        self.assertNotIn("token", [field["key"] for field in mukaku_settings["fields"]])
         with patch(
             "app.service.mukaku_browser_lookup",
             return_value={"ok": True, "found": False, "message": "没有匹配", "items": []},

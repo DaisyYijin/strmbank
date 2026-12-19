@@ -1240,9 +1240,8 @@
               <div class="subscription-provider-fields">${fieldsHtml}</div>
             </section>` : `<div class="subscription-source-empty">暂无可配置的资源来源</div>`}
             <div class="form-error" id="subscription-settings-error" role="alert" hidden></div>
-            <div class="subscription-source-test-result" id="subscription-source-test-result" role="status" hidden></div>
             <div class="form-actions">
-              <button class="btn btn-secondary" type="button" data-action="test-subscription-source">${icon("user", 16)}登录</button>
+              <button class="btn btn-secondary" type="button" data-action="test-subscription-source" ${selected?.logged_in ? 'disabled aria-label="当前来源已登录"' : ""}>${icon(selected?.logged_in ? "check" : "user", 16)}${selected?.logged_in ? "已登录" : "登录"}</button>
               <button class="btn btn-primary" type="submit">${icon("save", 16)}保存当前来源设置</button>
             </div>
           </div>
@@ -1483,6 +1482,14 @@
     }
   }
 
+  async function refreshSubscriptionSettingsState() {
+    try {
+      state.subscriptionSettings = await api("/api/subscriptions/settings");
+    } catch (error) {
+      if (error.status !== 401) showToast(error.message || "刷新订阅登录状态失败", "error");
+    }
+  }
+
   async function testSubscriptionSource(button) {
     const form = button.closest("#subscription-settings-form");
     const card = form?.querySelector(".subscription-provider-card");
@@ -1494,48 +1501,24 @@
       if (!key) return;
       fields[key] = input.type === "checkbox" ? Boolean(input.checked) : input.value.trim();
     });
-    const browser = {};
-    form.querySelectorAll(".subscription-browser-input").forEach((input) => {
-      const key = input.dataset.browserKey || "";
-      if (!key) return;
-      browser[key] = input.type === "checkbox" ? Boolean(input.checked) : input.value.trim();
-    });
-    const resultEl = document.getElementById("subscription-source-test-result");
-    if (resultEl) {
-      resultEl.textContent = `正在登录 ${subscriptionSourceLabel(name)}…`;
-      resultEl.className = "subscription-source-test-result info";
-      resultEl.hidden = false;
-    }
     if (button) setButtonBusy(button, true, "登录中…");
     try {
       const data = await api("/api/subscriptions/providers/test", {
         method: "POST",
-        body: { name, fields, browser },
+        body: { name, fields, browser: {} },
         timeoutMs: 45000,
       });
       if (data.need_captcha && data.captcha) {
         state.subscriptionCaptcha = { ...data.captcha, points: [], message: data.message || "" };
         render();
-        showToast(data.message || "请输入验证码", "info");
         return;
       }
-      if (!data.need_captcha) state.subscriptionCaptcha = null;
-      if (resultEl) {
-        resultEl.textContent = data.message || (data.ok ? "登录成功" : "登录失败");
-        resultEl.className = `subscription-source-test-result ${data.ok ? "success" : "error"}`;
-        resultEl.hidden = false;
-      }
+      state.subscriptionCaptcha = null;
+      if (data.ok) await refreshSubscriptionSettingsState();
       showToast(data.message || (data.ok ? "登录成功" : "登录失败"), data.ok ? "success" : "error");
+      render();
     } catch (error) {
-      if (error.status !== 401) {
-        if (resultEl) {
-          resultEl.textContent = error.message || "登录失败";
-          resultEl.className = "subscription-source-test-result error";
-          resultEl.hidden = false;
-        }
-        showToast(error.message || "登录失败", "error");
-      }
-    } finally {
+      if (error.status !== 401) showToast(error.message || "登录失败", "error");
       if (button && document.body.contains(button)) setButtonBusy(button, false);
     }
   }
@@ -1610,6 +1593,7 @@
       });
       if (data.ok) {
         state.subscriptionCaptcha = null;
+        await refreshSubscriptionSettingsState();
         showToast(data.message || "观影账号登录通过", "success");
         render();
         return;
@@ -1644,6 +1628,7 @@
         renderModal();
       } else if (data.ok) {
         state.subscriptionCaptcha = null;
+        await refreshSubscriptionSettingsState();
         showToast(data.message || "观影账号登录通过", "success");
         render();
       } else {
