@@ -501,6 +501,9 @@ class TransferServiceTests(unittest.TestCase):
         self.assertTrue(updated["re0"]["enabled"])
         timed = self.service.update_source_checkin({"source": "re0", "time": "09:35"})
         self.assertEqual(timed["re0"]["time"], "09:35")
+        self.assertTrue(timed["re0"]["enabled"])
+        gamble = self.service.update_source_checkin({"source": "re0", "mode": "gamble"})
+        self.assertEqual(gamble["re0"]["mode"], "gamble")
         with patch(
             "app.service.re0_browser_checkin",
             return_value={
@@ -512,9 +515,15 @@ class TransferServiceTests(unittest.TestCase):
             result = self.service.run_source_checkin({"source": "re0"})
         self.assertTrue(result["ok"])
         re0_run.assert_called_once()
+        self.assertEqual(re0_run.call_args.kwargs.get("mode"), "gamble")
         after = self.service.get_source_checkins()
         self.assertTrue(after["re0"]["done_today"])
         self.assertEqual(after["re0"]["last_result"], "签到成功，获得 5 积分")
+        with patch("app.service.re0_browser_checkin") as duplicate_run:
+            duplicate = self.service.run_source_checkin({"source": "re0"})
+        self.assertTrue(duplicate["ok"])
+        self.assertIn("今日已签到", duplicate["message"])
+        duplicate_run.assert_not_called()
         with patch(
             "app.service.dian_browser_checkin",
             return_value={"ok": True, "message": "签到成功，获得 10 积分"},

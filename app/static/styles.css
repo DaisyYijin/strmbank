@@ -6558,3 +6558,15 @@ html[data-theme="dark"] .subscription-checkin-blocked { color: #fca5a5; }
   .subscription-checkin-card .subscription-checkin-head { flex-wrap: wrap; }
   .subscription-checkin-head .subscription-provider-toggle { width: 100%; justify-content: space-between; }
 }
+/* RE0 normal / gamble check-in mode */
+.subscription-checkin-mode-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 11px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.subscription-checkin-mode-label { color: var(--text); font-size: 12.5px; font-weight: 600; }
+.subscription-checkin-mode-group { display: inline-flex; gap: 3px; padding: 3px; border-radius: 9px; background: var(--panel-2); }
+.subscription-checkin-mode-btn { min-width: 54px; padding: 5px 10px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-size: 12px; font-weight: 550; cursor: pointer; }
+.subscription-checkin-mode-btn:hover { color: var(--text); }
+.subscription-checkin-mode-btn.active { background: var(--panel); color: var(--text); font-weight: 700; box-shadow: 0 1px 4px rgba(0, 0, 0, .12); }
+.subscription-checkin-mode-btn.gamble.active { background: rgba(245, 158, 11, .16); color: #b45309; }
+html[data-theme="dark"] .subscription-checkin-mode-btn.gamble.active { color: #fbbf24; }
+.subscription-checkin-gamble-note { display: flex; align-items: flex-start; gap: 6px; margin: 0; padding: 7px 9px; border-radius: 9px; background: rgba(245, 158, 11, .10); color: #b45309; font-size: 11px; line-height: 1.45; }
+.subscription-checkin-gamble-note .icon { flex: 0 0 auto; margin-top: 1px; }
+html[data-theme="dark"] .subscription-checkin-gamble-note { color: #fbbf24; }

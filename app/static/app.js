@@ -1293,6 +1293,14 @@
                     <span class="subscription-checkin-time-copy"><strong>签到时间</strong><small>每天到点自动执行</small></span>
                     <input id="source-checkin-time" data-source="${sourceKey}" type="time" value="${esc(timeValue)}" aria-label="签到时间">
                   </div>
+                  ${sourceKey === "re0" ? `<div class="subscription-checkin-mode-row">
+                    <span class="subscription-checkin-mode-label">签到方式</span>
+                    <div class="subscription-checkin-mode-group" role="group" aria-label="RE0 签到方式">
+                      <button type="button" class="subscription-checkin-mode-btn ${checkin.mode !== "gamble" ? "active" : ""}" data-action="set-checkin-mode" data-source="re0" data-mode="normal">正常</button>
+                      <button type="button" class="subscription-checkin-mode-btn ${checkin.mode === "gamble" ? "gamble" : ""} ${checkin.mode === "gamble" ? "active" : ""}" data-action="set-checkin-mode" data-source="re0" data-mode="gamble">赌狗</button>
+                    </div>
+                  </div>
+                  ${checkin.mode === "gamble" ? `<p class="subscription-checkin-gamble-note">${icon("alert", 13)}<span>赌狗签到可能扣除积分，请确认后再使用。</span></p>` : ""}` : ""}
                   <div class="subscription-checkin-status">
                     <div class="subscription-checkin-status-head">
                       <span class="subscription-checkin-state ${checkin.done_today ? "done" : ""}">${icon(checkin.done_today ? "check" : "clock", 14)}${checkin.done_today ? "今日已签到" : "今日未签到"}</span>
@@ -1590,6 +1598,22 @@
     } catch (error) {
       if (error.status !== 401) showToast(error.message || "保存签到时间失败", "error");
       if (input && document.body.contains(input)) input.disabled = false;
+    }
+  }
+
+  async function setSourceCheckinMode(source, mode, button) {
+    if (!source || !mode) return;
+    if (button) button.disabled = true;
+    try {
+      state.sourceCheckins = await api("/api/subscriptions/checkin/config", {
+        method: "POST",
+        body: { source, mode },
+      });
+      showToast(mode === "gamble" ? "已切换为赌狗签到" : "已切换为正常签到", "success");
+      render();
+    } catch (error) {
+      if (error.status !== 401) showToast(error.message || "保存签到方式失败", "error");
+      if (button && document.body.contains(button)) button.disabled = false;
     }
   }
 
@@ -6473,6 +6497,9 @@ adult:
         break;
       case "run-source-checkin":
         await runSourceCheckin(actionEl.dataset.source || "", actionEl);
+        break;
+      case "set-checkin-mode":
+        await setSourceCheckinMode(actionEl.dataset.source || "", actionEl.dataset.mode || "", actionEl);
         break;
       case "close-subscription-captcha":
         state.subscriptionCaptcha = null;

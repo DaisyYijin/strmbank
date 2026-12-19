@@ -3424,7 +3424,7 @@ class AppService:
             payload = json.loads(raw) if raw else {}
         except Exception:  # noqa: BLE001
             payload = {}
-        base = {"enabled": False, "time": "08:00", "last_done": "", "last_result": "", "last_result_at": ""}
+        base = {"enabled": False, "time": "08:00", "mode": "normal", "last_done": "", "last_result": "", "last_result_at": ""}
         if isinstance(payload, dict):
             for name in base:
                 if name in payload:
@@ -3433,6 +3433,7 @@ class AppService:
 
     def _save_checkin_result(self, source: str, *, result: str, ok: bool, done_date: str = "") -> None:
         config = self._load_checkin_config(source)
+        config["mode"] = "gamble" if config.get("mode") == "gamble" else "normal"
         config["last_result"] = str(result or "")
         config["last_result_at"] = datetime.now().strftime("%Y-%m-%d %H:%M")
         if ok:
@@ -3466,6 +3467,7 @@ class AppService:
                 "done_today": config.get("last_done") == today,
                 "hour": 8,
                 "time": str(config.get("time") or "08:00"),
+                "mode": str(config.get("mode") or "normal"),
                 "blocked": self._checkin_blocked(source),
             }
         return result
@@ -3477,18 +3479,28 @@ class AppService:
         if source not in {"re0", "dian"}:
             raise ServiceError("未知的签到来源", 400, "invalid_checkin_source")
         config = self._load_checkin_config(source)
-        config["enabled"] = bool(payload.get("enabled"))
+        if "enabled" in payload:
+            config["enabled"] = bool(payload.get("enabled"))
         if "time" in payload:
             time_text = str(payload.get("time") or "").strip()
             if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", time_text):
                 raise ServiceError("签到时间格式需为 HH:MM，例如 08:00", 400, "invalid_checkin_time")
             config["time"] = time_text
+        if "mode" in payload:
+            mode = str(payload.get("mode") or "normal").strip().lower()
+            if source == "re0" and mode in {"normal", "gamble"}:
+                config["mode"] = mode
+            elif source == "dian" and mode == "normal":
+                config["mode"] = "normal"
+            else:
+                raise ServiceError("签到方式有误", 400, "invalid_checkin_mode")
         with self.db() as conn:
             _set_meta(conn, self._checkin_meta_key(source), json.dumps(config, ensure_ascii=False))
         self._checkin_last_attempt[source] = 0.0
         return self.get_source_checkins()
 
     def _execute_checkin_locked(self, source: str, *, scheduled: bool = False) -> dict:
+        checkin_config = self._load_checkin_config(source)
         try:
             blocked = self._checkin_blocked(source)
             if blocked:
@@ -3508,6 +3520,7 @@ class AppService:
                         str(provider.get("password") or ""),
                         browser_config,
                         self._load_named_browser_session("re0_browser_session", base),
+                        mode=str(checkin_config.get("mode") or "normal"),
                     )
                     if result.get("storage_state"):
                         self._save_named_browser_session("re0_browser_session", result["storage_state"], base)
@@ -3528,9 +3541,10 @@ class AppService:
             message = str(result.get("message") or ("签到成功" if ok else "签到失败"))
             self._save_checkin_result(source, result=message, ok=ok)
             label = "RE0" if source == "re0" else "癫影"
-            self.add_log(f"{label}签到：{message}", "success" if ok else "error", "checkin")
+            mode_label = "（赌狗）" if source == "re0" and checkin_config.get("mode") == "gamble" else ""
+            self.add_log(f"{label}签到{mode_label}：{message}", "success" if ok else "error", "checkin")
             if scheduled:
-                self.notify_event(f"{label}签到{'成功' if ok else '失败'}", message)
+                self.notify_event(f"{label}签到{mode_label}{'成功' if ok else '失败'}", message)
             return {"ok": ok, "message": message}
         finally:
             pass
@@ -3541,6 +3555,9 @@ class AppService:
         source = str(payload.get("source") or "").strip()
         if source not in {"re0", "dian"}:
             raise ServiceError("未知的签到来源", 400, "invalid_checkin_source")
+        config = self._load_checkin_config(source)
+        if config.get("last_done") == datetime.now().strftime("%Y-%m-%d"):
+            return {"ok": True, "message": "今日已签到"}
         lock = self._checkin_locks[source]
         if not lock.acquire(blocking=False):
             return {"ok": False, "message": "该来源正在签到，请稍候"}

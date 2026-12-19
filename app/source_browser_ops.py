@@ -1042,9 +1042,11 @@ def re0_browser_checkin(
     password: str,
     browser_config: dict,
     storage_state: dict | None = None,
+    mode: str = "normal",
 ) -> dict:
     """RE0 daily normal check-in using the real site's user-menu button and toast."""
     base = str(base_url or "https://re0.me").rstrip("/")
+    mode = "gamble" if mode == "gamble" else "normal"
     browser = None
     try:
         browser, message = _re0_login(base, username, password, browser_config, storage_state)
@@ -1094,17 +1096,20 @@ def re0_browser_checkin(
 
         def checkin_rect() -> Any:
             return browser.evaluate(
-                """(() => {
+                """((mode) => {
                     const visible = (el) => el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden' && getComputedStyle(el).display !== 'none';
                     const clean = (el) => ((el.innerText || el.textContent || '').trim().replace(/\\s+/g, ' '));
-                    const byIcon = [...document.querySelectorAll('button:has(path[d^="M11.5 21h-5.5"])')].find(visible);
-                    const byText = [...document.querySelectorAll('button, [role="menuitem"], [role="button"], a')].find(el => visible(el) && /^(每日签到|Daily check-?in)/i.test(clean(el)));
+                    const byIcon = mode === 'normal' ? [...document.querySelectorAll('button:has(path[d^="M11.5 21h-5.5"])')].find(visible) : null;
+                    const pattern = mode === 'gamble' ? /^(赌狗签到|赌狗|Gambler check-?in|Gamble)/i : /^(每日签到|Daily check-?in)/i;
+                    const byText = [...document.querySelectorAll('button, [role="menuitem"], [role="button"], a')].find(el => visible(el) && pattern.test(clean(el)));
                     const el = byIcon || byText;
                     if (!el) return null;
                     try { el.scrollIntoView({block: 'center', inline: 'center'}); } catch (e) {}
                     const r = el.getBoundingClientRect();
                     return {x: r.left + r.width / 2, y: r.top + r.height / 2, text: clean(el), x1: r.left, y1: r.top, x2: r.right, y2: r.bottom};
-                })()""",
+                })("""
+                + json.dumps(mode)
+                + ")",
                 await_promise=False,
             )
 
@@ -1185,7 +1190,7 @@ def re0_browser_checkin(
                 detail += "；可见按钮：" + " / ".join(str(item) for item in labels)
             return {
                 "ok": False,
-                "message": "RE0 签到现在：没有找到可点击的「每日签到」按钮（用户菜单"
+                "message": f"RE0 签到现在：没有找到可点击的「{'赌狗签到' if mode == 'gamble' else '每日签到'}」按钮（用户菜单"
                 + ("已打开" if menu_opened else "未找到")
                 + "）"
                 + detail,
