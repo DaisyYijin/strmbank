@@ -101,6 +101,7 @@
     scraperTab: "project",
     embyLibraries: null,
     logs: null,
+    logFilters: { level: "", source: "", query: "" },
     logsTimer: null,
     organizerTab: "directories",
     runs: [],
@@ -6397,6 +6398,10 @@ adult:
 
   const LOG_SOURCE_LABELS = {
     organizer: "媒体整理",
+    transfer: "资源转存",
+    p115: "115 网盘",
+    aliyun: "阿里云盘",
+    alist: "AList",
     scraper: "影视刮削",
     subscription: "订阅设置",
     checkin: "影视签到",
@@ -6416,27 +6421,105 @@ adult:
     error: "错误",
   };
 
+  function compactLogLine(line) {
+    const text = String(line || "").trim();
+    if (!text) return "";
+    const arrowIndex = text.indexOf("→");
+    const body = arrowIndex >= 0 ? text.slice(0, arrowIndex) : text;
+    const tail = arrowIndex >= 0 ? text.slice(arrowIndex) : "";
+    const compact = body.replace(/\s+/g, "").toLowerCase();
+    if (/^(s\d{1,2}e\d{1,3})(,s\d{1,2}e\d{1,3}){2,}$/.test(compact)) {
+      const seasons = new Map();
+      for (const part of compact.split(",")) {
+        const match = part.match(/^s(\d+)e(\d+)$/);
+        if (!match) continue;
+        const season = Number(match[1]);
+        if (!seasons.has(season)) seasons.set(season, new Set());
+        seasons.get(season).add(Number(match[2]));
+      }
+      const rendered = [];
+      for (const [season, values] of [...seasons.entries()].sort((a, b) => a[0] - b[0])) {
+        const episodes = [...values].sort((a, b) => a - b);
+        const ranges = [];
+        let start = episodes[0];
+        let previous = episodes[0];
+        for (const value of episodes.slice(1)) {
+          if (value === previous + 1) {
+            previous = value;
+            continue;
+          }
+          ranges.push([start, previous]);
+          start = value;
+          previous = value;
+        }
+        ranges.push([start, previous]);
+        const pad = (value) => String(value).padStart(2, "0");
+        const rangeText = ranges.map(([from, to]) => from === to ? `E${pad(from)}` : `E${pad(from)}–E${pad(to)}`).join("、");
+        const count = episodes.length;
+        rendered.push(`第 ${season} 季 ${rangeText}${count > 1 ? `（共 ${count} 集）` : ""}`);
+      }
+      return rendered.join(" / ") + tail;
+    }
+    return text;
+  }
+
+  function logFlowLineHtml(line) {
+    const text = String(line || "");
+    const arrowIndex = text.indexOf("→");
+    if (arrowIndex < 0) return esc(text);
+    const origin = text.slice(0, arrowIndex).trim();
+    const target = text.slice(arrowIndex + 1).trim();
+    const tone = /冗余|失败|错误|无法|缺少/.test(target) ? "warning" : "success";
+    return `<span class="log-flow-origin">${esc(origin)}</span><span class="log-flow-arrow">→</span><span class="log-flow-target tone-${tone}">${esc(target)}</span>`;
+  }
+
+  function logMatchesFilters(log) {
+    const filters = state.logFilters || {};
+    const level = ["info", "success", "warning", "error"].includes(log.level) ? log.level : "info";
+    if (filters.level && level !== filters.level) return false;
+    const source = String(log.source || "system");
+    if (filters.source && source !== filters.source) return false;
+    const query = String(filters.query || "").trim().toLowerCase();
+    if (query) {
+      const sourceLabel = LOG_SOURCE_LABELS[source] || source;
+      const haystack = [log.message, log.detail, source, sourceLabel, LOG_LEVEL_LABELS[level]].join(" ").toLowerCase();
+      if (!haystack.includes(query)) return false;
+    }
+    return true;
+  }
+
+  function logCardHtml(log) {
+    const level = ["info", "success", "warning", "error"].includes(log.level) ? log.level : "info";
+    const sourceKey = String(log.source || "system");
+    const source = LOG_SOURCE_LABELS[sourceKey] || sourceKey;
+    const detailText = String(log.detail || "").trim();
+    const lines = detailText.split(/\r?\n/).map(compactLogLine).filter(Boolean);
+    const collapsed = lines.length > 2 || detailText.length > 280;
+    const detailHtml = lines.length
+      ? `<div class="log-detail">${lines.map((line) => `<div class="log-detail-line">${logFlowLineHtml(line)}</div>`).join("")}</div>`
+      : "";
+    const toggle = collapsed
+      ? `<details class="log-detail-toggle"><summary>${icon("chevronRight", 13)}<span>查看详细信息</span><small>${lines.length} 行</small></summary>${detailHtml}</details>`
+      : detailHtml;
+    return `<article class="log-card log-card-${level}" data-log-id="${esc(log.id || "")}">
+      <div class="log-card-head">
+        <div class="log-card-badges"><span class="log-level-badge level-${level}">${esc(LOG_LEVEL_LABELS[level] || level)}</span><span class="log-source-badge">${esc(source)}</span></div>
+        <time class="log-time">${esc(formatDateTime(log.created_at))}</time>
+      </div>
+      <div class="log-message">${esc(log.message || "")}</div>
+      ${toggle}
+    </article>`;
+  }
+
   function logsTextHtml(logs) {
     if (!logs.length) {
-      return `<span class="log-line log-line-info">暂无日志，项目的处理开始后会显示在这里。</span>`;
+      return `<div class="log-empty"><span class="log-empty-icon">${icon("clock", 22)}</span><strong>暂无日志</strong><p>项目的处理开始后会显示在这里。</p></div>`;
     }
-    return logs
-      .map((log) => {
-        const level = ["info", "success", "warning", "error"].includes(log.level)
-          ? log.level
-          : "info";
-        const source = LOG_SOURCE_LABELS[log.source] || log.source || "系统";
-        const head = `${formatDateTime(log.created_at)} [${LOG_LEVEL_LABELS[level] || level}] [${source}] ${log.message || ""}`;
-        const detail = String(log.detail || "").trim();
-        const text = detail
-          ? `${head}\n${detail
-              .split(/\r?\n/)
-              .map((line) => `    ${line}`)
-              .join("\n")}`
-          : head;
-        return `<span class="log-line log-line-${level}">${esc(text)}</span>`;
-      })
-      .join("\n");
+    const filtered = logs.filter(logMatchesFilters);
+    if (!filtered.length) {
+      return `<div class="log-empty"><span class="log-empty-icon">${icon("search", 22)}</span><strong>没有匹配的日志</strong><p>可以调整级别、来源或搜索关键词。</p><button class="btn btn-secondary btn-sm" type="button" data-action="clear-log-filters">清除筛选</button></div>`;
+    }
+    return filtered.map(logCardHtml).join("");
   }
 
   function updateLogsDom(data) {
@@ -6444,15 +6527,27 @@ adult:
     if (state.view !== "logs") return;
     const textEl = document.getElementById("logs-text");
     const metaEl = document.getElementById("logs-meta");
+    const summaryEl = document.getElementById("logs-summary");
     const logs = Array.isArray(data.logs) ? data.logs : [];
-    if (textEl) {
+    const filtered = logs.filter(logMatchesFilters);
+    const renderKey = JSON.stringify([logs.map((log) => [log.id, log.level, log.message, log.detail]), state.logFilters]);
+    if (textEl && state.logRenderKey !== renderKey) {
       const scrollTop = textEl.scrollTop;
       textEl.innerHTML = logsTextHtml(logs);
       textEl.scrollTop = scrollTop;
+      state.logRenderKey = renderKey;
     }
     if (metaEl) {
       metaEl.textContent = `共 ${data.total ?? logs.length} 条，实时刷新，显示最近 ${logs.length} 条，最新在前`;
     }
+    if (summaryEl) {
+      const active = state.logFilters.level || state.logFilters.source || state.logFilters.query;
+      summaryEl.textContent = active ? `筛选结果 ${filtered.length} / ${logs.length} 条` : `当前显示 ${logs.length} 条`;
+    }
+    document.querySelectorAll("[data-log-count]").forEach((el) => {
+      const key = el.dataset.logCount || "";
+      el.textContent = key === "all" ? String(logs.length) : String(logs.filter((log) => (["info", "success", "warning", "error"].includes(log.level) ? log.level : "info") === key).length);
+    });
   }
 
   function stopLogsPolling() {
@@ -6516,7 +6611,11 @@ adult:
   function logsViewHtml() {
     const data = state.logs;
     if (!data) return loadingPanelHtml("正在加载日志…");
+    state.logRenderKey = "";
     const logs = Array.isArray(data.logs) ? data.logs : [];
+    const levelOptions = [["all", "全部"], ["info", "信息"], ["success", "成功"], ["warning", "警告"], ["error", "错误"]];
+    const activeLevel = state.logFilters.level || "all";
+    const sourceOptions = Object.entries(LOG_SOURCE_LABELS).map(([key, label]) => `<option value="${esc(key)}" ${state.logFilters.source === key ? "selected" : ""}>${esc(label)}</option>`).join("");
     return `<section class="panel settings-card settings-card-wide logs-page">
       <div class="card-title-row">
         <div class="card-title">
@@ -6528,7 +6627,15 @@ adult:
           <button class="btn btn-danger btn-sm" type="button" data-action="clear-logs">${icon("trash", 14)}清空</button>
         </div>
       </div>
-      <pre class="log-text" id="logs-text">${logsTextHtml(logs)}</pre>
+      <div class="log-toolbar">
+        <label class="log-search-box">${icon("search", 15)}<input id="logs-search" type="search" placeholder="搜索日志内容、来源或详情…" value="${esc(state.logFilters.query || "")}" autocomplete="off"></label>
+        <label class="log-source-select"><span>来源</span><select id="logs-source-filter" aria-label="按来源筛选"><option value="">全部来源</option>${sourceOptions}</select></label>
+      </div>
+      <div class="log-level-filters" role="group" aria-label="按级别筛选">
+        ${levelOptions.map(([key, label]) => `<button class="log-filter-chip ${activeLevel === key ? "active" : ""}" type="button" data-action="filter-logs-level" data-level="${key === "all" ? "" : key}">${label}<span data-log-count="${key}">${key === "all" ? logs.length : logs.filter((log) => (["info", "success", "warning", "error"].includes(log.level) ? log.level : "info") === key).length}</span></button>`).join("")}
+      </div>
+      <div class="log-summary" id="logs-summary"></div>
+      <div class="log-text log-timeline" id="logs-text">${logsTextHtml(logs)}</div>
     </section>`;
   }
 
@@ -6959,6 +7066,14 @@ adult:
       case "clear-logs":
         clearLogs();
         break;
+      case "filter-logs-level":
+        state.logFilters.level = actionEl.dataset.level || "";
+        render();
+        break;
+      case "clear-log-filters":
+        state.logFilters = { level: "", source: "", query: "" };
+        render();
+        break;
       default:
         break;
     }
@@ -7078,6 +7193,11 @@ adult:
       }
       return;
     }
+    if (target instanceof HTMLInputElement && target.id === "logs-search") {
+      state.logFilters.query = target.value;
+      updateLogsDom(state.logs || { logs: [], total: 0 });
+      return;
+    }
     if (target instanceof HTMLInputElement && target.id === "dir-filter") {
       const modal = state.modal;
       if (!modal || modal.type !== "directory-browser" || modal.loading) return;
@@ -7134,6 +7254,11 @@ adult:
 
   document.addEventListener("change", async (event) => {
     const target = event.target;
+    if (target instanceof HTMLSelectElement && target.id === "logs-source-filter") {
+      state.logFilters.source = target.value;
+      updateLogsDom(state.logs || { logs: [], total: 0 });
+      return;
+    }
     if (target instanceof HTMLInputElement && target.id === "source-checkin-toggle") {
       await saveSourceCheckin(target.dataset.source || "", target.checked, target);
       return;
