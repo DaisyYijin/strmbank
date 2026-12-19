@@ -622,6 +622,12 @@ class WebHandler(BaseHTTPRequestHandler):
             return allow({"POST": WebHandler._api_subscriptions_guanying_captcha})
         if path == "/api/subscriptions/guanying/captcha/verify":
             return allow({"POST": WebHandler._api_subscriptions_guanying_captcha_verify})
+        if path == "/api/subscriptions/checkins":
+            return allow({"GET": WebHandler._api_subscriptions_checkins_get})
+        if path == "/api/subscriptions/checkin/config":
+            return allow({"POST": WebHandler._api_subscriptions_checkin_config})
+        if path == "/api/subscriptions/checkin/run":
+            return allow({"POST": WebHandler._api_subscriptions_checkin_run})
         if path == "/api/subscriptions/add":
             return allow({"POST": WebHandler._api_subscriptions_add})
         if path == "/api/subscriptions/remove":
@@ -1063,6 +1069,21 @@ class WebHandler(BaseHTTPRequestHandler):
         self, service, session, token, method, path, query
     ) -> None:
         self._send_json(200, service.verify_guanying_captcha(self._read_json()))
+
+    def _api_subscriptions_checkins_get(
+        self, service, session, token, method, path, query
+    ) -> None:
+        self._send_json(200, service.get_source_checkins())
+
+    def _api_subscriptions_checkin_config(
+        self, service, session, token, method, path, query
+    ) -> None:
+        self._send_json(200, service.update_source_checkin(self._read_json()))
+
+    def _api_subscriptions_checkin_run(
+        self, service, session, token, method, path, query
+    ) -> None:
+        self._send_json(200, service.run_source_checkin(self._read_json()))
 
     def _api_subscriptions_add(
         self, service, session, token, method, path, query

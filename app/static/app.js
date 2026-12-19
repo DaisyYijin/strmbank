@@ -131,6 +131,7 @@
     subscriptionBrowserDownload: null,
     subscriptionSourceKey: "",
     subscriptionCaptcha: null,
+    sourceCheckins: null,
     aliyunQr: null,
     aliyunQrTimer: null,
     aliyunQrPolling: false,
@@ -1239,6 +1240,35 @@
               ${selected.description ? `<p class="subscription-provider-description">${esc(selected.description)}</p>` : ""}
               <div class="subscription-provider-fields">${fieldsHtml}</div>
             </section>` : `<div class="subscription-source-empty">暂无可配置的资源来源</div>`}
+            ${(() => {
+              const sourceKey = selectedName === "RE0" ? "re0" : selectedName === "颠影" ? "dian" : "";
+              const checkin = state.sourceCheckins?.[sourceKey];
+              if (!sourceKey || !checkin) return "";
+              const label = sourceKey === "re0" ? "RE0" : "颠影";
+              return `<section class="subscription-checkin-card" data-checkin-source="${sourceKey}">
+                <div class="subscription-checkin-head">
+                  <div>
+                    <span class="eyebrow">DAILY CHECK-IN</span>
+                    <h3>${label} 每日签到</h3>
+                    <p>每天 08:00 后自动签到，失败一小时后重试；也可以立即手动签到。</p>
+                  </div>
+                  <label class="subscription-provider-toggle">
+                    <span>${checkin.enabled ? "已启用" : "未启用"}</span>
+                    <input id="source-checkin-toggle" data-source="${sourceKey}" type="checkbox" ${checkin.enabled ? "checked" : ""}>
+                    <span class="switch" aria-hidden="true"></span>
+                  </label>
+                </div>
+                <div class="subscription-checkin-status">
+                  <span class="badge ${checkin.done_today ? "badge-success" : "badge-muted"}">${checkin.done_today ? "今日已签到" : "今日未签到"}</span>
+                  ${checkin.last_result ? `<span class="subscription-checkin-result">${esc(checkin.last_result)}</span>` : `<span class="subscription-checkin-result muted">暂无签到记录</span>`}
+                  ${checkin.last_result_at ? `<small>最近执行：${esc(checkin.last_result_at)}</small>` : ""}
+                </div>
+                ${checkin.blocked ? `<p class="subscription-checkin-blocked">${esc(checkin.blocked)}</p>` : ""}
+                <div class="subscription-checkin-actions">
+                  <button class="btn btn-secondary btn-sm" type="button" data-action="run-source-checkin" data-source="${sourceKey}">${icon("check", 15)}立即签到</button>
+                </div>
+              </section>`;
+            })()}
             <div class="form-error" id="subscription-settings-error" role="alert" hidden></div>
             <div class="form-actions">
               <button class="btn btn-secondary" type="button" data-action="test-subscription-source" ${selected?.logged_in ? 'disabled aria-label="当前来源已登录"' : ""}>${icon(selected?.logged_in ? "check" : "user", 16)}${selected?.logged_in ? "已登录" : "登录"}</button>
@@ -1487,6 +1517,43 @@
       state.subscriptionSettings = await api("/api/subscriptions/settings");
     } catch (error) {
       if (error.status !== 401) showToast(error.message || "刷新订阅登录状态失败", "error");
+    }
+  }
+
+  async function saveSourceCheckin(source, enabled, input) {
+    if (input) input.disabled = true;
+    try {
+      state.sourceCheckins = await api("/api/subscriptions/checkin/config", {
+        method: "POST",
+        body: { source, enabled: Boolean(enabled) },
+      });
+      showToast(enabled ? "已启用每日签到" : "已关闭每日签到", "success");
+      render();
+    } catch (error) {
+      if (error.status !== 401) showToast(error.message || "保存签到设置失败", "error");
+      if (input && document.body.contains(input)) input.disabled = false;
+    }
+  }
+
+  async function runSourceCheckin(source, button) {
+    if (!source) return;
+    if (button) setButtonBusy(button, true, "签到中…");
+    try {
+      const data = await api("/api/subscriptions/checkin/run", {
+        method: "POST",
+        body: { source },
+        timeoutMs: 180000,
+      });
+      try {
+        state.sourceCheckins = await api("/api/subscriptions/checkins");
+      } catch (error) {
+        /* keep the operation result */
+      }
+      showToast(data.message || (data.ok ? "签到成功" : "签到失败"), data.ok ? "success" : "error");
+      render();
+    } catch (error) {
+      if (error.status !== 401) showToast(error.message || "签到失败", "error");
+      if (button && document.body.contains(button)) setButtonBusy(button, false);
     }
   }
 
@@ -5112,12 +5179,14 @@ adult:
         }
       }
     } else if (view === "subscriptions") {
-      const [subscriptionsData, subscriptionSettings] = await Promise.all([
+      const [subscriptionsData, subscriptionSettings, sourceCheckins] = await Promise.all([
         api("/api/subscriptions"),
         api("/api/subscriptions/settings"),
+        api("/api/subscriptions/checkins"),
       ]);
       state.subscriptions = subscriptionsData;
       state.subscriptionSettings = subscriptionSettings;
+      state.sourceCheckins = sourceCheckins;
       state.subscriptionCaptcha = null;
       state.subscriptionSearched = false;
       state.subscriptionResults = [];
@@ -6336,6 +6405,9 @@ adult:
       case "test-subscription-source":
         await testSubscriptionSource(actionEl);
         break;
+      case "run-source-checkin":
+        await runSourceCheckin(actionEl.dataset.source || "", actionEl);
+        break;
       case "close-subscription-captcha":
         state.subscriptionCaptcha = null;
         renderModal();
@@ -6720,6 +6792,10 @@ adult:
 
   document.addEventListener("change", async (event) => {
     const target = event.target;
+    if (target instanceof HTMLInputElement && target.id === "source-checkin-toggle") {
+      await saveSourceCheckin(target.dataset.source || "", target.checked, target);
+      return;
+    }
     if (target instanceof HTMLInputElement && target.id === "scraper-enabled-toggle") {
       await saveScraperOptions(target.closest("#scraper-form"), target.checked, null, true);
       return;

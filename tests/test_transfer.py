@@ -481,6 +481,71 @@ class TransferServiceTests(unittest.TestCase):
             )
         self.assertEqual(lookup.call_args.args[6], "tok-123")
 
+    def test_source_checkin_config_and_manual_run(self) -> None:
+        self.service.update_subscription_settings(
+            {
+                "providers": {
+                    "RE0": {
+                        "base_url": "https://re0.example.com",
+                        "username": "re0-user",
+                        "password": "re0-pass",
+                    },
+                    "颠影": {"email": "dian@example.com", "password": "dian-pass"},
+                },
+                "browser": {"executable_path": "/opt/chrome"},
+            }
+        )
+        initial = self.service.get_source_checkins()
+        self.assertFalse(initial["re0"]["enabled"])
+        self.assertFalse(initial["dian"]["enabled"])
+        updated = self.service.update_source_checkin({"source": "re0", "enabled": True})
+        self.assertTrue(updated["re0"]["enabled"])
+        with patch(
+            "app.service.re0_browser_checkin",
+            return_value={
+                "ok": True,
+                "message": "签到成功，获得 5 积分",
+                "storage_state": {"cookies": [{"name": "re0", "value": "ok"}]},
+            },
+        ) as re0_run:
+            result = self.service.run_source_checkin({"source": "re0"})
+        self.assertTrue(result["ok"])
+        re0_run.assert_called_once()
+        after = self.service.get_source_checkins()
+        self.assertTrue(after["re0"]["done_today"])
+        self.assertEqual(after["re0"]["last_result"], "签到成功，获得 5 积分")
+        with patch(
+            "app.service.dian_browser_checkin",
+            return_value={"ok": True, "message": "签到成功，获得 10 积分"},
+        ) as dian_run:
+            dian_result = self.service.run_source_checkin({"source": "dian"})
+        self.assertTrue(dian_result["ok"])
+        dian_run.assert_called_once()
+        self.assertEqual(dian_run.call_args.args[:2], ("dian@example.com", "dian-pass"))
+        self.assertTrue(self.service.get_source_checkins()["dian"]["done_today"])
+
+    def test_guanying_saved_session_marks_provider_logged_in(self) -> None:
+        self.service.update_subscription_settings(
+            {
+                "providers": {
+                    "观影": {
+                        "base_url": "https://movie.example.com",
+                        "username": "movie-user",
+                        "password": "movie-pass",
+                    }
+                }
+            }
+        )
+        self.service._save_guanying_browser_session(
+            "https://movie.example.com",
+            "movie-user",
+            {"cookies": [{"name": "browser_verified", "value": "ok"}]},
+        )
+        movie = next(
+            item for item in self.service.get_subscription_settings()["providers"] if item["name"] == "观影"
+        )
+        self.assertTrue(movie["logged_in"])
+
     def test_guanying_captcha_flow(self) -> None:
         self.service.update_subscription_settings(
             {

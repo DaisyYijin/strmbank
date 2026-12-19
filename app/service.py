@@ -66,11 +66,13 @@ from .subscription_sources import (
 )
 from .source_browser_ops import (
     dian_browser_operation,
+    dian_browser_checkin,
     guanying_browser_lookup,
     mukaku_browser_get_captcha,
     mukaku_browser_login,
     mukaku_browser_lookup,
     re0_browser_operation,
+    re0_browser_checkin,
 )
 from .generator import (
     DEFAULT_DATA_EXTENSIONS,
@@ -219,6 +221,8 @@ class AppService:
         self._notification_thread: threading.Thread | None = None
         self.organizer_lock = threading.Lock()
         self.scraper_lock = threading.Lock()
+        self._checkin_locks = {"re0": threading.Lock(), "dian": threading.Lock()}
+        self._checkin_last_attempt = {"re0": 0.0, "dian": 0.0}
         self._scraper_state_lock = threading.Lock()
         self._scraper_state: dict = {"running": False, "progress": {}}
         self._recover_interrupted()
@@ -2782,6 +2786,17 @@ class AppService:
         try:
             with self.db() as conn:
                 _set_meta(conn, "guanying_browser_session", json.dumps(payload, ensure_ascii=False))
+                raw_settings = _meta(conn).get("subscription_provider_settings", "")
+                config = self._load_subscription_settings(raw_settings)
+                provider = config["providers"].get("观影")
+                if isinstance(provider, dict):
+                    provider["base_url"] = payload["base"]
+                    provider["username"] = payload["username"]
+                    _set_meta(
+                        conn,
+                        "subscription_provider_settings",
+                        json.dumps(config, ensure_ascii=False),
+                    )
         except Exception:  # noqa: BLE001
             logger.debug("保留观影浏览器会话失败", exc_info=True)
 
@@ -2813,6 +2828,19 @@ class AppService:
                     key,
                     json.dumps({"base": str(base or "").rstrip("/"), "storage_state": state, "created_at": time.time()}, ensure_ascii=False),
                 )
+                if key in {"re0_browser_session", "dian_browser_session"}:
+                    provider_name = "RE0" if key == "re0_browser_session" else "颠影"
+                    config = self._load_subscription_settings(
+                        _meta(conn).get("subscription_provider_settings", "")
+                    )
+                    provider = config["providers"].get(provider_name)
+                    if isinstance(provider, dict) and base:
+                        provider["base_url"] = str(base).rstrip("/")
+                        _set_meta(
+                            conn,
+                            "subscription_provider_settings",
+                            json.dumps(config, ensure_ascii=False),
+                        )
         except Exception:  # noqa: BLE001
             logger.debug("保存浏览器会话失败：%s", key, exc_info=True)
 
@@ -3204,6 +3232,160 @@ class AppService:
                 self._subscription_captcha_sessions.pop(captcha_id, None)
             return {"ok": True, "message": "观影账号登录通过"}
         return {"ok": False, "need_captcha": True, "message": login_message}
+
+    @staticmethod
+    def _checkin_meta_key(source: str) -> str:
+        return "re0_checkin_config" if source == "re0" else "dian_checkin_config"
+
+    def _load_checkin_config(self, source: str) -> dict:
+        key = self._checkin_meta_key(source)
+        try:
+            with self.db() as conn:
+                raw = _meta(conn).get(key, "")
+            payload = json.loads(raw) if raw else {}
+        except Exception:  # noqa: BLE001
+            payload = {}
+        base = {"enabled": False, "last_done": "", "last_result": "", "last_result_at": ""}
+        if isinstance(payload, dict):
+            for name in base:
+                if name in payload:
+                    base[name] = payload[name]
+        return base
+
+    def _save_checkin_result(self, source: str, *, result: str, ok: bool, done_date: str = "") -> None:
+        config = self._load_checkin_config(source)
+        config["last_result"] = str(result or "")
+        config["last_result_at"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+        if ok:
+            config["last_done"] = done_date or datetime.now().strftime("%Y-%m-%d")
+        with self.db() as conn:
+            _set_meta(conn, self._checkin_meta_key(source), json.dumps(config, ensure_ascii=False))
+
+    def _checkin_blocked(self, source: str) -> str:
+        with self.db() as conn:
+            config = self._load_subscription_settings(
+                _meta(conn).get("subscription_provider_settings", "")
+            )
+        provider = config["providers"].get("RE0" if source == "re0" else "颠影") or {}
+        if source == "re0":
+            if not str(provider.get("username") or "") or not str(provider.get("password") or ""):
+                return "未配置 RE0 账号和密码"
+        elif not str(provider.get("email") or provider.get("username") or "") or not str(provider.get("password") or ""):
+            return "未配置颠影账号和密码"
+        if not self._guanying_browser_config():
+            return "未找到可用浏览器，请确认内置浏览器已安装"
+        return ""
+
+    def get_source_checkins(self) -> dict:
+        now = datetime.now()
+        today = now.strftime("%Y-%m-%d")
+        result = {}
+        for source in ("re0", "dian"):
+            config = self._load_checkin_config(source)
+            result[source] = {
+                **config,
+                "done_today": config.get("last_done") == today,
+                "hour": 8,
+                "blocked": self._checkin_blocked(source),
+            }
+        return result
+
+    def update_source_checkin(self, payload: object) -> dict:
+        if not isinstance(payload, dict):
+            raise ServiceError("签到设置格式有误", 400, "invalid_checkin_settings")
+        source = str(payload.get("source") or "").strip()
+        if source not in {"re0", "dian"}:
+            raise ServiceError("未知的签到来源", 400, "invalid_checkin_source")
+        config = self._load_checkin_config(source)
+        config["enabled"] = bool(payload.get("enabled"))
+        with self.db() as conn:
+            _set_meta(conn, self._checkin_meta_key(source), json.dumps(config, ensure_ascii=False))
+        self._checkin_last_attempt[source] = 0.0
+        return self.get_source_checkins()
+
+    def _execute_checkin_locked(self, source: str, *, scheduled: bool = False) -> dict:
+        try:
+            blocked = self._checkin_blocked(source)
+            if blocked:
+                result = {"ok": False, "message": blocked}
+            else:
+                with self.db() as conn:
+                    config = self._load_subscription_settings(
+                        _meta(conn).get("subscription_provider_settings", "")
+                    )
+                provider = config["providers"].get("RE0" if source == "re0" else "颠影") or {}
+                browser_config = self._guanying_browser_config()
+                if source == "re0":
+                    base = str(provider.get("base_url") or "https://re0.me").rstrip("/")
+                    result = re0_browser_checkin(
+                        base,
+                        str(provider.get("username") or ""),
+                        str(provider.get("password") or ""),
+                        browser_config,
+                        self._load_named_browser_session("re0_browser_session", base),
+                    )
+                    if result.get("storage_state"):
+                        self._save_named_browser_session("re0_browser_session", result["storage_state"], base)
+                else:
+                    result = dian_browser_checkin(
+                        str(provider.get("email") or provider.get("username") or ""),
+                        str(provider.get("password") or ""),
+                        browser_config,
+                        self._load_named_browser_session("dian_browser_session", "https://m.dian115.com"),
+                    )
+                    if result.get("storage_state"):
+                        self._save_named_browser_session("dian_browser_session", result["storage_state"], "https://m.dian115.com")
+            ok = bool(result.get("ok"))
+            message = str(result.get("message") or ("签到成功" if ok else "签到失败"))
+            self._save_checkin_result(source, result=message, ok=ok)
+            label = "RE0" if source == "re0" else "癫影"
+            self.add_log(f"{label}签到：{message}", "success" if ok else "error", "checkin")
+            if scheduled:
+                self.notify_event(f"{label}签到{'成功' if ok else '失败'}", message)
+            return {"ok": ok, "message": message}
+        finally:
+            pass
+
+    def run_source_checkin(self, payload: object) -> dict:
+        if not isinstance(payload, dict):
+            raise ServiceError("签到参数格式有误", 400, "invalid_checkin_request")
+        source = str(payload.get("source") or "").strip()
+        if source not in {"re0", "dian"}:
+            raise ServiceError("未知的签到来源", 400, "invalid_checkin_source")
+        lock = self._checkin_locks[source]
+        if not lock.acquire(blocking=False):
+            return {"ok": False, "message": "该来源正在签到，请稍候"}
+        try:
+            return self._execute_checkin_locked(source, scheduled=False)
+        finally:
+            lock.release()
+
+    def _scheduled_checkins_tick(self) -> None:
+        now = datetime.now()
+        if now.hour < 8:
+            return
+        today = now.strftime("%Y-%m-%d")
+        for source in ("re0", "dian"):
+            config = self._load_checkin_config(source)
+            if not config.get("enabled") or config.get("last_done") == today:
+                continue
+            if time.time() - float(self._checkin_last_attempt.get(source) or 0) < 3600:
+                continue
+            if self._checkin_blocked(source):
+                self._checkin_last_attempt[source] = time.time()
+                continue
+            lock = self._checkin_locks[source]
+            if not lock.acquire(blocking=False):
+                continue
+            self._checkin_last_attempt[source] = time.time()
+
+            def worker(src: str = source) -> None:
+                try:
+                    self._execute_checkin_locked(src, scheduled=True)
+                finally:
+                    self._checkin_locks[src].release()
+
+            threading.Thread(target=worker, name=f"strmbank-checkin-{source}", daemon=True).start()
 
     def get_subscription_detail(self, payload: object) -> dict:
         if not isinstance(payload, dict):
@@ -6729,5 +6911,9 @@ class AppService:
                     self._check_scheduled_p115_checkin()
                 except Exception:  # noqa: BLE001 - keep the scheduler alive
                     logger.exception("定时 115 签到检查异常")
+                try:
+                    self._scheduled_checkins_tick()
+                except Exception:  # noqa: BLE001 - keep the scheduler alive
+                    logger.exception("定时 RE0 / 颠影签到检查异常")
             except Exception:  # noqa: BLE001 - keep the scheduler alive
                 logger.exception("定时调度检查异常")

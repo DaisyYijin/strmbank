@@ -6478,3 +6478,20 @@ body { overflow-x: clip; }
 @media (prefers-reduced-motion: reduce) {
   .spinner { animation-duration: 1.4s; }
 }
+/* source daily check-in */
+.subscription-checkin-card { display: flex; flex-direction: column; gap: 10px; padding: 14px; margin-top: 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel-2); }
+.subscription-checkin-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.subscription-checkin-head h3 { margin: 3px 0 0; color: var(--text); font-size: 16px; }
+.subscription-checkin-head p { margin: 4px 0 0; color: var(--muted); font-size: 12px; line-height: 1.55; }
+.subscription-checkin-status { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 10px; color: var(--muted); font-size: 12px; }
+.subscription-checkin-result.muted { color: var(--muted); }
+.subscription-checkin-status small { flex-basis: 100%; color: var(--subtle); font-size: 11px; }
+.subscription-checkin-blocked { margin: 0; padding: 8px 10px; border-radius: 9px; background: rgba(239, 68, 68, .09); color: #b91c1c; font-size: 12px; }
+html[data-theme="dark"] .subscription-checkin-blocked { color: #fca5a5; }
+.subscription-checkin-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.subscription-checkin-head .subscription-provider-toggle { flex: 0 0 auto; }
+@media (max-width: 560px) {
+  .subscription-checkin-head { flex-wrap: wrap; }
+  .subscription-checkin-head .subscription-provider-toggle { width: 100%; justify-content: space-between; }
+  .subscription-checkin-actions .btn { width: 100%; }
+}

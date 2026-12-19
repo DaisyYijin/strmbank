@@ -705,20 +705,28 @@ def _re0_login(base: str, username: str, password: str, browser_config: dict, st
         menu_sel = "button[aria-label='打开用户菜单'], button[aria-label='Open user menu']"
         deadline = time.time() + 20
         need_login = False
+        confirmed = False
         while time.time() < deadline:
             path = str(browser.evaluate("location.pathname", await_promise=False) or "")
             if path.rstrip("/") == "/login" or _re0_visible_selector(browser, pass_sel):
                 need_login = True
                 break
             if _re0_visible_selector(browser, menu_sel):
+                confirmed = True
                 break
             time.sleep(0.4)
+        if not need_login and not confirmed:
+            title = str(browser.evaluate("document.title", await_promise=False) or "")
+            raise RuntimeError(
+                "RE0 页面未完成加载或触发站点人机验证"
+                + (f"：{title[:80]}" if title else "")
+            )
         if need_login:
             if not username or not password:
                 raise RuntimeError("未配置 RE0 账号和密码")
-            if not browser.evaluate("(u) => { const el = document.querySelector(" + json.dumps(user_sel) + "); if (!el) return false; const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(el, u); el.dispatchEvent(new Event('input', {bubbles:true})); el.dispatchEvent(new Event('change', {bubbles:true})); return true; }(" + json.dumps(username) + ")", await_promise=False):
+            if not browser.evaluate("((u) => { const el = document.querySelector(" + json.dumps(user_sel) + "); if (!el) return false; const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(el, u); el.dispatchEvent(new Event('input', {bubbles:true})); el.dispatchEvent(new Event('change', {bubbles:true})); return true; })(" + json.dumps(username) + ")", await_promise=False):
                 raise RuntimeError("RE0 登录页没有找到账号输入框")
-            if not browser.evaluate("(v) => { const el = document.querySelector(" + json.dumps(pass_sel) + "); if (!el) return false; const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(el, v); el.dispatchEvent(new Event('input', {bubbles:true})); el.dispatchEvent(new Event('change', {bubbles:true})); return true; }(" + json.dumps(password) + ")", await_promise=False):
+            if not browser.evaluate("((v) => { const el = document.querySelector(" + json.dumps(pass_sel) + "); if (!el) return false; const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(el, v); el.dispatchEvent(new Event('input', {bubbles:true})); el.dispatchEvent(new Event('change', {bubbles:true})); return true; })(" + json.dumps(password) + ")", await_promise=False):
                 raise RuntimeError("RE0 登录页没有找到密码输入框")
             time.sleep(0.5)
             browser.evaluate("""() => {
@@ -887,6 +895,159 @@ def re0_browser_operation(
         return {"ok": True, "items": [], "message": "RE0 页面没有解析出 115 或 ED2K 资源", "storage_state": browser.storage_snapshot(base)}
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "message": f"RE0 浏览器操作失败：{exc}", "items": []}
+    finally:
+        if browser is not None:
+            browser.close()
+
+
+def dian_browser_checkin(
+    email: str,
+    password: str,
+    browser_config: dict,
+    storage_state: dict | None = None,
+) -> dict:
+    """Dianying daily normal check-in through the signed browser API."""
+    browser = None
+    try:
+        browser = _browser(DIAN_BASE, browser_config, storage_state)
+        for _ in range(20):
+            try:
+                title = str(browser.evaluate("document.title", await_promise=False) or "")
+            except Exception:  # noqa: BLE001
+                title = ""
+            if title and not any(marker in title.lower() for marker in ("just a moment", "attention required", "cloudflare")):
+                break
+            time.sleep(0.8)
+        browser.evaluate("(" + DIAN_SIGN_JS + ")()")
+        _dian_ensure_login(browser, email, password)
+        status, payload = _dian_call(browser, "POST", "/signin", {"mode": "normal"})
+        points = ""
+        status_me, me_payload = _dian_call(browser, "GET", "/me")
+        if status_me == 200 and isinstance(me_payload.get("user"), dict):
+            if me_payload["user"].get("points") is not None:
+                points = f"，当前积分 {me_payload['user'].get('points')}"
+        code = str(payload.get("code") or "ok")
+        message = str(payload.get("msg") or payload.get("message") or "")
+        if status not in {200, 201} or code not in {"ok", "200", "0"}:
+            low = (code + " " + message).lower()
+            if any(marker in low for marker in ("already", "已签", "已经签", "conflict")):
+                return {"ok": True, "message": "今日已签到" + points, "storage_state": browser.storage_snapshot(DIAN_BASE)}
+            raise RuntimeError(message or code or f"HTTP {status}")
+        award = payload.get("award")
+        if isinstance(award, (int, float)):
+            award = int(award)
+            if award > 0:
+                message = f"签到成功，获得 {award} 积分"
+            elif award < 0:
+                message = f"签到完成，扣了 {-award} 积分"
+            else:
+                message = "签到完成，本次空签"
+        else:
+            message = message or "签到成功"
+        return {"ok": True, "message": message + points, "storage_state": browser.storage_snapshot(DIAN_BASE)}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "message": f"癫影签到失败：{exc}"}
+    finally:
+        if browser is not None:
+            browser.close()
+
+
+def _parse_re0_checkin_toast(text: str, status: str) -> tuple[bool, str, bool]:
+    clean = " ".join(line.strip() for line in str(text or "").splitlines() if line.strip())
+    if not clean:
+        return False, "", False
+    low = clean.lower()
+    if any(word in low for word in ("已经签到", "已签到", "签到过", "明天再来", "already checked in", "already checked-in", "already signed in")):
+        return True, "今日已签到：" + clean, True
+    if status == "error" or any(word in low for word in ("失败", "错误", "异常", "请先登录", "未登录", "error", "failed")):
+        return False, clean, True
+    if status == "success" or any(word in low for word in ("签到成功", "check-in successful", "check in successful")):
+        return True, clean, True
+    return False, "", False
+
+
+def re0_browser_checkin(
+    base_url: str,
+    username: str,
+    password: str,
+    browser_config: dict,
+    storage_state: dict | None = None,
+) -> dict:
+    """RE0 daily normal check-in using the real site's user-menu button and toast."""
+    base = str(base_url or "https://re0.me").rstrip("/")
+    browser = None
+    try:
+        browser, message = _re0_login(base, username, password, browser_config, storage_state)
+        if browser is None:
+            return {"ok": False, "message": message}
+        browser.goto(base + "/", wait_seconds=1.5)
+        time.sleep(1.0)
+        browser.evaluate(
+            """() => {
+                const visible = (el) => el && el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
+                const close = [...document.querySelectorAll('button')].find(el => visible(el) && /^(我知道了(\\s*[（(].*?[)）])?|保存并启用推荐|Got it)$/.test((el.innerText || '').trim()));
+                if (close) close.click();
+                window.__s115Toasts = [];
+                const seen = new Map(), selector = '[data-slot="toast"], [role="alert"], [role="alertdialog"]';
+                const boxes = () => [...new Set([...document.querySelectorAll(selector)].map(el => el.closest('[data-slot="toast"]') || el))];
+                const collect = () => {
+                    for (const el of boxes()) {
+                        const text = (el.innerText || '').trim();
+                        if (!text || !el.getClientRects().length) continue;
+                        const status = el.classList.contains('toast--success') ? 'success' : el.classList.contains('toast--danger') ? 'error' : '';
+                        seen.set(el, {text, status});
+                    }
+                    window.__s115Toasts = [...seen.values()];
+                };
+                window.__s115Obs = new MutationObserver(collect);
+                window.__s115Obs.observe(document.body, {childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class']});
+            }""",
+            await_promise=False,
+        )
+        find_button = """() => {
+            const visible = (el) => el && el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
+            const byIcon = [...document.querySelectorAll('button:has(path[d^="M11.5 21h-5.5"])')].find(visible);
+            if (byIcon) return byIcon;
+            return [...document.querySelectorAll('button, [role="menuitem"], a')].find(el => visible(el) && /^(每日签到|Daily check-?in)/i.test((el.innerText || '').trim().replace(/\\s+/g, ' '))) || null;
+        }"""
+        clicked = False
+        for attempt in range(3):
+            found = browser.evaluate("() => { const fn = " + find_button + "; const el = fn(); if (!el) return false; el.click(); return true; }", await_promise=False)
+            if found:
+                clicked = True
+                break
+            browser.evaluate(
+                """() => {
+                    const menu = document.querySelector('button[aria-label="打开用户菜单"], button[aria-label="Open user menu"]');
+                    if (menu) menu.click();
+                    const close = [...document.querySelectorAll('button')].find(el => el.getClientRects().length && /^(我知道了|保存并启用推荐|Got it)$/.test((el.innerText || '').trim()));
+                    if (close) close.click();
+                }""",
+                await_promise=False,
+            )
+            time.sleep(1.0)
+        if not clicked:
+            return {"ok": False, "message": "RE0 签到现在：页面上没有找到「每日签到」按钮，页面可能改版"}
+        deadline = time.time() + 60
+        while time.time() < deadline:
+            try:
+                toasts = browser.evaluate("() => window.__s115Toasts || []", await_promise=False) or []
+            except Exception:  # noqa: BLE001
+                toasts = []
+            for toast in reversed(toasts):
+                if not isinstance(toast, dict):
+                    continue
+                ok, text, done = _parse_re0_checkin_toast(str(toast.get("text") or ""), str(toast.get("status") or ""))
+                if done:
+                    return {
+                        "ok": bool(ok),
+                        "message": text,
+                        "storage_state": browser.storage_snapshot(base),
+                    }
+            time.sleep(0.35)
+        return {"ok": False, "message": "RE0 签到：等待结果超时，站点可能改版或网络较慢"}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "message": f"RE0 签到失败：{exc}"}
     finally:
         if browser is not None:
             browser.close()
