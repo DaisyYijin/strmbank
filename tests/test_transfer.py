@@ -90,6 +90,33 @@ class TransferBackendTests(unittest.TestCase):
         self.assertEqual(created["task_id"], "task-1")
         self.assertEqual(polled["status"], "completed")
 
+    def test_cloud_task_poll_recognizes_115_numeric_completed_status(self) -> None:
+        class Client:
+            def clouddownload_task_list(self, payload):
+                return {
+                    "state": True,
+                    "data": {
+                        "list": [
+                            {"task_id": "task-1", "info_hash": "ABC", "status": 2, "percentDone": "100%"}
+                        ]
+                    },
+                }
+
+        with patch.object(transfer.cloud, "_new_p115_client", return_value=Client()):
+            done = transfer.poll_cloud_task("cookie", "task-1", "ABC")
+        self.assertEqual(done["status"], "completed")
+
+        class RunningClient:
+            def clouddownload_task_list(self, payload):
+                return {
+                    "state": True,
+                    "data": {"list": [{"task_id": "task-1", "status": "1", "percentDone": "46.5"}]},
+                }
+
+        with patch.object(transfer.cloud, "_new_p115_client", return_value=RunningClient()):
+            running = transfer.poll_cloud_task("cookie", "task-1", "")
+        self.assertEqual(running["status"], "running")
+
 
 class TransferServiceTests(unittest.TestCase):
     def setUp(self) -> None:

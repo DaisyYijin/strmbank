@@ -274,25 +274,33 @@ def poll_cloud_task(
     ).strip()
     lowered = status.lower()
     try:
-        percent = float(
+        raw_percent = (
             matched.get("percent")
-            or matched.get("progress")
-            or matched.get("percentDone")
-            or 0
+            if matched.get("percent") is not None
+            else matched.get("progress")
+            if matched.get("progress") is not None
+            else matched.get("percentDone")
+            if matched.get("percentDone") is not None
+            else 0
         )
+        percent = float(str(raw_percent).strip().rstrip("%"))
     except (TypeError, ValueError):
         percent = 0.0
     if percent > 1:
         percent = percent / 100.0
-    if lowered in {"completed", "complete", "finished", "finish", "success", "done", "10", "11"} or percent >= 1:
+    completed_statuses = {"2", "10", "11", "completed", "complete", "finished", "finish", "success", "done", "完成", "已完成", "下载完成"}
+    failed_statuses = {"-1", "failed", "fail", "error", "失败", "下载失败"}
+    running_statuses = {"0", "1", "-1", "running", "downloading", "pending", "下载中", "进行中", "等待中"}
+    if lowered in completed_statuses or any(word in lowered for word in ("完成", "completed", "done")) or (percent >= 1 and lowered not in running_statuses):
         return {"status": "completed", "message": "115 云下载已完成", "item": matched}
-    if lowered in {"failed", "fail", "error", "1", "2", "3", "4", "5", "6", "7", "8", "9"}:
+    if lowered in failed_statuses or any(word in lowered for word in ("失败", "failed", "error")):
         return {
             "status": "failed",
             "message": str(matched.get("message") or matched.get("error") or "115 云下载失败"),
             "item": matched,
         }
-    return {"status": "running", "message": "115 云下载进行中", "item": matched}
+    progress_text = f"（{percent * 100:.1f}%）" if percent > 0 else ""
+    return {"status": "running", "message": f"115 云下载进行中{progress_text}", "item": matched}
 
 
 def target_has_files(cookies: str, target_path: str) -> bool:
