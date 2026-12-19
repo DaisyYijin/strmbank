@@ -3844,13 +3844,20 @@ class AppService:
         }
         if sort not in sort_map:
             sort = "popularity"
+        try:
+            page = int(payload.get("page") or 1)
+        except (TypeError, ValueError):
+            page = 1
+        page = max(1, min(page, 500))
         wanted_types = ["movie", "tv"] if media_type == "all" else [media_type]
         combined: list[dict] = []
+        max_pages = 1
+        total_available = 0
         for item_type in wanted_types:
             params: dict[str, Any] = {
                 "language": language,
                 "include_adult": "false",
-                "page": 1,
+                "page": page,
                 "sort_by": sort_map[sort][item_type],
             }
             if sort == "rating":
@@ -3882,6 +3889,14 @@ class AppService:
                     502,
                     "tmdb_discover_failed",
                 ) from exc
+            try:
+                max_pages = max(max_pages, int(data.get("total_pages") or 1))
+            except (TypeError, ValueError):
+                pass
+            try:
+                total_available += max(0, int(data.get("total_results") or 0))
+            except (TypeError, ValueError):
+                pass
             for raw in data.get("results") or []:
                 normalized = self._subscription_item_payload(raw, item_type, image_base)
                 if normalized:
@@ -3893,8 +3908,12 @@ class AppService:
         else:
             combined.sort(key=lambda item: item.get("popularity") or 0, reverse=True)
         return {
-            "results": combined[:30],
-            "total": len(combined[:30]),
+            "results": combined,
+            "total": len(combined),
+            "total_available": total_available,
+            "page": page,
+            "total_pages": min(max_pages, 500),
+            "has_more": page < min(max_pages, 500),
             "media_type": media_type,
             "filters": {
                 "genre": genre,

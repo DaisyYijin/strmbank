@@ -681,6 +681,8 @@ class TransferServiceTests(unittest.TestCase):
 
         def fake_request(path, params, settings, proxy):
             return {
+                "total_pages": 5,
+                "total_results": 100,
                 "results": [
                     {
                         "id": 100 if path.endswith("movie") else 200,
@@ -719,6 +721,9 @@ class TransferServiceTests(unittest.TestCase):
             both = self.service.discover_subscriptions(
                 {"media_type": "all", "sort": "newest"}
             )
+            second = self.service.discover_subscriptions(
+                {"media_type": "movie", "page": 2}
+            )
         self.assertEqual(movie["total"], 1)
         first_params = request.call_args_list[0].args[1]
         self.assertEqual(request.call_args_list[0].args[0], "/discover/movie")
@@ -727,8 +732,14 @@ class TransferServiceTests(unittest.TestCase):
         self.assertEqual(first_params["primary_release_year"], "2024")
         self.assertEqual(first_params["sort_by"], "vote_average.desc")
         self.assertEqual(both["total"], 2)
+        self.assertTrue(movie["has_more"])
+        self.assertEqual(movie["total_pages"], 5)
+        self.assertEqual(second["page"], 2)
+        self.assertEqual(second["total_available"], 100)
+        self.assertTrue(second["has_more"])
+        self.assertEqual(request.call_args_list[-1].args[1]["page"], 2)
         self.assertEqual(
-            [call.args[0] for call in request.call_args_list[1:]],
+            [call.args[0] for call in request.call_args_list[1:3]],
             ["/discover/movie", "/discover/tv"],
         )
 

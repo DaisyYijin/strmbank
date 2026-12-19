@@ -116,6 +116,10 @@
     subscriptionMediaType: "all",
     subscriptionQuery: "",
     subscriptionResults: [],
+    subscriptionPage: 1,
+    subscriptionHasMore: false,
+    subscriptionLoadingMore: false,
+    subscriptionTotalAvailable: 0,
     subscriptionSearched: false,
     subscriptionSearching: false,
     subscriptionTrending: null,
@@ -1541,7 +1545,8 @@
           .map((item, index) =>
             subscriptionResultCardHtml(item, index, "results", subscribedKeys.has(`${item.media_type}-${item.tmdb_id}`))
           )
-          .join("")}</div>`
+          .join("")}</div>
+        ${!state.subscriptionQuery && state.subscriptionHasMore ? `<div class="subscription-load-more"><button class="btn btn-secondary" type="button" data-action="load-more-subscriptions" ${state.subscriptionLoadingMore ? "disabled" : ""}>${state.subscriptionLoadingMore ? `<span class="spinner"></span>加载中…` : `${icon("plus", 15)}加载更多`}</button></div>` : ""}`
       : `<div class="empty-state compact"><span class="empty-icon">${icon("search", 22)}</span><h3>没有找到匹配的影视</h3><p>可以调整地区、类型、年份或搜索关键词后再试。</p></div>`;
     return `<div class="cinema-subscriptions subscription-discover-page">
       <section class="panel settings-card settings-card-wide subscription-search-panel">
@@ -1569,7 +1574,7 @@
       </section>
       <section class="panel settings-card settings-card-wide subscription-results-panel">
         <div class="subscription-result-head">
-          <div><strong>${state.subscriptionQuery ? "搜索结果" : "影视发现"}</strong><span>${results.length} 条${state.subscriptionQuery ? ` · “${esc(state.subscriptionQuery)}”` : ""}</span></div>
+          <div><strong>${state.subscriptionQuery ? "搜索结果" : "影视发现"}</strong><span>${results.length} 条${!state.subscriptionQuery && state.subscriptionTotalAvailable > results.length ? ` / 共约 ${state.subscriptionTotalAvailable} 条` : ""}${state.subscriptionQuery ? ` · “${esc(state.subscriptionQuery)}”` : ""}</span></div>
           ${state.subscriptionQuery ? `<button class="btn btn-secondary btn-sm" type="button" data-action="clear-subscription-search">清除搜索</button>` : ""}
         </div>
         ${resultsHtml}
@@ -1623,9 +1628,16 @@
     return `<div class="subscription-page">${tabsHtml}${content}</div>`;
   }
 
-  async function runSubscriptionDiscover() {
-    state.subscriptionQuery = "";
-    state.subscriptionLoading = true;
+  async function runSubscriptionDiscover(loadMore = false) {
+    if (loadMore && (state.subscriptionLoadingMore || !state.subscriptionHasMore)) return;
+    if (!loadMore) {
+      state.subscriptionQuery = "";
+      state.subscriptionLoading = true;
+      state.subscriptionPage = 1;
+    } else {
+      state.subscriptionLoadingMore = true;
+    }
+    const page = loadMore ? (Number(state.subscriptionPage) || 1) + 1 : 1;
     try {
       const data = await api("/api/subscriptions/discover", {
         method: "POST",
@@ -1635,15 +1647,30 @@
           country: state.subscriptionCountry || "",
           year: state.subscriptionYear || "",
           sort: state.subscriptionSort || "popularity",
+          page,
         },
       });
-      state.subscriptionResults = Array.isArray(data.results) ? data.results : [];
+      const rows = Array.isArray(data.results) ? data.results : [];
+      if (loadMore) {
+        const seen = new Set(state.subscriptionResults.map((item) => `${item.media_type}-${item.tmdb_id}`));
+        state.subscriptionResults = state.subscriptionResults.concat(rows.filter((item) => !seen.has(`${item.media_type}-${item.tmdb_id}`)));
+      } else {
+        state.subscriptionResults = rows;
+      }
+      state.subscriptionPage = Number(data.page) || page;
+      state.subscriptionHasMore = Boolean(data.has_more);
+      state.subscriptionTotalAvailable = Number(data.total_available) || state.subscriptionResults.length;
       state.subscriptionSearched = true;
     } catch (error) {
       if (error.status !== 401) showToast(error.message || "影视筛选失败", "error");
-      state.subscriptionResults = [];
+      if (!loadMore) {
+        state.subscriptionResults = [];
+        state.subscriptionHasMore = false;
+        state.subscriptionTotalAvailable = 0;
+      }
     } finally {
       state.subscriptionLoading = false;
+      state.subscriptionLoadingMore = false;
     }
     render();
   }
@@ -1662,10 +1689,15 @@
       });
       if (state.view !== "subscriptions") return;
       state.subscriptionResults = Array.isArray(discover.results) ? discover.results : [];
+      state.subscriptionPage = Number(discover.page) || 1;
+      state.subscriptionHasMore = Boolean(discover.has_more);
+      state.subscriptionTotalAvailable = Number(discover.total_available) || state.subscriptionResults.length;
       state.subscriptionSearched = true;
     } catch (error) {
       if (error.status === 401) return;
       state.subscriptionResults = [];
+      state.subscriptionHasMore = false;
+      state.subscriptionTotalAvailable = 0;
       if (state.view === "subscriptions") showToast(error.message || "影视发现加载失败", "error");
     } finally {
       state.subscriptionLoading = false;
@@ -2039,6 +2071,8 @@
         body: { query, media_type: mediaType },
       });
       state.subscriptionResults = Array.isArray(data.results) ? data.results : [];
+      state.subscriptionHasMore = false;
+      state.subscriptionTotalAvailable = state.subscriptionResults.length;
       state.subscriptionSearched = true;
       state.subscriptionHeroIndex = 0;
       render();
@@ -6725,6 +6759,9 @@ adult:
       case "clear-subscription-search":
         state.subscriptionQuery = "";
         await runSubscriptionDiscover();
+        break;
+      case "load-more-subscriptions":
+        await runSubscriptionDiscover(true);
         break;
       case "scroll-trending": {
         const row = document.querySelector(".cinema-trend-row");

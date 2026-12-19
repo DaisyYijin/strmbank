@@ -6632,3 +6632,6 @@ html[data-theme="dark"] .subscription-detail-active.status-error .subscription-d
 .subscription-detail-tab.active .subscription-detail-tab-light.done { box-shadow: 0 0 0 3px rgba(34, 197, 94, .2); }
 .subscription-detail-active-head .badge { font-size: 10px; }
 @media (prefers-reduced-motion: reduce) { .subscription-detail-tab-light.loading { animation-duration: 1.8s; } }
+/* subscription discover pagination */
+.subscription-load-more { display: flex; justify-content: center; padding: 6px 0 2px; }
+.subscription-load-more .btn { min-width: 160px; justify-content: center; }
