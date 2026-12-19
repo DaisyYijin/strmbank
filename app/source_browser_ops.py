@@ -1074,30 +1074,123 @@ def re0_browser_checkin(
             }""",
             await_promise=False,
         )
-        find_button = """() => {
-            const visible = (el) => el && el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
-            const byIcon = [...document.querySelectorAll('button:has(path[d^="M11.5 21h-5.5"])')].find(visible);
-            if (byIcon) return byIcon;
-            return [...document.querySelectorAll('button, [role="menuitem"], a')].find(el => visible(el) && /^(每日签到|Daily check-?in)/i.test((el.innerText || '').trim().replace(/\\s+/g, ' '))) || null;
-        }"""
-        clicked = False
-        for attempt in range(3):
-            found = browser.evaluate("() => { const fn = " + find_button + "; const el = fn(); if (!el) return false; el.click(); return true; }", await_promise=False)
-            if found:
-                clicked = True
-                break
-            browser.evaluate(
-                """() => {
-                    const menu = document.querySelector('button[aria-label="打开用户菜单"], button[aria-label="Open user menu"]');
-                    if (menu) menu.click();
-                    const close = [...document.querySelectorAll('button')].find(el => el.getClientRects().length && /^(我知道了|保存并启用推荐|Got it)$/.test((el.innerText || '').trim()));
-                    if (close) close.click();
-                }""",
+        def real_click(rect: Any) -> bool:
+            if not isinstance(rect, dict):
+                return False
+            try:
+                x, y = float(rect.get("x") or 0), float(rect.get("y") or 0)
+            except (TypeError, ValueError):
+                return False
+            if x <= 0 or y <= 0:
+                return False
+            browser.send("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x + 4, "y": y + 3})
+            time.sleep(0.09)
+            browser.send("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y})
+            time.sleep(0.12)
+            browser.send("Input.dispatchMouseEvent", {"type": "mousePressed", "x": x, "y": y, "button": "left", "buttons": 1, "clickCount": 1})
+            time.sleep(0.08)
+            browser.send("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": x, "y": y, "button": "left", "buttons": 0, "clickCount": 1})
+            return True
+
+        def checkin_rect() -> Any:
+            return browser.evaluate(
+                """(() => {
+                    const visible = (el) => el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden' && getComputedStyle(el).display !== 'none';
+                    const clean = (el) => ((el.innerText || el.textContent || '').trim().replace(/\\s+/g, ' '));
+                    const byIcon = [...document.querySelectorAll('button:has(path[d^="M11.5 21h-5.5"])')].find(visible);
+                    const byText = [...document.querySelectorAll('button, [role="menuitem"], [role="button"], a')].find(el => visible(el) && /^(每日签到|Daily check-?in)/i.test(clean(el)));
+                    const el = byIcon || byText;
+                    if (!el) return null;
+                    try { el.scrollIntoView({block: 'center', inline: 'center'}); } catch (e) {}
+                    const r = el.getBoundingClientRect();
+                    return {x: r.left + r.width / 2, y: r.top + r.height / 2, text: clean(el), x1: r.left, y1: r.top, x2: r.right, y2: r.bottom};
+                })()""",
                 await_promise=False,
             )
-            time.sleep(1.0)
+
+        def menu_rect() -> Any:
+            return browser.evaluate(
+                """(() => {
+                    const visible = (el) => el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden' && getComputedStyle(el).display !== 'none';
+                    const desired = ['打开用户菜单', 'Open user menu', '用户菜单', 'User menu'];
+                    const candidates = [...document.querySelectorAll('button, [role="button"]')].filter(visible);
+                    const menu = candidates.find(el => {
+                        const label = (el.getAttribute('aria-label') || el.getAttribute('title') || '').trim();
+                        if (desired.some(x => label.toLowerCase() === x.toLowerCase())) return true;
+                        return /用户菜单|user menu|打开菜单|open menu|account menu/i.test(label);
+                    });
+                    if (!menu) return null;
+                    const r = menu.getBoundingClientRect();
+                    return {x: r.left + r.width / 2, y: r.top + r.height / 2, label: menu.getAttribute('aria-label') || ''};
+                })()""",
+                await_promise=False,
+            )
+
+        def close_dialogs() -> None:
+            browser.evaluate(
+                """(() => {
+                    const visible = (el) => el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+                    const buttons = [...document.querySelectorAll('button')].filter(visible);
+                    const close = buttons.find(el => /^(我知道了(\\s*[（(].*?[)）])?|保存并启用推荐|Got it|Save and enable recommendations)$/i.test((el.innerText || '').trim()));
+                    if (close) close.click();
+                })()""",
+                await_promise=False,
+            )
+
+        clicked = False
+        menu_opened = False
+        target_rect = None
+        deadline_boot = time.time() + 12
+        while time.time() < deadline_boot and target_rect is None:
+            close_dialogs()
+            target_rect = checkin_rect()
+            if target_rect is None:
+                time.sleep(0.35)
+        if target_rect is None:
+            for attempt in range(3):
+                close_dialogs()
+                time.sleep(0.25)
+                target_rect = checkin_rect()
+                if target_rect is not None:
+                    break
+                menu = menu_rect()
+                if menu is None:
+                    menu_deadline = time.time() + 8
+                    while time.time() < menu_deadline and menu is None:
+                        time.sleep(0.4)
+                        menu = menu_rect()
+                if menu is None:
+                    continue
+                if real_click(menu):
+                    menu_opened = True
+                wait_deadline = time.time() + 10
+                while time.time() < wait_deadline and target_rect is None:
+                    time.sleep(0.35)
+                    target_rect = checkin_rect()
+                if target_rect is not None:
+                    break
+        if target_rect is not None:
+            clicked = real_click(target_rect)
         if not clicked:
-            return {"ok": False, "message": "RE0 签到现在：页面上没有找到「每日签到」按钮，页面可能改版"}
+            try:
+                title = str(browser.evaluate("document.title", await_promise=False) or "")
+                labels = browser.evaluate(
+                    """(() => [...document.querySelectorAll('button, [role="menuitem"]')].filter(el => el.getClientRects().length).map(el => ((el.innerText || el.getAttribute('aria-label') || '').trim().replace(/\\s+/g, ' ')).slice(0, 24)).filter(Boolean).slice(0, 18))()""",
+                    await_promise=False,
+                )
+            except Exception:  # noqa: BLE001
+                title, labels = "", []
+            detail = f"；页面：{title}" if title else ""
+            if labels:
+                detail += "；可见按钮：" + " / ".join(str(item) for item in labels)
+            return {
+                "ok": False,
+                "message": "RE0 签到现在：没有找到可点击的「每日签到」按钮（用户菜单"
+                + ("已打开" if menu_opened else "未找到")
+                + "）"
+                + detail,
+            }
+        time.sleep(0.4)
         deadline = time.time() + 60
         while time.time() < deadline:
             try:
