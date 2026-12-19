@@ -2417,7 +2417,19 @@ class AppService:
                 "subscription_provider_settings",
                 json.dumps(config, ensure_ascii=False),
             )
-        return self.get_subscription_settings()
+        result = self.get_subscription_settings()
+        enabled = [
+            provider["name"]
+            for provider in result.get("providers") or []
+            if provider.get("enabled")
+        ]
+        self.add_log(
+            "订阅设置已保存",
+            "success",
+            "subscription",
+            "已启用来源：" + ("、".join(enabled) if enabled else "无"),
+        )
+        return result
 
     def check_subscription_browser(self) -> dict:
         with self.db() as conn:
@@ -2510,6 +2522,23 @@ class AppService:
             return ""
 
     def test_subscription_provider(self, payload: object) -> dict:
+        name = str(payload.get("name") or "未知来源") if isinstance(payload, dict) else "未知来源"
+        self.add_log(f"正在登录资源来源：{name}", "info", "subscription")
+        try:
+            result = self._test_subscription_provider_impl(payload)
+        except Exception as exc:
+            self.add_log(f"{name} 登录失败：{exc}", "error", "subscription", detail=str(exc))
+            raise
+        message = str(result.get("message") or "")
+        if result.get("ok"):
+            self.add_log(f"{name} 登录成功：{message}", "success", "subscription")
+        elif result.get("need_captcha"):
+            self.add_log(f"{name} 等待手动完成验证", "warning", "subscription", detail=message)
+        else:
+            self.add_log(f"{name} 登录失败：{message}", "error", "subscription", detail=message)
+        return result
+
+    def _test_subscription_provider_impl(self, payload: object) -> dict:
         if not isinstance(payload, dict):
             raise ServiceError("来源测试参数格式有误", 400, "invalid_subscription_test")
         name = str(payload.get("name") or "").strip()
@@ -3154,6 +3183,20 @@ class AppService:
         }
 
     def start_guanying_captcha(self, payload: object) -> dict:
+        try:
+            result = self._start_guanying_captcha_impl(payload)
+        except Exception as exc:
+            self.add_log(f"刷新登录验证码失败：{exc}", "error", "subscription", detail=str(exc))
+            raise
+        if result.get("need_captcha"):
+            self.add_log("已刷新登录验证码，等待手动完成验证", "info", "subscription")
+        elif result.get("ok"):
+            self.add_log(f"登录成功：{result.get('message') or '验证通过'}", "success", "subscription")
+        else:
+            self.add_log(f"刷新登录验证码失败：{result.get('message') or '未知原因'}", "warning", "subscription")
+        return result
+
+    def _start_guanying_captcha_impl(self, payload: object) -> dict:
         if not isinstance(payload, dict):
             payload = {}
         existing_id = str(payload.get("captcha_id") or "").strip()
@@ -3219,6 +3262,30 @@ class AppService:
         )
 
     def verify_guanying_captcha(self, payload: object) -> dict:
+        captcha_id = str(payload.get("captcha_id") or "") if isinstance(payload, dict) else ""
+        with self._subscription_captcha_lock:
+            session = self._subscription_captcha_sessions.get(captcha_id)
+        label = (
+            "不太灵影视"
+            if session and session.get("mode") == "mukaku"
+            else "观影"
+        )
+        self.add_log(f"正在验证 {label} 登录验证码", "info", "subscription")
+        try:
+            result = self._verify_guanying_captcha_impl(payload)
+        except Exception as exc:
+            self.add_log(f"{label} 验证码验证失败：{exc}", "error", "subscription", detail=str(exc))
+            raise
+        message = str(result.get("message") or "")
+        if result.get("ok"):
+            self.add_log(f"{label} 登录成功：{message}", "success", "subscription")
+        elif result.get("need_captcha"):
+            self.add_log(f"{label} 验证码未通过：{message}", "warning", "subscription")
+        else:
+            self.add_log(f"{label} 验证码验证失败：{message}", "error", "subscription")
+        return result
+
+    def _verify_guanying_captcha_impl(self, payload: object) -> dict:
         if not isinstance(payload, dict):
             payload = {}
         captcha_id = str(payload.get("captcha_id") or "").strip()
@@ -3587,6 +3654,23 @@ class AppService:
         with ThreadPoolExecutor(max_workers=min(4, max(1, len(names)))) as pool:
             sources = list(pool.map(lookup, names))
         total = sum(len(source["items"]) for source in sources)
+        failed = [source for source in sources if source.get("status") == "error"]
+        if failed:
+            self.add_log(
+                f"影视详情查询部分失败：{query}",
+                "warning",
+                "subscription",
+                "\n".join(
+                    f"{source.get('name') or '未知来源'}：{source.get('message') or '查询失败'}"
+                    for source in failed
+                ),
+            )
+        else:
+            self.add_log(
+                f"影视详情查询完成：{query}，共 {total} 条资源",
+                "info",
+                "subscription",
+            )
         return {
             "subscription": subscription,
             "query": query,

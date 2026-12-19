@@ -6510,3 +6510,6 @@ html[data-theme="dark"] .subscription-checkin-blocked { color: #fca5a5; }
 @media (max-width: 1120px) {
   .subscription-source-grid.has-checkin { grid-template-columns: minmax(0, 1fr); }
 }
+/* login failure reasons: keep error text readable instead of clipping at two lines */
+.toast.error { max-width: min(560px, calc(100vw - 24px)); align-items: flex-start; }
+.toast.error .toast-text { display: block; -webkit-line-clamp: unset; overflow: visible; max-height: 45vh; overflow-y: auto; white-space: pre-wrap; }

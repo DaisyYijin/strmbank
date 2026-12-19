@@ -6145,6 +6145,8 @@ adult:
   const LOG_SOURCE_LABELS = {
     organizer: "媒体整理",
     scraper: "影视刮削",
+    subscription: "订阅设置",
+    checkin: "影视签到",
     generate: "生成任务",
     sync: "媒体同步",
     notifications: "消息通知",
