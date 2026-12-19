@@ -6440,3 +6440,28 @@ body { overflow-x: clip; }
 @media (max-width: 520px) {
   .subscription-captcha-modal .subscription-captcha-actions .btn { flex: 1 1 auto; }
 }
+/* compact verification modal: fixed backdrop and smaller content */
+.modal-backdrop.subscription-captcha-backdrop { padding: 16px; overflow: hidden; align-items: center; justify-content: center; }
+.modal.subscription-captcha-modal { width: min(100%, 430px); max-height: calc(100dvh - 32px); margin: auto; border-radius: 18px; }
+.subscription-captcha-modal .modal-header { padding: 18px 20px 0; gap: 10px; }
+.subscription-captcha-modal .modal-title { margin-top: 2px; font-size: 17px; }
+.subscription-captcha-modal .modal-subtitle { margin-top: 2px; font-size: 11.5px; line-height: 1.45; }
+.subscription-captcha-modal .modal-close { width: 30px; height: 30px; }
+.subscription-captcha-modal .modal-body { padding: 8px 18px 16px; }
+.subscription-captcha-modal .subscription-captcha-box { padding: 11px 12px; gap: 7px; border-radius: 12px; }
+.subscription-captcha-modal .subscription-captcha-head { gap: 3px; }
+.subscription-captcha-modal .subscription-captcha-head strong { font-size: 13px; }
+.subscription-captcha-modal .subscription-captcha-head span { font-size: 12px; line-height: 1.45; }
+.subscription-captcha-modal .subscription-captcha-image { max-width: 220px; max-height: 135px; width: auto; height: auto; object-fit: contain; margin: 3px auto 0; border-radius: 10px; }
+.subscription-captcha-modal .subscription-captcha-input-label { margin-top: 3px; font-size: 12px; }
+.subscription-captcha-modal .subscription-captcha-code { height: 38px; min-height: 38px; margin-top: 3px; padding: 6px 10px; }
+.subscription-captcha-modal .subscription-captcha-actions { margin-top: 8px; gap: 6px; }
+.subscription-captcha-modal .subscription-captcha-actions .btn { min-height: 34px; padding: 6px 10px; font-size: 12px; }
+.subscription-captcha-modal .guanying-captcha-stage { width: min(100%, 300px); margin: 0 auto; }
+@media (max-width: 680px) {
+  .modal-backdrop.subscription-captcha-backdrop { padding: 12px; align-items: center; }
+  .modal.subscription-captcha-modal { margin: auto; border-radius: 18px; width: min(100%, 430px); max-height: calc(100dvh - 24px); }
+  .subscription-captcha-modal .modal-header { padding: 16px 16px 0; }
+  .subscription-captcha-modal .modal-body { padding: 8px 14px 14px; }
+  .subscription-captcha-modal .subscription-captcha-actions .btn { flex: 1 1 auto; }
+}

@@ -553,7 +553,7 @@
     renderModal();
     if (state.lastFocus && document.contains(state.lastFocus)) {
       try {
-        state.lastFocus.focus();
+        state.lastFocus.focus({ preventScroll: true });
       } catch (error) {
         /* ignore */
       }
@@ -567,12 +567,12 @@
     if (state.subscriptionCaptcha) {
       const captchaHtml = subscriptionCaptchaHtml(state.subscriptionCaptcha);
       if (captchaHtml) {
-        root.innerHTML = captchaHtml;
+        root.innerHTML = `<div class="modal-backdrop subscription-captcha-backdrop">${captchaHtml}</div>`;
         document.body.classList.add("modal-open");
         const captchaInput = root.querySelector("[data-autofocus]");
         if (captchaInput) {
           window.requestAnimationFrame(() => {
-            if (document.contains(captchaInput)) captchaInput.focus();
+            if (document.contains(captchaInput)) captchaInput.focus({ preventScroll: true });
           });
         }
         return;
@@ -603,7 +603,7 @@
       root.querySelector(".modal button");
     if (target) {
       window.requestAnimationFrame(() => {
-        if (document.contains(target)) target.focus();
+        if (document.contains(target)) target.focus({ preventScroll: true });
       });
     }
   }
