@@ -117,6 +117,37 @@ class TransferBackendTests(unittest.TestCase):
             running = transfer.poll_cloud_task("cookie", "task-1", "")
         self.assertEqual(running["status"], "running")
 
+    def test_web_lixian_history_poll_recognizes_completed_magnet(self) -> None:
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self, size=-1):
+                return json.dumps(
+                    {
+                        "state": True,
+                        "tasks": [
+                            {
+                                "info_hash": "ABC",
+                                "status": "2",
+                                "percentDone": "100%",
+                                "name": "示例磁力任务",
+                            }
+                        ],
+                    }
+                ).encode("utf-8")
+
+        class Opener:
+            def open(self, request, timeout=15):
+                return Response()
+
+        with patch.object(transfer.urllib.request, "build_opener", return_value=Opener()):
+            result = transfer._poll_web_lixian("UID=demo; CID=demo", "task-1", "ABC")
+        self.assertEqual(result["status"], "completed")
+
 
 class TransferServiceTests(unittest.TestCase):
     def setUp(self) -> None:

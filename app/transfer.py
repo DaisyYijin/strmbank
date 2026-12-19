@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import posixpath
 import re
+import json
 import urllib.parse
+import urllib.request
 from typing import Any
 
 from . import cloud
@@ -235,7 +237,7 @@ def create_cloud_task(
 
 
 def _task_matches(item: dict, task_id: str, info_hash: str) -> bool:
-    for key in ("task_id", "info_hash", "hash", "id", "url"):
+    for key in ("task_id", "info_hash", "infoHash", "hash", "id", "url"):
         value = str(item.get(key) or "").lower()
         if not value:
             continue
@@ -246,11 +248,76 @@ def _task_matches(item: dict, task_id: str, info_hash: str) -> bool:
     return False
 
 
+def _extract_lixian_tasks(payload: object) -> list[dict]:
+    if isinstance(payload, list):
+        return [item for item in payload if isinstance(item, dict)]
+    if not isinstance(payload, dict):
+        return []
+    for key in ("data", "info"):
+        value = payload.get(key)
+        if isinstance(value, list):
+            return [item for item in value if isinstance(item, dict)]
+        if isinstance(value, dict):
+            for nested in ("tasks", "list", "info"):
+                if isinstance(value.get(nested), list):
+                    return [item for item in value[nested] if isinstance(item, dict)]
+    for key in ("tasks", "list", "info"):
+        if isinstance(payload.get(key), list):
+            return [item for item in payload[key] if isinstance(item, dict)]
+    return []
+
+
+def _poll_web_lixian(cookies: str, task_id: str, info_hash: str) -> dict | None:
+    """Poll 115's plain web offline task history, matching the reference project."""
+    if not str(cookies or "").strip():
+        return None
+    try:
+        body = urllib.parse.urlencode({"page": 1}).encode("utf-8")
+        request = urllib.request.Request(
+            "https://115.com/web/lixian/?ac=task_lists",
+            data=body,
+            headers={
+                "User-Agent": "Mozilla/5.0 115Browser/27.0.5.7",
+                "Referer": "https://115.com/",
+                "Cookie": str(cookies),
+                "Content-Type": "application/x-www-form-urlencoded",
+            },
+            method="POST",
+        )
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(request, timeout=15) as response:
+            raw = response.read(4 * 1024 * 1024)
+        payload = json.loads(raw.decode("utf-8", errors="replace"))
+        if isinstance(payload, dict) and payload.get("state") is False:
+            return None
+        tasks = _extract_lixian_tasks(payload)
+        matched = next((item for item in tasks if _task_matches(item, task_id, info_hash)), None)
+        if not matched:
+            return None
+        raw_status = str(matched.get("status") if matched.get("status") is not None else matched.get("state") or "").strip().lower()
+        try:
+            percent = float(str(matched.get("percentDone") if matched.get("percentDone") is not None else matched.get("percent") or 0).strip().rstrip("%"))
+        except (TypeError, ValueError):
+            percent = 0.0
+        if percent > 1:
+            percent /= 100.0
+        if raw_status in {"2", "completed", "complete", "done", "finished", "完成", "已完成"} or "完成" in raw_status:
+            return {"status": "completed", "message": "115 离线下载已完成", "item": matched}
+        if raw_status in {"-1", "failed", "fail", "error", "失败"} or any(word in raw_status for word in ("失败", "failed", "error")):
+            return {"status": "failed", "message": str(matched.get("message") or matched.get("error") or "115 离线下载失败"), "item": matched}
+        return {"status": "running", "message": f"115 离线下载进行中（{percent * 100:.1f}%）", "item": matched}
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def poll_cloud_task(
     cookies: str,
     task_id: str,
     info_hash: str = "",
 ) -> dict:
+    lixian = _poll_web_lixian(cookies, task_id, info_hash) if "=" in str(cookies or "") else None
+    if lixian is not None:
+        return lixian
     client = cloud._new_p115_client(cookies)
     try:
         response = client.clouddownload_task_list(
