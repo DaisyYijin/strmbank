@@ -6428,3 +6428,15 @@ body { overflow-x: clip; }
   .input-wrap input, input, select, textarea { font-size: 16px; }
   .nav-item { min-height: 50px; }
 }
+/* subscription login manual verification popup */
+.subscription-captcha-modal .modal-body { padding-top: 12px; }
+.subscription-captcha-modal .subscription-captcha-box { margin: 0; box-shadow: none; }
+.subscription-captcha-modal .subscription-captcha-head { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.subscription-captcha-modal .subscription-captcha-image { display: block; width: 100%; max-width: 360px; height: auto; margin: 6px auto 2px; border-radius: 12px; border: 1px solid var(--line); background: #fff; }
+.subscription-captcha-input-label { display: block; margin-top: 8px; color: var(--text); font-size: 12.5px; font-weight: 600; }
+.subscription-captcha-code { width: 100%; margin-top: 6px; text-align: center; letter-spacing: .12em; font-size: 16px; }
+.subscription-captcha-modal .subscription-captcha-actions { flex-wrap: wrap; margin-top: 12px; }
+.subscription-captcha-modal .subscription-captcha-actions .btn { flex: 0 0 auto; }
+@media (max-width: 520px) {
+  .subscription-captcha-modal .subscription-captcha-actions .btn { flex: 1 1 auto; }
+}

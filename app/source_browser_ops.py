@@ -307,6 +307,101 @@ def _mukaku_scan_resources(node: Any, depth: int = 0, out: list | None = None, s
     return out
 
 
+def _mukaku_api_call(
+    browser: CDPBrowser,
+    origin: str,
+    method: str,
+    path: str,
+    params: dict | None,
+    body: Any,
+    token: str,
+) -> Any:
+    query = dict(params or {})
+    query.setdefault("app_id", MUKAKU_APP_ID)
+    query.setdefault("identity", MUKAKU_IDENTITY)
+    full = origin + "/prod/api/v1/" + path.lstrip("/") + "?" + urllib.parse.urlencode(query)
+    body_text = json.dumps(body, ensure_ascii=False) if body is not None else None
+    result = _mukaku_fetch(browser, origin, method, full, body_text, token)
+    return _mukaku_envelope(result)
+
+
+def mukaku_browser_get_captcha(
+    base_url: str,
+    browser_config: dict,
+    storage_state: dict | None = None,
+) -> dict:
+    """Open Mukaku through CloakBrowser/WAF and fetch its login image captcha."""
+    base = str(base_url or "https://web5.mukaku.com").rstrip("/")
+    browser = None
+    try:
+        browser = _browser(base, browser_config, storage_state)
+        origin = _origin(browser, base)
+        _mukaku_pass_waf(browser)
+        data = _mukaku_api_call(browser, origin, "GET", "getCaptcha", None, None, "") or {}
+        key = str(data.get("key") or "")
+        image = str(data.get("img") or "")
+        if not key or not image:
+            return {"ok": False, "message": "不太灵验证码响应缺少图片或会话标识"}
+        if not image.startswith("data:image/"):
+            image = "data:image/png;base64," + image
+        return {
+            "ok": True,
+            "key": key,
+            "image": image,
+            "storage_state": browser.storage_snapshot(base),
+        }
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "message": f"获取不太灵图形验证码失败：{exc}"}
+    finally:
+        if browser is not None:
+            browser.close()
+
+
+def mukaku_browser_login(
+    base_url: str,
+    username: str,
+    password: str,
+    code: str,
+    key: str,
+    browser_config: dict,
+    storage_state: dict | None = None,
+) -> dict:
+    """Submit Mukaku username/password/captcha inside the browser origin and return access token."""
+    base = str(base_url or "https://web5.mukaku.com").rstrip("/")
+    browser = None
+    try:
+        if not username or not password:
+            return {"ok": False, "message": "请填写不太灵影视账号和密码"}
+        if not code or not key:
+            return {"ok": False, "message": "请填写图形验证码"}
+        browser = _browser(base, browser_config, storage_state)
+        origin = _origin(browser, base)
+        _mukaku_pass_waf(browser)
+        data = _mukaku_api_call(
+            browser,
+            origin,
+            "POST",
+            "login",
+            None,
+            {"username": username, "password": password, "code": code, "key": key},
+            "",
+        ) or {}
+        token = str(data.get("access_token") or "")
+        if not token:
+            return {"ok": False, "message": "不太灵登录响应没有包含 access_token"}
+        return {
+            "ok": True,
+            "token": token,
+            "message": "不太灵影视账号登录通过",
+            "storage_state": browser.storage_snapshot(base),
+        }
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "message": f"不太灵账号登录失败：{exc}"}
+    finally:
+        if browser is not None:
+            browser.close()
+
+
 def mukaku_browser_lookup(
     base_url: str,
     query: str,

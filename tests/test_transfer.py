@@ -274,7 +274,7 @@ class TransferServiceTests(unittest.TestCase):
         )
         self.assertEqual(
             list(fields_by_name["不太灵影视"]),
-            ["base_url", "token", "username", "password"],
+            ["base_url", "username", "password"],
         )
         self.assertEqual(
             fields_by_name["不太灵影视"]["base_url"]["value"],
@@ -327,7 +327,7 @@ class TransferServiceTests(unittest.TestCase):
         self.assertEqual(re0_fields["username"]["value"], "re0-user")
         self.assertTrue(re0["providers"][2]["browser_mode"])
         self.assertTrue(re0["providers"][3]["browser_mode"])
-        self.assertFalse(re0["providers"][0]["browser_mode"])
+        self.assertTrue(updated["providers"][0]["browser_mode"])
         browser = self.service.update_subscription_settings(
             {
                 "providers": {},
@@ -421,6 +421,61 @@ class TransferServiceTests(unittest.TestCase):
             )
         self.assertTrue(verified["ok"])
         self.assertEqual(browser_login.call_args.args[0], "https://re0.example.com")
+
+    def test_mukaku_login_uses_password_and_popup_captcha(self) -> None:
+        self.service.update_subscription_settings(
+            {"providers": {}, "browser": {"executable_path": "/opt/chrome"}}
+        )
+        with patch(
+            "app.service.mukaku_browser_get_captcha",
+            return_value={
+                "ok": True,
+                "key": "captcha-key",
+                "image": "data:image/png;base64,aGVsbG8=",
+                "storage_state": {"cookies": [{"name": "waf", "value": "ok"}]},
+            },
+        ) as get_captcha:
+            started = self.service.test_subscription_provider(
+                {
+                    "name": "不太灵影视",
+                    "fields": {
+                        "base_url": "https://mukaku.example.com",
+                        "username": "user",
+                        "password": "secret",
+                    },
+                }
+            )
+        self.assertFalse(started["ok"])
+        self.assertTrue(started["need_captcha"])
+        self.assertEqual(started["captcha"]["type"], "image")
+        self.assertTrue(started["captcha"]["image"].startswith("data:image/"))
+        get_captcha.assert_called_once()
+        captcha_id = started["captcha"]["id"]
+        with patch(
+            "app.service.mukaku_browser_login",
+            return_value={"ok": True, "token": "tok-123", "message": "登录通过"},
+        ) as submit_login:
+            verified = self.service.verify_guanying_captcha(
+                {"captcha_id": captcha_id, "code": "abcd"}
+            )
+        self.assertTrue(verified["ok"])
+        submit_login.assert_called_once()
+        self.assertEqual(submit_login.call_args.args[:5], (
+            "https://mukaku.example.com", "user", "secret", "abcd", "captcha-key"
+        ))
+        with patch(
+            "app.service.mukaku_browser_lookup",
+            return_value={"ok": True, "found": False, "message": "没有匹配", "items": []},
+        ) as lookup:
+            self.service._mukaku_provider_search(
+                {
+                    "base_url": "https://mukaku.example.com",
+                    "username": "user",
+                    "password": "secret",
+                },
+                "测试",
+            )
+        self.assertEqual(lookup.call_args.args[6], "tok-123")
 
     def test_guanying_captcha_flow(self) -> None:
         self.service.update_subscription_settings(

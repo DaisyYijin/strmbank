@@ -67,6 +67,8 @@ from .subscription_sources import (
 from .source_browser_ops import (
     dian_browser_operation,
     guanying_browser_lookup,
+    mukaku_browser_get_captcha,
+    mukaku_browser_login,
     mukaku_browser_lookup,
     re0_browser_operation,
 )
@@ -2161,7 +2163,7 @@ class AppService:
         return {
             "观影": {
                 "description": "观影站内账号登录；站点更换域名后更新站点地址并重新登录。",
-                "browser_mode": False,
+                "browser_mode": True,
                 "fields": [
                     {"key": "base_url", "label": "站点地址", "type": "url", "default": "", "placeholder": "观影站点地址", "help": "观影经常更换域名，搜索失败时到站点首页查看最新地址。"},
                     {"key": "username", "label": "账号 / 邮箱", "type": "text", "default": "", "placeholder": "用户名 / 邮箱", "help": "观影站内账号，搜索和详情需要登录态。"},
@@ -2169,13 +2171,12 @@ class AppService:
                 ],
             },
             "不太灵影视": {
-                "description": "不太灵影视（bt0 系）镜像站点；资源通常需要 VIP 访问令牌。",
-                "browser_mode": False,
+                "description": "不太灵影视使用站内账号和密码登录；登录时由浏览器通过安全验证，图形验证码会弹窗由用户输入。",
+                "browser_mode": True,
                 "fields": [
                     {"key": "base_url", "label": "站点地址", "type": "url", "default": "https://web5.mukaku.com", "placeholder": "https://web5.mukaku.com", "help": "默认地址 web5.mukaku.com；域名失效时可换成 web1-web4 等镜像地址。"},
-                    {"key": "token", "label": "访问令牌 / VIP Token", "type": "password", "secret": True, "default": "", "placeholder": "粘贴浏览器 localStorage 里的 token", "help": "资源仅 VIP 可见；可粘贴浏览器 Local Storage 中的 token，或填写账号密码后续登录使用。"},
-                    {"key": "username", "label": "账号 / 邮箱", "type": "text", "default": "", "placeholder": "用户名 / 邮箱", "help": "可选，配合密码用于获取登录令牌。"},
-                    {"key": "password", "label": "密码", "type": "password", "secret": True, "default": "", "placeholder": "密码", "help": "可选，配合账号用于获取登录令牌。"},
+                    {"key": "username", "label": "账号 / 邮箱", "type": "text", "default": "", "placeholder": "用户名 / 邮箱", "help": "填写不太灵影视站内账号，资源列表需要登录后使用。"},
+                    {"key": "password", "label": "密码", "type": "password", "secret": True, "default": "", "placeholder": "密码", "help": "站内登录密码；登录成功后自动保存访问令牌，无需手动填写。"},
                 ],
             },
             "RE0": {
@@ -2279,6 +2280,11 @@ class AppService:
                     current[key] = bool(value)
                 else:
                     current[key] = str(value).strip()
+            if name == "不太灵影视":
+                # The access token is obtained by account login; it is not a user-facing field.
+                for internal_key in ("token", "token_at"):
+                    if item.get(internal_key):
+                        current[internal_key] = str(item.get(internal_key))
         return config
 
     def get_subscription_settings(self) -> dict:
@@ -2559,21 +2565,15 @@ class AppService:
                 return {"ok": True, "message": "PanSou 搜索接口可正常调用"}
             return {"ok": False, "message": result.get("message") or "PanSou 接口测试失败"}
         if name == "不太灵影视":
-            token = str(current.get("token") or "").strip()
             username = str(current.get("username") or "").strip()
             password = str(current.get("password") or "").strip()
-            if not token and not (username and password):
-                return {"ok": False, "message": "请填写不太灵影视的访问令牌或账号密码"}
-            if not token:
-                return {"ok": False, "message": "不太灵影视账号登录需要图形验证码，请粘贴浏览器登录后的 VIP Token"}
-            result = (
-                self._mukaku_provider_search(current, "测试")
-                if self._guanying_browser_config()
-                else search_source("不太灵影视", current, "测试")
+            if not username or not password:
+                return {"ok": False, "message": "请填写不太灵影视账号和密码"}
+            return self._start_mukaku_login(
+                str(current.get("base_url") or "https://web5.mukaku.com"),
+                username,
+                password,
             )
-            if result["status"] in {"ok", "empty"}:
-                return {"ok": True, "message": "不太灵影视浏览器通道和访问令牌验证通过"}
-            return {"ok": False, "message": result.get("message") or "不太灵影视令牌验证未通过"}
         if name in {"RE0", "颠影"}:
             check_browser = self._guanying_browser_config()
             if not check_browser:
@@ -2842,8 +2842,15 @@ class AppService:
         if not browser_config:
             return search_source("不太灵影视", provider, query, browser_ready=False)
         token = str(provider.get("token") or "").strip()
-        if not token and provider.get("username") and provider.get("password"):
-            token = str(provider.get("token") or "")
+        if not token:
+            try:
+                with self.db() as conn:
+                    stored = self._load_subscription_settings(
+                        _meta(conn).get("subscription_provider_settings", "")
+                    )
+                token = str((stored["providers"].get("不太灵影视") or {}).get("token") or "").strip()
+            except Exception:  # noqa: BLE001
+                token = ""
         result = mukaku_browser_lookup(
             str(provider.get("base_url") or "https://web5.mukaku.com"),
             query,
@@ -2909,6 +2916,68 @@ class AppService:
             "message": str(result.get("message") or "请完成观影验证码"),
         }
 
+    def _save_mukaku_token(self, base: str, username: str, token: str) -> None:
+        if not token:
+            return
+        with self.db() as conn:
+            config = self._load_subscription_settings(
+                _meta(conn).get("subscription_provider_settings", "")
+            )
+            provider = config["providers"]["不太灵影视"]
+            provider["base_url"] = str(base or provider.get("base_url") or "https://web5.mukaku.com").rstrip("/")
+            provider["username"] = str(username or "")
+            provider["token"] = str(token)
+            provider["token_at"] = utc_now()
+            _set_meta(
+                conn,
+                "subscription_provider_settings",
+                json.dumps(config, ensure_ascii=False),
+            )
+
+    def _start_mukaku_login(
+        self,
+        base: str,
+        username: str,
+        password: str,
+        *,
+        storage_state: dict | None = None,
+    ) -> dict:
+        if not username or not password:
+            return {"ok": False, "message": "请填写不太灵影视账号和密码"}
+        browser_config = self._guanying_browser_config()
+        if not browser_config:
+            return {"ok": False, "message": "不太灵影视登录需要浏览器，请先下载内置浏览器或填写浏览器程序路径"}
+        result = mukaku_browser_get_captcha(base, browser_config, storage_state)
+        if not result.get("ok"):
+            return {"ok": False, "need_captcha": False, "message": str(result.get("message") or "获取不太灵图形验证码失败")}
+        captcha_id = secrets.token_urlsafe(18)
+        now = time.time()
+        with self._subscription_captcha_lock:
+            for key in list(self._subscription_captcha_sessions):
+                if now - self._subscription_captcha_sessions[key].get("created_at", 0) > 600:
+                    self._subscription_captcha_sessions.pop(key, None)
+            self._subscription_captcha_sessions[captcha_id] = {
+                "mode": "mukaku",
+                "base": str(base or "https://web5.mukaku.com").rstrip("/"),
+                "username": username,
+                "password": password,
+                "captcha_key": result.get("key") or "",
+                "storage_state": result.get("storage_state") or {},
+                "created_at": now,
+            }
+        return {
+            "ok": False,
+            "need_captcha": True,
+            "message": "不太灵影视登录需要图形验证码，请输入验证码完成登录",
+            "captcha": {
+                "id": captcha_id,
+                "type": "image",
+                "image": result.get("image") or "",
+                "title": "不太灵影视登录验证",
+                "message": "请输入下方图形验证码",
+            },
+        }
+
     def _create_guanying_captcha(
         self,
         base: str,
@@ -2949,6 +3018,15 @@ class AppService:
     def start_guanying_captcha(self, payload: object) -> dict:
         if not isinstance(payload, dict):
             payload = {}
+        existing_id = str(payload.get("captcha_id") or "").strip()
+        with self._subscription_captcha_lock:
+            existing = self._subscription_captcha_sessions.get(existing_id)
+        if existing and existing.get("mode") == "mukaku":
+            with self._subscription_captcha_lock:
+                self._subscription_captcha_sessions.pop(existing_id, None)
+            return self._start_mukaku_login(
+                existing["base"], existing["username"], existing["password"]
+            )
         incoming = payload.get("fields") if isinstance(payload.get("fields"), dict) else {}
         with self.db() as conn:
             config = self._load_subscription_settings(
@@ -2962,7 +3040,6 @@ class AppService:
         base = self._subscription_test_url(str(current.get("base_url") or ""))
         if not base:
             return {"ok": False, "need_captcha": False, "message": "请先填写观影站点地址"}
-        existing_id = str(payload.get("captcha_id") or "").strip()
         with self._subscription_captcha_lock:
             existing = self._subscription_captcha_sessions.get(existing_id)
         if existing and existing.get("base") == base:
@@ -2998,13 +3075,39 @@ class AppService:
         if not isinstance(payload, dict):
             payload = {}
         captcha_id = str(payload.get("captcha_id") or "").strip()
-        points = payload.get("points")
-        if not isinstance(points, list) or not points:
-            return {"ok": False, "need_captcha": True, "message": "请先点击验证码文字"}
         with self._subscription_captcha_lock:
             session = self._subscription_captcha_sessions.get(captcha_id)
         if not session or time.time() - session.get("created_at", 0) > 600:
             return {"ok": False, "need_captcha": False, "message": "验证码已过期，请重新点击测试连接获取验证码"}
+        if session.get("mode") == "mukaku":
+            code = str(payload.get("code") or payload.get("captcha_text") or "").strip()
+            if not code:
+                return {"ok": False, "need_captcha": True, "message": "请输入图形验证码"}
+            browser_config = self._guanying_browser_config()
+            with self._subscription_captcha_lock:
+                self._subscription_captcha_sessions.pop(captcha_id, None)
+            if not browser_config:
+                return {"ok": False, "need_captcha": False, "message": "浏览器登录组件未就绪，请先下载内置浏览器"}
+            result = mukaku_browser_login(
+                session["base"],
+                session["username"],
+                session["password"],
+                code,
+                session.get("captcha_key") or "",
+                browser_config,
+                session.get("storage_state") or {},
+            )
+            if result.get("ok"):
+                self._save_mukaku_token(session["base"], session["username"], str(result.get("token") or ""))
+                return {"ok": True, "message": str(result.get("message") or "不太灵影视账号登录通过")}
+            fresh = self._start_mukaku_login(session["base"], session["username"], session["password"])
+            fresh["message"] = str(result.get("message") or "图形验证码校验未通过")
+            if fresh.get("need_captcha"):
+                fresh["captcha"]["message"] = fresh["message"]
+            return fresh
+        points = payload.get("points")
+        if not isinstance(points, list) or not points:
+            return {"ok": False, "need_captcha": True, "message": "请先点击验证码文字"}
         if session.get("mode") == "browser":
             browser_config = self._guanying_browser_config()
             if not browser_config:

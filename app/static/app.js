@@ -564,6 +564,20 @@
   function renderModal() {
     const root = document.getElementById("modal-root");
     if (!root) return;
+    if (state.subscriptionCaptcha) {
+      const captchaHtml = subscriptionCaptchaHtml(state.subscriptionCaptcha);
+      if (captchaHtml) {
+        root.innerHTML = captchaHtml;
+        document.body.classList.add("modal-open");
+        const captchaInput = root.querySelector("[data-autofocus]");
+        if (captchaInput) {
+          window.requestAnimationFrame(() => {
+            if (document.contains(captchaInput)) captchaInput.focus();
+          });
+        }
+        return;
+      }
+    }
     if (!state.modal) {
       root.innerHTML = "";
       document.body.classList.remove("modal-open");
@@ -1109,31 +1123,60 @@
   }
 
   function subscriptionCaptchaHtml(captcha) {
-    if (!captcha || !captcha.image) return "";
+    if (!captcha) return "";
+    const title = captcha.title || "安全验证";
+    const isImage = captcha.type === "image" || (!captcha.points && captcha.image && !captcha.text_images);
+    if (isImage) {
+      return `<div class="modal modal-md subscription-captcha-modal" role="dialog" aria-modal="true" aria-labelledby="modal-captcha-title">
+        ${modalHeader("SECURITY CHECK", title, "请手动完成图形验证")}
+        <div class="modal-body">
+          <section class="subscription-captcha-box">
+            <div class="subscription-captcha-head">
+              <strong>${esc(title)}</strong>
+              <span>${esc(captcha.message || "请输入图片中的图形验证码")}</span>
+            </div>
+            <img class="subscription-captcha-image" src="${esc(captcha.image)}" alt="${esc(title)}" draggable="false">
+            <label class="subscription-captcha-input-label" for="mukaku-captcha-code">图形验证码</label>
+            <input id="mukaku-captcha-code" class="subscription-captcha-code" type="text" inputmode="text" autocomplete="off" spellcheck="false" placeholder="输入图片中的验证码" data-autofocus>
+            <div class="subscription-captcha-actions">
+              <button class="btn btn-ghost btn-sm" type="button" data-action="close-subscription-captcha">稍后再说</button>
+              <button class="btn btn-secondary btn-sm" type="button" data-action="guanying-captcha-refresh">换一张</button>
+              <button class="btn btn-primary btn-sm" type="button" data-action="guanying-captcha-verify">${icon("check", 14)}验证并登录</button>
+            </div>
+          </section>
+        </div>
+      </div>`;
+    }
     const points = Array.isArray(captcha.points) ? captcha.points : [];
     const textImages = Array.isArray(captcha.text_images) ? captcha.text_images : [];
     const needed = Number(captcha.count) || String(captcha.text || "").length || textImages.length;
     const promptHtml = textImages.length
       ? `<span class="subscription-captcha-prompt">${textImages.map((src) => `<img src="${esc(src)}" alt="">`).join("")}</span>`
       : `<b>${esc(captcha.text || "")}</b>`;
-    return `<section class="subscription-captcha-box">
-      <div class="subscription-captcha-head">
-        <strong>观影验证码</strong>
-        <span>请按顺序点击图片中对应的文字：${promptHtml}</span>
-        <small>已点击 ${points.length}/${needed}</small>
+    return `<div class="modal modal-lg subscription-captcha-modal" role="dialog" aria-modal="true" aria-labelledby="modal-captcha-title">
+      ${modalHeader("SECURITY CHECK", title, "请按顺序手动点击验证码文字")}
+      <div class="modal-body">
+        <section class="subscription-captcha-box">
+          <div class="subscription-captcha-head">
+            <strong>${esc(title)}</strong>
+            <span>请按顺序点击图片中对应的文字：${promptHtml}</span>
+            <small>已点击 ${points.length}/${needed}</small>
+          </div>
+          <div class="guanying-captcha-stage">
+            <img class="guanying-captcha-image" src="${esc(captcha.image)}" alt="验证码" draggable="false">
+            <svg class="guanying-captcha-overlay" viewBox="0 0 350 200" preserveAspectRatio="none" role="img" aria-label="点击验证码中的对应文字">
+              <g class="guanying-captcha-markers">${subscriptionCaptchaDotsSvg(points)}</g>
+            </svg>
+          </div>
+          ${captcha.message ? `<p class="subscription-captcha-message">${esc(captcha.message)}</p>` : ""}
+          <div class="subscription-captcha-actions">
+            <button class="btn btn-ghost btn-sm" type="button" data-action="close-subscription-captcha">稍后再说</button>
+            <button class="btn btn-secondary btn-sm" type="button" data-action="guanying-captcha-refresh">换一张</button>
+            <button class="btn btn-primary btn-sm" type="button" data-action="guanying-captcha-verify" ${points.length < needed || needed === 0 ? "disabled" : ""}>${icon("check", 14)}验证并登录</button>
+          </div>
+        </section>
       </div>
-      <div class="guanying-captcha-stage">
-        <img class="guanying-captcha-image" src="${esc(captcha.image)}" alt="观影验证码" draggable="false">
-        <svg class="guanying-captcha-overlay" viewBox="0 0 350 200" preserveAspectRatio="none" role="img" aria-label="点击验证码中的对应文字">
-          <g class="guanying-captcha-markers">${subscriptionCaptchaDotsSvg(points)}</g>
-        </svg>
-      </div>
-      ${captcha.message ? `<p class="subscription-captcha-message">${esc(captcha.message)}</p>` : ""}
-      <div class="subscription-captcha-actions">
-        <button class="btn btn-secondary btn-sm" type="button" data-action="guanying-captcha-refresh">换一张</button>
-        <button class="btn btn-primary btn-sm" type="button" data-action="guanying-captcha-verify" ${points.length < needed || needed === 0 ? "disabled" : ""}>验证并登录</button>
-      </div>
-    </section>`;
+    </div>`;
   }
 
   function subscriptionSettingsViewHtml() {
@@ -1252,11 +1295,10 @@
               <div class="subscription-provider-fields">${fieldsHtml}</div>
             ${selected.browser_mode ? subscriptionBrowserFieldsHtml(browser, browserStatus) : ""}
             </section>` : `<div class="subscription-source-empty">暂无可配置的资源来源</div>`}
-            ${state.subscriptionCaptcha ? subscriptionCaptchaHtml(state.subscriptionCaptcha) : ""}
             <div class="form-error" id="subscription-settings-error" role="alert" hidden></div>
             <div class="subscription-source-test-result" id="subscription-source-test-result" role="status" hidden></div>
             <div class="form-actions">
-              <button class="btn btn-secondary" type="button" data-action="test-subscription-source">${icon("pulse", 16)}测试连接</button>
+              <button class="btn btn-secondary" type="button" data-action="test-subscription-source">${icon("user", 16)}登录</button>
               <button class="btn btn-primary" type="submit">${icon("save", 16)}保存当前来源设置</button>
             </div>
           </div>
@@ -1516,16 +1558,16 @@
     });
     const resultEl = document.getElementById("subscription-source-test-result");
     if (resultEl) {
-      resultEl.textContent = `正在测试 ${subscriptionSourceLabel(name)} 连接…`;
+      resultEl.textContent = `正在登录 ${subscriptionSourceLabel(name)}…`;
       resultEl.className = "subscription-source-test-result info";
       resultEl.hidden = false;
     }
-    if (button) setButtonBusy(button, true, "测试中…");
+    if (button) setButtonBusy(button, true, "登录中…");
     try {
       const data = await api("/api/subscriptions/providers/test", {
         method: "POST",
         body: { name, fields, browser },
-        timeoutMs: 25000,
+        timeoutMs: 45000,
       });
       if (data.need_captcha && data.captcha) {
         state.subscriptionCaptcha = { ...data.captcha, points: [], message: data.message || "" };
@@ -1535,19 +1577,19 @@
       }
       if (!data.need_captcha) state.subscriptionCaptcha = null;
       if (resultEl) {
-        resultEl.textContent = data.message || (data.ok ? "连接正常" : "连接失败");
+        resultEl.textContent = data.message || (data.ok ? "登录成功" : "登录失败");
         resultEl.className = `subscription-source-test-result ${data.ok ? "success" : "error"}`;
         resultEl.hidden = false;
       }
-      showToast(data.message || (data.ok ? "连接正常" : "连接失败"), data.ok ? "success" : "error");
+      showToast(data.message || (data.ok ? "登录成功" : "登录失败"), data.ok ? "success" : "error");
     } catch (error) {
       if (error.status !== 401) {
         if (resultEl) {
-          resultEl.textContent = error.message || "测试失败";
+          resultEl.textContent = error.message || "登录失败";
           resultEl.className = "subscription-source-test-result error";
           resultEl.hidden = false;
         }
-        showToast(error.message || "测试失败", "error");
+        showToast(error.message || "登录失败", "error");
       }
     } finally {
       if (button && document.body.contains(button)) setButtonBusy(button, false);
@@ -1615,8 +1657,12 @@
     try {
       const data = await api("/api/subscriptions/guanying/captcha/verify", {
         method: "POST",
-        body: { captcha_id: captcha.id, points: captcha.points || [] },
-        timeoutMs: 12000,
+        body: {
+          captcha_id: captcha.id,
+          points: captcha.points || [],
+          code: document.getElementById("mukaku-captcha-code")?.value.trim() || "",
+        },
+        timeoutMs: 45000,
       });
       if (data.ok) {
         state.subscriptionCaptcha = null;
@@ -1625,12 +1671,14 @@
         return;
       }
       if (data.need_captcha) {
-        state.subscriptionCaptcha = { ...captcha, points: [], message: data.message || "验证码校验未通过" };
+        state.subscriptionCaptcha = data.captcha
+          ? { ...data.captcha, points: [], message: data.message || "验证码校验未通过" }
+          : { ...captcha, points: [], message: data.message || "验证码校验未通过" };
       } else {
         state.subscriptionCaptcha = null;
       }
+      renderModal();
       showToast(data.message || "验证码校验未通过", "error");
-      render();
     } catch (error) {
       if (error.status !== 401) showToast(error.message || "验证码校验失败", "error");
       if (button && document.body.contains(button)) setButtonBusy(button, false);
@@ -1645,11 +1693,11 @@
       const data = await api("/api/subscriptions/guanying/captcha", {
         method: "POST",
         body: { captcha_id: captcha.id || "" },
-        timeoutMs: 25000,
+        timeoutMs: 45000,
       });
       if (data.need_captcha && data.captcha) {
         state.subscriptionCaptcha = { ...data.captcha, points: [], message: data.message || "" };
-        render();
+        renderModal();
       } else if (data.ok) {
         state.subscriptionCaptcha = null;
         showToast(data.message || "观影账号登录通过", "success");
@@ -1657,7 +1705,7 @@
       } else {
         state.subscriptionCaptcha = null;
         showToast(data.message || "获取验证码失败", "error");
-        render();
+        renderModal();
       }
     } catch (error) {
       if (error.status !== 401) showToast(error.message || "获取验证码失败", "error");
@@ -6300,7 +6348,9 @@ adult:
         render();
         break;
       case "close-modal":
+        state.subscriptionCaptcha = null;
         closeModal();
+        renderModal();
         break;
       case "logout":
         await handleLogout(actionEl);
@@ -6362,6 +6412,10 @@ adult:
         break;
       case "test-subscription-source":
         await testSubscriptionSource(actionEl);
+        break;
+      case "close-subscription-captcha":
+        state.subscriptionCaptcha = null;
+        renderModal();
         break;
       case "guanying-captcha-verify":
         await verifyGuanyingCaptcha(actionEl);
@@ -7055,6 +7109,7 @@ adult:
     if (state.view === "subscriptions") {
       window.setTimeout(scheduleSubscriptionHero, 0);
     }
+    renderModal();
   }
 
   boot();
