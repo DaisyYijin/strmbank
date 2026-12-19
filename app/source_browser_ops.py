@@ -724,26 +724,87 @@ def _re0_login(base: str, username: str, password: str, browser_config: dict, st
         if need_login:
             if not username or not password:
                 raise RuntimeError("未配置 RE0 账号和密码")
-            if not browser.evaluate("((u) => { const el = document.querySelector(" + json.dumps(user_sel) + "); if (!el) return false; const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(el, u); el.dispatchEvent(new Event('input', {bubbles:true})); el.dispatchEvent(new Event('change', {bubbles:true})); return true; })(" + json.dumps(username) + ")", await_promise=False):
-                raise RuntimeError("RE0 登录页没有找到账号输入框")
-            if not browser.evaluate("((v) => { const el = document.querySelector(" + json.dumps(pass_sel) + "); if (!el) return false; const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(el, v); el.dispatchEvent(new Event('input', {bubbles:true})); el.dispatchEvent(new Event('change', {bubbles:true})); return true; })(" + json.dumps(password) + ")", await_promise=False):
-                raise RuntimeError("RE0 登录页没有找到密码输入框")
-            time.sleep(0.5)
-            browser.evaluate("""() => {
-                const visible = (el) => el && el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
-                const btn = [...document.querySelectorAll("button[type='submit'], button")].find(el => visible(el) && /^\\s*(登录|登 录|Login|Sign in)\\s*$/.test(el.innerText || ''));
-                if (btn) btn.click();
-                else { const form = document.querySelector('form'); if (form) form.requestSubmit(); }
-            }""", await_promise=False)
+            fill_js = """(({userSel, passSel, username, password}) => {
+                const setValue = (el, value) => {
+                    if (!el) return false;
+                    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+                    setter.call(el, value);
+                    el.dispatchEvent(new Event('input', {bubbles: true}));
+                    el.dispatchEvent(new Event('change', {bubbles: true}));
+                    return true;
+                };
+                const user = document.querySelector(userSel), pass = document.querySelector(passSel);
+                return {user: setValue(user, username), pass: setValue(pass, password)};
+            })"""
+            read_js = """(({userSel, passSel}) => {
+                const user = document.querySelector(userSel), pass = document.querySelector(passSel);
+                return {user: user ? String(user.value || '') : '', pass: pass ? String(pass.value || '') : ''};
+            })"""
+            filled = False
+            for attempt in range(3):
+                result = browser.evaluate(
+                    fill_js + "(" + json.dumps({"userSel": user_sel, "passSel": pass_sel, "username": username, "password": password}, ensure_ascii=False) + ")",
+                    await_promise=False,
+                ) or {}
+                if not result.get("user"):
+                    raise RuntimeError("RE0 登录页没有找到账号输入框")
+                if not result.get("pass"):
+                    raise RuntimeError("RE0 登录页没有找到密码输入框")
+                time.sleep(0.45)
+                values = browser.evaluate(
+                    read_js + "(" + json.dumps({"userSel": user_sel, "passSel": pass_sel}) + ")",
+                    await_promise=False,
+                ) or {}
+                if values.get("user") == username and values.get("pass") == password:
+                    filled = True
+                    break
+            if not filled:
+                raise RuntimeError("RE0 登录表单填写后没有保留，页面可能改版或浏览器拦截了输入")
+            rect = browser.evaluate(
+                """(() => {
+                    const visible = (el) => el && el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
+                    const btn = [...document.querySelectorAll("button[type='submit'], button")].find(el => visible(el) && /^\\s*(登录|登 录|Login|Sign in)\\s*$/i.test((el.innerText || '').trim()));
+                    if (!btn) return null;
+                    const r = btn.getBoundingClientRect();
+                    return {x: r.left + r.width / 2, y: r.top + r.height / 2};
+                })()""",
+                await_promise=False,
+            )
+            if isinstance(rect, dict) and rect.get("x"):
+                x, y = float(rect["x"]), float(rect["y"])
+                browser.send("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y})
+                time.sleep(0.08)
+                browser.send("Input.dispatchMouseEvent", {"type": "mousePressed", "x": x, "y": y, "button": "left", "buttons": 1, "clickCount": 1})
+                time.sleep(0.08)
+                browser.send("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": x, "y": y, "button": "left", "buttons": 0, "clickCount": 1})
+            else:
+                browser.evaluate(
+                    """(() => {
+                        const visible = (el) => el && el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
+                        const btn = [...document.querySelectorAll("button[type='submit'], button")].find(el => visible(el) && /^\\s*(登录|登 录|Login|Sign in)\\s*$/i.test((el.innerText || '').trim()));
+                        if (btn) btn.click();
+                        else { const form = document.querySelector('form'); if (form) form.requestSubmit(); }
+                    })()""",
+                    await_promise=False,
+                )
             deadline = time.time() + 30
+            hint = ""
             while time.time() < deadline:
                 path = str(browser.evaluate("location.pathname", await_promise=False) or "")
-                if path.rstrip("/") != "/login" and _re0_visible_selector(browser, menu_sel):
-                    break
-                time.sleep(0.4)
-            else:
-                hint = str(browser.evaluate("() => { const el = document.querySelector('[role=alert], [data-slot=toast], .error, [class*=error], [class*=Error]'); return el ? (el.innerText || '').trim() : ''; }", await_promise=False) or "")
-                raise RuntimeError("RE0 登录失败：" + (hint[:120] if hint else "登录超时，请检查账号密码或站点验证"))
+                if path.rstrip("/") != "/login":
+                    time.sleep(0.8)
+                    return browser, "RE0 登录状态正常"
+                hint = str(browser.evaluate(
+                    """(() => {
+                        const nodes = [...document.querySelectorAll('[role=alert], [data-slot=toast], .error, [class*=error], [class*=Error]')];
+                        return nodes.map(el => (el.innerText || '').trim()).filter(Boolean).join('；');
+                    })()""",
+                    await_promise=False,
+                ) or "")
+                if any(word in hint for word in ("错误", "失败", "不正确", "验证码", "不存在", "封禁")):
+                    raise RuntimeError("RE0 登录失败：" + hint[:300])
+                time.sleep(0.35)
+            raise RuntimeError("RE0 登录后仍停留在登录页：" + (hint[:300] if hint else "请检查账号密码或站点验证"))
         return browser, "RE0 登录状态正常"
     except Exception as exc:  # noqa: BLE001
         if browser is not None:
