@@ -1272,12 +1272,14 @@
                 if (!sourceKey || !checkin) return "";
                 const label = sourceKey === "re0" ? "RE0" : "颠影";
                 const timeValue = checkin.time || "08:00";
-                return `<section class="subscription-checkin-card" data-checkin-source="${sourceKey}">
+                return `<section class="subscription-checkin-card ${checkin.enabled ? "is-enabled" : ""}" data-checkin-source="${sourceKey}">
                   <div class="subscription-checkin-head">
-                    <div>
-                      <span class="eyebrow">DAILY CHECK-IN</span>
-                      <h3>${label} 每日签到</h3>
-                      <p>每天 ${esc(timeValue)} 后自动签到，失败一小时后重试；也可以立即手动签到。</p>
+                    <div class="subscription-checkin-title">
+                      <span class="subscription-checkin-icon">${icon("clock", 18)}</span>
+                      <div>
+                        <span class="eyebrow">DAILY CHECK-IN</span>
+                        <h3>${label} 每日签到</h3>
+                      </div>
                     </div>
                     <label class="subscription-provider-toggle">
                       <span>${checkin.enabled ? "已启用" : "未启用"}</span>
@@ -1285,18 +1287,21 @@
                       <span class="switch" aria-hidden="true"></span>
                     </label>
                   </div>
+                  <p class="subscription-checkin-desc">设置时间后每天自动签到，失败一小时重试，也可以手动执行。</p>
                   <div class="subscription-checkin-time-row">
-                    <label for="source-checkin-time">签到时间</label>
-                    <input id="source-checkin-time" data-source="${sourceKey}" type="time" value="${esc(timeValue)}">
+                    <span class="subscription-checkin-time-copy"><strong>签到时间</strong><small>每天到点自动执行</small></span>
+                    <input id="source-checkin-time" data-source="${sourceKey}" type="time" value="${esc(timeValue)}" aria-label="签到时间">
                   </div>
                   <div class="subscription-checkin-status">
-                    <span class="badge ${checkin.done_today ? "badge-success" : "badge-muted"}">${checkin.done_today ? "今日已签到" : "今日未签到"}</span>
-                    ${checkin.last_result ? `<span class="subscription-checkin-result">${esc(checkin.last_result)}</span>` : `<span class="subscription-checkin-result muted">暂无签到记录</span>`}
-                    ${checkin.last_result_at ? `<small>最近执行：${esc(checkin.last_result_at)}</small>` : ""}
+                    <div class="subscription-checkin-status-head">
+                      <span class="subscription-checkin-state ${checkin.done_today ? "done" : ""}">${icon(checkin.done_today ? "check" : "clock", 14)}${checkin.done_today ? "今日已签到" : "今日未签到"}</span>
+                      ${checkin.last_result_at ? `<small>最近执行 ${esc(checkin.last_result_at)}</small>` : ""}
+                    </div>
+                    <p class="subscription-checkin-result ${checkin.last_result ? "" : "muted"}">${esc(checkin.last_result || "暂无签到记录")}</p>
                   </div>
-                  ${checkin.blocked ? `<p class="subscription-checkin-blocked">${esc(checkin.blocked)}</p>` : ""}
+                  ${checkin.blocked ? `<p class="subscription-checkin-blocked">${icon("alert", 14)}<span>${esc(checkin.blocked)}</span></p>` : ""}
                   <div class="subscription-checkin-actions">
-                    <button class="btn btn-secondary btn-sm" type="button" data-action="run-source-checkin" data-source="${sourceKey}">${icon("check", 15)}立即签到</button>
+                    <button class="btn btn-primary btn-sm" type="button" data-action="run-source-checkin" data-source="${sourceKey}" ${checkin.blocked ? "disabled" : ""}>${icon("check", 15)}立即签到</button>
                   </div>
                 </section>`;
               })()}
