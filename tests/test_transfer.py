@@ -564,6 +564,33 @@ class TransferServiceTests(unittest.TestCase):
         )
         self.assertTrue(movie["logged_in"])
 
+    def test_subscription_resource_transfer_uses_115_tasks(self) -> None:
+        magnet = "magnet:?xt=urn:btih:ABCDEF1234567890ABCDEF1234567890ABCDEF12&dn=demo"
+        with (
+            patch.object(self.service, "p115_cookies", return_value="cookies"),
+            patch.object(self.service, "submit_transfer_link", return_value="已提交 115 云下载") as submit,
+        ):
+            result = self.service.submit_subscription_resource(
+                {"url": magnet, "title": "示例资源"}
+            )
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["kind"], "magnet")
+        self.assertEqual(submit.call_args.args[0]["kind"], "magnet")
+        self.assertEqual(submit.call_args.args[0]["info_hash"], "ABCDEF1234567890ABCDEF1234567890ABCDEF12")
+        share = "https://115cdn.com/s/swdemo123"
+        with (
+            patch.object(self.service, "p115_cookies", return_value="cookies"),
+            patch.object(self.service, "submit_transfer_link", return_value="已提交转存") as submit_share,
+        ):
+            transferred = self.service.submit_subscription_resource(
+                {"url": share, "password": "ab12", "title": "示例 115 分享"}
+            )
+        self.assertEqual(transferred["kind"], "115_share")
+        self.assertEqual(submit_share.call_args.args[0]["share_code"], "swdemo123")
+        self.assertEqual(submit_share.call_args.args[0]["receive_code"], "ab12")
+        with self.assertRaises(ServiceError):
+            self.service.submit_subscription_resource({"url": "https://example.com/video"})
+
     def test_guanying_captcha_flow(self) -> None:
         self.service.update_subscription_settings(
             {

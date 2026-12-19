@@ -966,7 +966,7 @@
   }
 
   function subscriptionDetailAttrs(item, id) {
-    return `data-id="${esc(id)}" data-title="${esc(item.title || "")}" data-original-title="${esc(item.original_title || "")}" data-media-type="${esc(item.media_type || "")}" data-tmdb-id="${esc(item.tmdb_id || "")}" data-year="${esc(item.year || "")}" data-overview="${esc(item.overview || "")}"`;
+    return `data-id="${esc(id)}" data-title="${esc(item.title || "")}" data-original-title="${esc(item.original_title || "")}" data-media-type="${esc(item.media_type || "")}" data-tmdb-id="${esc(item.tmdb_id || "")}" data-year="${esc(item.year || "")}" data-overview="${esc(item.overview || "")}" data-poster="${esc(item.poster_url || "")}"`;
   }
 
   function subscriptionResultCardHtml(item, index, source, added) {
@@ -986,6 +986,71 @@
         </div>
       </div>
     </article>`;
+  }
+
+  function subscriptionResourceGroupLabel(item, sourceName) {
+    const type = String(item?.type || "link").toLowerCase();
+    const typeLabels = {
+      magnet: "磁力链接",
+      "115": "115 网盘",
+      "115_share": "115 网盘",
+      baidu: "百度网盘",
+      uc: "UC 网盘",
+      xunlei: "迅雷云盘",
+      tianyi: "天翼云盘",
+      ed2k: "ED2K 链接",
+      link: "网页链接",
+    };
+    const source = String(sourceName || item?.source || "");
+    if (source === "盘搜" || source === "TG 频道") {
+      return typeLabels[type] || String(item?.type || "其他资源").toUpperCase();
+    }
+    const title = String(item?.title || "");
+    const low = title.toLowerCase();
+    let quality = "";
+    if (/2160p|\b4k\b|uhd/i.test(low)) quality = "4K";
+    else if (/1080p|fhd/i.test(low)) quality = "1080P";
+    else if (/720p/i.test(low)) quality = "720P";
+    else if (/480p/i.test(low)) quality = "480P";
+    const subtitle = /中字|中文字幕|中英|简中|繁中|简体|繁体|双语字幕|chs|cht/i.test(title) ? "中字" : "";
+    if (quality && subtitle) return `${quality} · 中字`;
+    if (quality) return quality;
+    if (subtitle) return "中字";
+    if (type !== "link") return typeLabels[type] || String(type).toUpperCase();
+    return "其他资源";
+  }
+
+  function subscriptionDetailGroups(items, sourceName) {
+    const groups = new Map();
+    for (const item of items || []) {
+      const label = subscriptionResourceGroupLabel(item, sourceName);
+      if (!groups.has(label)) groups.set(label, []);
+      groups.get(label).push(item);
+    }
+    const order = ["4K · 中字", "4K", "1080P · 中字", "1080P", "720P · 中字", "720P", "480P · 中字", "480P", "中字", "115 网盘", "百度网盘", "UC 网盘", "迅雷云盘", "天翼云盘", "磁力链接", "ED2K 链接", "网页链接", "其他资源"];
+    return [...groups.entries()].sort((a, b) => {
+      const ra = order.indexOf(a[0]), rb = order.indexOf(b[0]);
+      return (ra < 0 ? 99 : ra) - (rb < 0 ? 99 : rb);
+    });
+  }
+
+  function subscriptionResourceActionHtml(item) {
+    const url = String(item?.url || "").trim();
+    const low = url.toLowerCase();
+    const isDownload = low.startsWith("magnet:") || low.startsWith("ed2k:");
+    const is115 = /^https?:\/\/([^/]+\.)?(115\.com|115cdn\.com|115vod\.com|anxia\.com)\/s\//i.test(url);
+    if (item?.needs_unlock) {
+      return `<span class="subscription-resource-locked">${icon("clock", 14)}需先到来源站解锁</span>${url ? `<a class="btn btn-secondary btn-sm" href="${esc(url)}" target="_blank" rel="noopener noreferrer">前往来源</a>` : ""}`;
+    }
+    if (isDownload || is115) {
+      const label = is115 ? "转存到 115" : "磁力下载到 115";
+      return `<button class="btn btn-primary btn-sm" type="button" data-action="transfer-subscription-resource" data-url="${esc(url)}" data-password="${esc(item?.password || "")}" data-title="${esc(item?.title || "")}">${icon(is115 ? "layers" : "download", 14)}${label}</button>`;
+    }
+    if (url) {
+      const label = low.startsWith("magnet:") ? "磁力下载" : "打开来源页";
+      return `<a class="btn btn-secondary btn-sm" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>`;
+    }
+    return `<span class="subscription-resource-locked">暂无可用链接</span>`;
   }
 
   function subscriptionDetailModalHtml(modal) {
@@ -1012,10 +1077,14 @@
       .filter(Boolean)
       .concat(sources.filter((source) => !order.includes(source.name)));
     const statusLabels = { ok: "找到资源", empty: "没有匹配", error: "查询失败", disabled: "未启用", unavailable: "待接入" };
+    const activeSourceName = orderedSources.some((source) => source.name === modal.activeSource)
+      ? modal.activeSource
+      : (orderedSources.find((source) => source.status === "ok" && Array.isArray(source.items) && source.items.length)?.name || orderedSources[0]?.name || "");
+    const activeSource = orderedSources.find((source) => source.name === activeSourceName) || null;
     const itemHtml = (item) => `<article class="subscription-detail-resource">
       <div class="subscription-detail-resource-head">
-        <span class="badge badge-muted">${esc(String(item.type || "link").toUpperCase())}</span>
         <strong>${esc(item.title || "")}</strong>
+        <span class="badge badge-muted">${esc(String(item.type || "link").toUpperCase())}</span>
       </div>
       <div class="subscription-detail-resource-meta">
         ${item.size ? `<span>大小：${esc(item.size)}</span>` : ""}
@@ -1023,27 +1092,50 @@
         ${item.date ? `<span>时间：${esc(item.date)}</span>` : ""}
         ${item.channel ? `<span>频道：${esc(item.channel)}</span>` : ""}
       </div>
-      <div class="subscription-detail-resource-link">
-        <code>${esc(item.url || "")}</code>
-        <a class="btn btn-secondary btn-sm" href="${esc(item.url || "#")}" target="_blank" rel="noopener noreferrer">打开资源</a>
-      </div>
+      <div class="subscription-detail-resource-actions">${subscriptionResourceActionHtml(item)}</div>
     </article>`;
-    const sourceHtml = (source) => `<section class="subscription-detail-source status-${esc(source.status || "empty")}">
-      <div class="subscription-detail-source-head">
-        <div><strong>${esc(subscriptionSourceLabel(source.name || ""))}</strong><span class="badge badge-muted">${esc(statusLabels[source.status] || source.status || "")}</span></div>
-        <span class="subscription-detail-source-count">${Array.isArray(source.items) ? source.items.length : 0} 条</span>
-      </div>
-      <p class="subscription-detail-source-message">${esc(source.message || "")}</p>
-      ${Array.isArray(source.items) && source.items.length ? `<div class="subscription-detail-resources">${source.items.map(itemHtml).join("")}</div>` : ""}
-    </section>`;
-    return `<div class="modal modal-lg rules-modal subscription-detail-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
-      ${modalHeader("SUBSCRIPTION DETAIL", subscription.title || "订阅详情", `${subscription.media_type === "tv" ? "剧集" : "电影"} · ${data.query || ""} · 共 ${data.total || 0} 条匹配资源`)}
-      <div class="modal-body">
-        <div class="subscription-detail-summary">
-          <div>${subscription.year ? `<span>年份：${esc(subscription.year)}</span>` : ""}${subscription.tmdb_id ? `<span>TMDB：${esc(subscription.tmdb_id)}</span>` : ""}</div>
-          <p>${esc(subscription.overview || "该订阅没有简介")}</p>
+    const tabsHtml = orderedSources.map((source) => {
+      const active = source.name === activeSourceName;
+      const count = Array.isArray(source.items) ? source.items.length : 0;
+      return `<button class="subscription-detail-tab ${active ? "active" : ""} status-${esc(source.status || "empty")}" type="button" role="tab" aria-selected="${active}" data-action="select-detail-source" data-source="${esc(source.name || "")}">
+        <strong>${esc(subscriptionSourceLabel(source.name || ""))}</strong>
+        <small>${count > 0 ? `${count} 条` : esc(statusLabels[source.status] || "0 条")}</small>
+      </button>`;
+    }).join("");
+    let activeHtml = "";
+    if (activeSource) {
+      const items = Array.isArray(activeSource.items) ? activeSource.items : [];
+      const groups = subscriptionDetailGroups(items, activeSource.name || "");
+      activeHtml = `<section class="subscription-detail-active status-${esc(activeSource.status || "empty")}">
+        <div class="subscription-detail-active-head">
+          <div><strong>${esc(subscriptionSourceLabel(activeSource.name || ""))}</strong><span class="badge badge-muted">${esc(statusLabels[activeSource.status] || activeSource.status || "")}</span></div>
+          <span>${items.length} 条资源</span>
         </div>
-        <div class="subscription-detail-sources">${orderedSources.map(sourceHtml).join("")}</div>
+        ${activeSource.message ? `<p class="subscription-detail-active-message">${esc(activeSource.message)}</p>` : ""}
+        ${items.length ? groups.map(([label, rows]) => `<section class="subscription-detail-group">
+          <div class="subscription-detail-group-head"><h4>${esc(label)}</h4><span>${rows.length} 条</span></div>
+          <div class="subscription-detail-resources">${rows.map(itemHtml).join("")}</div>
+        </section>`).join("") : `<div class="empty-state compact"><span class="empty-icon">${icon("film", 22)}</span><h3>该来源暂无可用资源</h3><p>可以切换其他来源查看。</p></div>`}
+      </section>`;
+    }
+    return `<div class="modal modal-lg rules-modal subscription-detail-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      ${modalHeader("SUBSCRIPTION DETAIL", subscription.title || "订阅详情", "选择资源来源，查看分类资源并转存到 115")}
+      <div class="modal-body">
+        <section class="subscription-detail-media">
+          ${subscription.poster_url ? `<img class="subscription-detail-poster" src="${esc(subscription.poster_url)}" alt="${esc(subscription.title || "")}">` : ""}
+          <div class="subscription-detail-media-info">
+            <div class="subscription-detail-media-meta">
+              <span class="badge badge-accent">${subscription.media_type === "tv" ? "剧集" : "电影"}</span>
+              ${subscription.year ? `<span>年份：${esc(subscription.year)}</span>` : ""}
+              ${subscription.tmdb_id ? `<span>TMDB：${esc(subscription.tmdb_id)}</span>` : ""}
+            </div>
+            <h3>${esc(subscription.title || data.query || "")}</h3>
+            ${subscription.original_title && subscription.original_title !== subscription.title ? `<p class="subscription-detail-original">${esc(subscription.original_title)}</p>` : ""}
+            <p class="subscription-detail-overview">${esc(subscription.overview || data.query || "暂无简介")}</p>
+          </div>
+        </section>
+        <div class="subscription-detail-tabs" role="tablist" aria-label="资源来源">${tabsHtml}</div>
+        <div class="subscription-detail-content">${activeHtml}</div>
       </div>
       <div class="modal-footer"><button class="btn btn-secondary" type="button" data-autofocus data-action="close-modal">关闭</button></div>
     </div>`;
@@ -1052,7 +1144,7 @@
   async function openSubscriptionDetail(button) {
     const id = button.dataset.id || "";
     if (!id) return;
-    state.modal = { type: "subscription-detail", id, title: "订阅详情", loading: true, data: null, error: null };
+    state.modal = { type: "subscription-detail", id, title: "订阅详情", loading: true, data: null, error: null, activeSource: "" };
     renderModal();
     try {
       const data = await api("/api/subscriptions/detail", {
@@ -1065,6 +1157,7 @@
           tmdb_id: button.dataset.tmdbId || "",
           year: button.dataset.year || "",
           overview: button.dataset.overview || "",
+          poster_url: button.dataset.poster || "",
         },
       });
       if (!state.modal || state.modal.type !== "subscription-detail" || state.modal.id !== id) return;
@@ -1078,6 +1171,34 @@
       state.modal.loading = false;
       state.modal.error = error.message || "订阅详情加载失败";
       renderModal();
+    }
+  }
+
+  async function transferSubscriptionResource(button) {
+    const url = button?.dataset.url || "";
+    if (!url) return;
+    const original = button.innerHTML;
+    button.disabled = true;
+    button.innerHTML = `<span class="spinner"></span>提交中…`;
+    try {
+      const data = await api("/api/subscriptions/transfer", {
+        method: "POST",
+        body: {
+          url,
+          password: button.dataset.password || "",
+          title: button.dataset.title || "",
+        },
+        timeoutMs: 60000,
+      });
+      button.innerHTML = `${icon("check", 14)}已提交`;
+      button.disabled = true;
+      showToast(data.message || "已提交到 115 网盘处理", "success");
+    } catch (error) {
+      if (error.status !== 401) showToast(error.message || "提交到 115 失败", "error");
+      if (document.body.contains(button)) {
+        button.disabled = false;
+        button.innerHTML = original;
+      }
     }
   }
 
@@ -6513,6 +6634,15 @@ adult:
         break;
       case "view-subscription-detail":
         await openSubscriptionDetail(actionEl);
+        break;
+      case "select-detail-source":
+        if (state.modal?.type === "subscription-detail") {
+          state.modal.activeSource = actionEl.dataset.source || "";
+          renderModal();
+        }
+        break;
+      case "transfer-subscription-resource":
+        await transferSubscriptionResource(actionEl);
         break;
       case "subscription-hero-prev":
       case "subscription-hero-next": {

@@ -3621,6 +3621,7 @@ class AppService:
                 "media_type": media_type,
                 "tmdb_id": tmdb_id,
                 "subscribed": False,
+                "poster_url": str(payload.get("poster_url") or "").strip(),
             }
         with self.db() as conn:
             config = self._load_subscription_settings(
@@ -3738,6 +3739,61 @@ class AppService:
             "total": total,
             "sources": sources,
         }
+
+    def submit_subscription_resource(self, payload: object) -> dict:
+        if not isinstance(payload, dict):
+            raise ServiceError("转存参数格式有误", 400, "invalid_resource_transfer")
+        url = str(payload.get("url") or "").strip()
+        password = str(payload.get("password") or "").strip()
+        title = str(payload.get("title") or "").strip()
+        if not url:
+            raise ServiceError("缺少资源链接", 400, "resource_url_required")
+        low = url.lower()
+        if low.startswith("magnet:"):
+            parsed = transfer.parse_transfer_message(url)
+            if not parsed:
+                raise ServiceError("磁力链接格式有误", 400, "invalid_magnet")
+        elif low.startswith("ed2k:"):
+            parsed = {
+                "kind": "ed2k",
+                "label": "ED2K 链接",
+                "url": url,
+                "share_code": "",
+                "receive_code": "",
+                "info_hash": "",
+            }
+        else:
+            host = (urllib.parse.urlsplit(url).hostname or "").lower()
+            is_115 = any(host == item or host.endswith("." + item) for item in ("115.com", "115cdn.com", "115vod.com", "anxia.com"))
+            if not is_115:
+                raise ServiceError("该资源不是 115 分享链接或磁力链接，请先到来源站解锁并获取链接", 400, "resource_not_transferable")
+            text = url + (f" 提取码 {password}" if password and not transfer._extract_receive_code(url, url) else "")
+            parsed = transfer.parse_transfer_message(text)
+            if not parsed or parsed.get("kind") != "115_share":
+                parts = [part for part in urllib.parse.urlsplit(url).path.split("/") if part]
+                share_code = parts[1] if len(parts) >= 2 and parts[0] == "s" else ""
+                if not share_code:
+                    raise ServiceError("115 分享链接格式有误", 400, "invalid_115_share")
+                parsed = {
+                    "kind": "115_share",
+                    "label": "115 分享链接",
+                    "url": url,
+                    "share_code": share_code,
+                    "receive_code": password,
+                    "info_hash": "",
+                }
+            elif password and not parsed.get("receive_code"):
+                parsed["receive_code"] = password
+        if not self.p115_cookies():
+            raise ServiceError("请先登录 115 网盘，再进行转存或磁力下载", 409, "p115_not_logged_in")
+        message = self.submit_transfer_link(parsed)
+        self.add_log(
+            f"影视资源已提交 115：{title[:60] or parsed.get('label') or '资源'}",
+            "info",
+            "subscription",
+            f"{parsed.get('label') or parsed.get('kind')}：{url[:300]}",
+        )
+        return {"ok": True, "message": message, "kind": parsed.get("kind") or ""}
 
     def discover_subscriptions(self, payload: object) -> dict:
         if not isinstance(payload, dict):
