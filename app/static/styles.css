@@ -6495,3 +6495,18 @@ html[data-theme="dark"] .subscription-checkin-blocked { color: #fca5a5; }
   .subscription-checkin-head .subscription-provider-toggle { width: 100%; justify-content: space-between; }
   .subscription-checkin-actions .btn { width: 100%; }
 }
+/* provider config and daily check-in side by side on wide screens */
+.subscription-source-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start; }
+.subscription-source-grid.has-checkin { grid-template-columns: minmax(0, 1fr) minmax(270px, 320px); }
+.subscription-source-grid .subscription-provider-card,
+.subscription-source-grid .subscription-checkin-card { min-width: 0; margin-top: 0; }
+.subscription-checkin-time-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.subscription-checkin-time-row label { color: var(--text); font-size: 12.5px; font-weight: 600; }
+.subscription-checkin-time-row input { width: 122px; min-width: 0; height: 34px; padding: 4px 8px; }
+.subscription-checkin-card .subscription-checkin-head { flex-wrap: wrap; }
+.subscription-checkin-card .subscription-checkin-head > div:first-child { flex: 1 1 150px; min-width: 0; }
+.subscription-checkin-card .subscription-checkin-status { align-items: flex-start; }
+.subscription-checkin-card .subscription-checkin-result { flex-basis: 100%; line-height: 1.5; overflow-wrap: anywhere; }
+@media (max-width: 1120px) {
+  .subscription-source-grid.has-checkin { grid-template-columns: minmax(0, 1fr); }
+}

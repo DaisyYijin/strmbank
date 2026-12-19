@@ -282,7 +282,7 @@ class TransferServiceTests(unittest.TestCase):
         )
         self.assertEqual(
             list(fields_by_name["RE0"]),
-            ["base_url", "username", "password", "client_id", "client_secret", "use_proxy"],
+            ["base_url", "username", "password", "use_proxy"],
         )
         self.assertEqual(
             list(fields_by_name["颠影"]), ["email", "password"]
@@ -500,6 +500,8 @@ class TransferServiceTests(unittest.TestCase):
         self.assertFalse(initial["dian"]["enabled"])
         updated = self.service.update_source_checkin({"source": "re0", "enabled": True})
         self.assertTrue(updated["re0"]["enabled"])
+        timed = self.service.update_source_checkin({"source": "re0", "time": "09:35"})
+        self.assertEqual(timed["re0"]["time"], "09:35")
         with patch(
             "app.service.re0_browser_checkin",
             return_value={

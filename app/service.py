@@ -2184,14 +2184,12 @@ class AppService:
                 ],
             },
             "RE0": {
-                "description": "RE0 资源站点；当前以网页登录账号密码为主，已申请 OpenAPI 的老用户可填写 Client ID / Secret。",
+                "description": "RE0 资源站点使用网页账号密码登录；登录后可使用资源列表、每日签到和账号积分功能。",
                 "browser_mode": True,
                 "fields": [
                     {"key": "base_url", "label": "站点地址", "type": "url", "default": "https://re0.me", "placeholder": "https://re0.me", "help": "RE0 站点地址。"},
                     {"key": "username", "label": "账号 / 邮箱", "type": "text", "default": "", "placeholder": "账号 / 邮箱", "help": "RE0 网页登录账号。"},
                     {"key": "password", "label": "密码", "type": "password", "secret": True, "default": "", "placeholder": "密码", "help": "RE0 网页登录密码。"},
-                    {"key": "client_id", "label": "Client ID（OpenAPI，可选）", "type": "text", "default": "", "placeholder": "client_id", "help": "已授权 OpenAPI 的旧用户填写。"},
-                    {"key": "client_secret", "label": "Client Secret（OpenAPI，可选）", "type": "password", "secret": True, "default": "", "placeholder": "client_secret", "help": "已授权 OpenAPI 的旧用户填写。"},
                     {"key": "use_proxy", "label": "通过项目代理访问", "type": "checkbox", "default": False, "help": "开启后使用核心设置中的项目代理访问 RE0。"},
                 ],
             },
@@ -2577,6 +2575,15 @@ class AppService:
                         str(current.get("username") or ""),
                         browser_result.get("storage_state"),
                     )
+                if browser_result.get("ok"):
+                    self._save_provider_credentials(
+                        "观影",
+                        {
+                            "base_url": base,
+                            "username": current.get("username") or "",
+                            "password": current.get("password") or "",
+                        },
+                    )
                 return {
                     "ok": bool(browser_result.get("ok")),
                     "message": str(browser_result.get("message") or "观影登录失败"),
@@ -2636,6 +2643,15 @@ class AppService:
                 )
                 if result.get("ok") and result.get("storage_state"):
                     self._save_named_browser_session("re0_browser_session", result["storage_state"], base)
+                if result.get("ok"):
+                    self._save_provider_credentials(
+                        "RE0",
+                        {
+                            "base_url": base,
+                            "username": current.get("username") or "",
+                            "password": current.get("password") or "",
+                        },
+                    )
                 return {"ok": bool(result.get("ok")), "message": str(result.get("message") or "RE0 登录失败")}
             result = dian_browser_operation(
                 str(current.get("email") or current.get("username") or ""),
@@ -2647,6 +2663,14 @@ class AppService:
             )
             if result.get("ok") and result.get("storage_state"):
                 self._save_named_browser_session("dian_browser_session", result["storage_state"], "https://m.dian115.com")
+            if result.get("ok"):
+                self._save_provider_credentials(
+                    "颠影",
+                    {
+                        "email": current.get("email") or current.get("username") or "",
+                        "password": current.get("password") or "",
+                    },
+                )
             return {"ok": bool(result.get("ok")), "message": str(result.get("message") or "颠影登录失败")}
         if name == "TG 频道":
             channels = [
@@ -3021,6 +3045,33 @@ class AppService:
         except Exception:  # noqa: BLE001
             logger.debug("记录来源登录状态失败：%s", name, exc_info=True)
 
+    def _save_provider_credentials(self, name: str, values: dict) -> None:
+        definitions = self._subscription_provider_definitions()
+        if name not in definitions:
+            return
+        try:
+            with self.db() as conn:
+                config = self._load_subscription_settings(
+                    _meta(conn).get("subscription_provider_settings", "")
+                )
+                provider = config["providers"].get(name)
+                if not isinstance(provider, dict):
+                    return
+                for field in definitions[name]["fields"]:
+                    key = field["key"]
+                    if field.get("type") == "checkbox" or key not in values:
+                        continue
+                    value = str(values.get(key) or "").strip()
+                    if value:
+                        provider[key] = value
+                _set_meta(
+                    conn,
+                    "subscription_provider_settings",
+                    json.dumps(config, ensure_ascii=False),
+                )
+        except Exception:  # noqa: BLE001
+            logger.debug("保存来源登录凭据失败：%s", name, exc_info=True)
+
     def _start_mukaku_login(
         self,
         base: str,
@@ -3144,6 +3195,15 @@ class AppService:
                         )
                     if refreshed.get("ok") and refreshed.get("storage_state"):
                         self._save_guanying_browser_session(base, existing["username"], refreshed.get("storage_state"))
+                    if refreshed.get("ok"):
+                        self._save_provider_credentials(
+                            "观影",
+                            {
+                                "base_url": base,
+                                "username": existing["username"],
+                                "password": existing["password"],
+                            },
+                        )
                     return {"ok": bool(refreshed.get("ok")), "message": str(refreshed.get("message") or "观影登录失败")}
             return self._create_guanying_captcha(
                 base,
@@ -3186,6 +3246,14 @@ class AppService:
             )
             if result.get("ok"):
                 self._save_mukaku_token(session["base"], session["username"], str(result.get("token") or ""))
+                self._save_provider_credentials(
+                    "不太灵影视",
+                    {
+                        "base_url": session["base"],
+                        "username": session["username"],
+                        "password": session["password"],
+                    },
+                )
                 return {"ok": True, "message": str(result.get("message") or "不太灵影视账号登录通过")}
             fresh = self._start_mukaku_login(session["base"], session["username"], session["password"])
             fresh["message"] = str(result.get("message") or "图形验证码校验未通过")
@@ -3214,6 +3282,14 @@ class AppService:
                     self._save_guanying_browser_session(
                         session["base"], session["username"], result.get("storage_state")
                     )
+                self._save_provider_credentials(
+                    "观影",
+                    {
+                        "base_url": session["base"],
+                        "username": session["username"],
+                        "password": session["password"],
+                    },
+                )
             return result
         info = _guanying_captcha_info(points)
         ok, message = _guanying_captcha_check(session["opener"], session["base"], info)
@@ -3245,7 +3321,7 @@ class AppService:
             payload = json.loads(raw) if raw else {}
         except Exception:  # noqa: BLE001
             payload = {}
-        base = {"enabled": False, "last_done": "", "last_result": "", "last_result_at": ""}
+        base = {"enabled": False, "time": "08:00", "last_done": "", "last_result": "", "last_result_at": ""}
         if isinstance(payload, dict):
             for name in base:
                 if name in payload:
@@ -3286,6 +3362,7 @@ class AppService:
                 **config,
                 "done_today": config.get("last_done") == today,
                 "hour": 8,
+                "time": str(config.get("time") or "08:00"),
                 "blocked": self._checkin_blocked(source),
             }
         return result
@@ -3298,6 +3375,11 @@ class AppService:
             raise ServiceError("未知的签到来源", 400, "invalid_checkin_source")
         config = self._load_checkin_config(source)
         config["enabled"] = bool(payload.get("enabled"))
+        if "time" in payload:
+            time_text = str(payload.get("time") or "").strip()
+            if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", time_text):
+                raise ServiceError("签到时间格式需为 HH:MM，例如 08:00", 400, "invalid_checkin_time")
+            config["time"] = time_text
         with self.db() as conn:
             _set_meta(conn, self._checkin_meta_key(source), json.dumps(config, ensure_ascii=False))
         self._checkin_last_attempt[source] = 0.0
@@ -3362,12 +3444,12 @@ class AppService:
 
     def _scheduled_checkins_tick(self) -> None:
         now = datetime.now()
-        if now.hour < 8:
-            return
         today = now.strftime("%Y-%m-%d")
         for source in ("re0", "dian"):
             config = self._load_checkin_config(source)
             if not config.get("enabled") or config.get("last_done") == today:
+                continue
+            if now.strftime("%H:%M") < str(config.get("time") or "08:00"):
                 continue
             if time.time() - float(self._checkin_last_attempt.get(source) or 0) < 3600:
                 continue

@@ -209,6 +209,29 @@
 
   restoreUiPrefs();
 
+  const PROVIDER_FORM_CACHE_KEY = "strmbank_provider_form_cache_v1";
+
+  function readProviderFormCache() {
+    try {
+      const raw = window.localStorage.getItem(PROVIDER_FORM_CACHE_KEY);
+      const parsed = raw ? JSON.parse(raw) : {};
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch (error) {
+      return {};
+    }
+  }
+
+  function rememberProviderFields(name, fields) {
+    if (!name || !fields) return;
+    try {
+      const cache = readProviderFormCache();
+      cache[name] = { ...(cache[name] || {}), ...fields };
+      window.localStorage.setItem(PROVIDER_FORM_CACHE_KEY, JSON.stringify(cache));
+    } catch (error) {
+      /* local storage may be unavailable */
+    }
+  }
+
   class ApiError extends Error {
     constructor(message, status = 0, code = "error") {
       super(message);
@@ -1169,10 +1192,12 @@
     const downloadDetail = download.state === "downloading" && download.total_bytes
       ? `${download.message || "正在下载内置浏览器…"} ${percent}%`
       : download.message || "项目不集成浏览器，需要时在运行时下载到配置目录";
+    const rememberedFields = readProviderFormCache()[selectedName] || {};
     const fieldsHtml = selected
       ? (Array.isArray(selected.fields) ? selected.fields : [])
           .map((field) => {
             const key = field.key || "";
+            const remembered = String(rememberedFields[key] ?? "");
             if (field.type === "checkbox") {
               return `<label class="subscription-provider-check">
                 <input class="subscription-provider-input" data-key="${esc(key)}" type="checkbox" ${field.value ? "checked" : ""}>
@@ -1183,13 +1208,13 @@
             if (field.type === "textarea") {
               return `<div class="field">
                 <label>${esc(field.label || key)}</label>
-                <textarea class="subscription-provider-input" data-key="${esc(key)}" rows="5" placeholder="${esc(field.placeholder || "")}" spellcheck="false">${esc(String(field.value ?? ""))}</textarea>
+                <textarea class="subscription-provider-input" data-key="${esc(key)}" rows="5" placeholder="${esc(field.placeholder || "")}" spellcheck="false">${esc(String(field.value ?? "") || remembered)}</textarea>
                 ${field.help ? `<span class="help">${esc(field.help)}</span>` : ""}
               </div>`;
             }
             const isSecret = Boolean(field.secret);
-            const value = isSecret ? "" : String(field.value ?? "");
-            const placeholder = isSecret && field.saved ? "已保存，留空保持不变" : field.placeholder || "";
+            const value = isSecret ? remembered : (String(field.value ?? "") || remembered);
+            const placeholder = isSecret && field.saved && !value ? "已保存，留空保持不变" : field.placeholder || "";
             const type = ["url", "password", "text", "email"].includes(field.type) ? field.type : "text";
             return `<div class="field">
               <label>${esc(field.label || key)}</label>
@@ -1224,51 +1249,58 @@
             </nav>
           </aside>
           <div class="subscription-source-detail">
-            ${selected ? `<section class="subscription-provider-card" data-provider-name="${esc(selected.name || "")}">
-              <div class="subscription-provider-head">
-                <div>
-                  <span class="eyebrow">SOURCE</span>
-                  <h3>${esc(subscriptionSourceLabel(selected.name || ""))}</h3>
-                  <span class="badge badge-muted subscription-provider-mode">${selected.browser_mode ? "浏览器模拟 / 账号登录" : "站点配置"}</span>
-                </div>
-                <label class="subscription-provider-toggle">
-                  <span>${selected.enabled ? "已启用" : "未启用"}</span>
-                  <input class="subscription-provider-enabled" type="checkbox" ${selected.enabled ? "checked" : ""}>
-                  <span class="switch" aria-hidden="true"></span>
-                </label>
-              </div>
-              ${selected.description ? `<p class="subscription-provider-description">${esc(selected.description)}</p>` : ""}
-              <div class="subscription-provider-fields">${fieldsHtml}</div>
-            </section>` : `<div class="subscription-source-empty">暂无可配置的资源来源</div>`}
-            ${(() => {
-              const sourceKey = selectedName === "RE0" ? "re0" : selectedName === "颠影" ? "dian" : "";
-              const checkin = state.sourceCheckins?.[sourceKey];
-              if (!sourceKey || !checkin) return "";
-              const label = sourceKey === "re0" ? "RE0" : "颠影";
-              return `<section class="subscription-checkin-card" data-checkin-source="${sourceKey}">
-                <div class="subscription-checkin-head">
+            <div class="subscription-source-grid ${["RE0", "颠影"].includes(selectedName) ? "has-checkin" : ""}">
+              ${selected ? `<section class="subscription-provider-card" data-provider-name="${esc(selected.name || "")}">
+                <div class="subscription-provider-head">
                   <div>
-                    <span class="eyebrow">DAILY CHECK-IN</span>
-                    <h3>${label} 每日签到</h3>
-                    <p>每天 08:00 后自动签到，失败一小时后重试；也可以立即手动签到。</p>
+                    <span class="eyebrow">SOURCE</span>
+                    <h3>${esc(subscriptionSourceLabel(selected.name || ""))}</h3>
+                    <span class="badge badge-muted subscription-provider-mode">${selected.browser_mode ? "浏览器模拟 / 账号登录" : "站点配置"}</span>
                   </div>
                   <label class="subscription-provider-toggle">
-                    <span>${checkin.enabled ? "已启用" : "未启用"}</span>
-                    <input id="source-checkin-toggle" data-source="${sourceKey}" type="checkbox" ${checkin.enabled ? "checked" : ""}>
+                    <span>${selected.enabled ? "已启用" : "未启用"}</span>
+                    <input class="subscription-provider-enabled" type="checkbox" ${selected.enabled ? "checked" : ""}>
                     <span class="switch" aria-hidden="true"></span>
                   </label>
                 </div>
-                <div class="subscription-checkin-status">
-                  <span class="badge ${checkin.done_today ? "badge-success" : "badge-muted"}">${checkin.done_today ? "今日已签到" : "今日未签到"}</span>
-                  ${checkin.last_result ? `<span class="subscription-checkin-result">${esc(checkin.last_result)}</span>` : `<span class="subscription-checkin-result muted">暂无签到记录</span>`}
-                  ${checkin.last_result_at ? `<small>最近执行：${esc(checkin.last_result_at)}</small>` : ""}
-                </div>
-                ${checkin.blocked ? `<p class="subscription-checkin-blocked">${esc(checkin.blocked)}</p>` : ""}
-                <div class="subscription-checkin-actions">
-                  <button class="btn btn-secondary btn-sm" type="button" data-action="run-source-checkin" data-source="${sourceKey}">${icon("check", 15)}立即签到</button>
-                </div>
-              </section>`;
-            })()}
+                ${selected.description ? `<p class="subscription-provider-description">${esc(selected.description)}</p>` : ""}
+                <div class="subscription-provider-fields">${fieldsHtml}</div>
+              </section>` : `<div class="subscription-source-empty">暂无可配置的资源来源</div>`}
+              ${(() => {
+                const sourceKey = selectedName === "RE0" ? "re0" : selectedName === "颠影" ? "dian" : "";
+                const checkin = state.sourceCheckins?.[sourceKey];
+                if (!sourceKey || !checkin) return "";
+                const label = sourceKey === "re0" ? "RE0" : "颠影";
+                const timeValue = checkin.time || "08:00";
+                return `<section class="subscription-checkin-card" data-checkin-source="${sourceKey}">
+                  <div class="subscription-checkin-head">
+                    <div>
+                      <span class="eyebrow">DAILY CHECK-IN</span>
+                      <h3>${label} 每日签到</h3>
+                      <p>每天 ${esc(timeValue)} 后自动签到，失败一小时后重试；也可以立即手动签到。</p>
+                    </div>
+                    <label class="subscription-provider-toggle">
+                      <span>${checkin.enabled ? "已启用" : "未启用"}</span>
+                      <input id="source-checkin-toggle" data-source="${sourceKey}" type="checkbox" ${checkin.enabled ? "checked" : ""}>
+                      <span class="switch" aria-hidden="true"></span>
+                    </label>
+                  </div>
+                  <div class="subscription-checkin-time-row">
+                    <label for="source-checkin-time">签到时间</label>
+                    <input id="source-checkin-time" data-source="${sourceKey}" type="time" value="${esc(timeValue)}">
+                  </div>
+                  <div class="subscription-checkin-status">
+                    <span class="badge ${checkin.done_today ? "badge-success" : "badge-muted"}">${checkin.done_today ? "今日已签到" : "今日未签到"}</span>
+                    ${checkin.last_result ? `<span class="subscription-checkin-result">${esc(checkin.last_result)}</span>` : `<span class="subscription-checkin-result muted">暂无签到记录</span>`}
+                    ${checkin.last_result_at ? `<small>最近执行：${esc(checkin.last_result_at)}</small>` : ""}
+                  </div>
+                  ${checkin.blocked ? `<p class="subscription-checkin-blocked">${esc(checkin.blocked)}</p>` : ""}
+                  <div class="subscription-checkin-actions">
+                    <button class="btn btn-secondary btn-sm" type="button" data-action="run-source-checkin" data-source="${sourceKey}">${icon("check", 15)}立即签到</button>
+                  </div>
+                </section>`;
+              })()}
+            </div>
             <div class="form-error" id="subscription-settings-error" role="alert" hidden></div>
             <div class="form-actions">
               <button class="btn btn-secondary" type="button" data-action="test-subscription-source" ${selected?.logged_in ? 'disabled aria-label="当前来源已登录"' : ""}>${icon(selected?.logged_in ? "check" : "user", 16)}${selected?.logged_in ? "已登录" : "登录"}</button>
@@ -1535,6 +1567,22 @@
     }
   }
 
+  async function saveSourceCheckinTime(source, time, input) {
+    if (!source || !time) return;
+    if (input) input.disabled = true;
+    try {
+      state.sourceCheckins = await api("/api/subscriptions/checkin/config", {
+        method: "POST",
+        body: { source, time },
+      });
+      showToast("签到时间已保存", "success");
+      render();
+    } catch (error) {
+      if (error.status !== 401) showToast(error.message || "保存签到时间失败", "error");
+      if (input && document.body.contains(input)) input.disabled = false;
+    }
+  }
+
   async function runSourceCheckin(source, button) {
     if (!source) return;
     if (button) setButtonBusy(button, true, "签到中…");
@@ -1568,6 +1616,7 @@
       if (!key) return;
       fields[key] = input.type === "checkbox" ? Boolean(input.checked) : input.value.trim();
     });
+    rememberProviderFields(name, fields);
     if (button) setButtonBusy(button, true, "登录中…");
     try {
       const data = await api("/api/subscriptions/providers/test", {
@@ -6790,10 +6839,30 @@ adult:
     }
   });
 
+  document.addEventListener("input", (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) return;
+    if (!target.classList.contains("subscription-provider-input")) return;
+    const card = target.closest(".subscription-provider-card");
+    const name = card?.dataset.providerName || "";
+    if (!name) return;
+    const fields = {};
+    card.querySelectorAll(".subscription-provider-input").forEach((input) => {
+      const key = input.dataset.key || "";
+      if (!key) return;
+      fields[key] = input.type === "checkbox" ? Boolean(input.checked) : input.value.trim();
+    });
+    rememberProviderFields(name, fields);
+  });
+
   document.addEventListener("change", async (event) => {
     const target = event.target;
     if (target instanceof HTMLInputElement && target.id === "source-checkin-toggle") {
       await saveSourceCheckin(target.dataset.source || "", target.checked, target);
+      return;
+    }
+    if (target instanceof HTMLInputElement && target.id === "source-checkin-time") {
+      await saveSourceCheckinTime(target.dataset.source || "", target.value, target);
       return;
     }
     if (target instanceof HTMLInputElement && target.id === "scraper-enabled-toggle") {
