@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from app.cloud import (
     SourceError,
+    delete_p115_files,
     list_openlist_files,
     list_p115_entries,
     list_source_files,
@@ -170,6 +171,34 @@ class FakeP115Client:
 
     def to_pickcode(self, file_id):
         return f"pc-from-id-{file_id}"
+
+
+class P115DeleteTests(unittest.TestCase):
+    def test_delete_p115_files_calls_fs_delete(self) -> None:
+        class Client:
+            def __init__(self) -> None:
+                self.deleted = []
+
+            def fs_delete(self, file_ids):
+                self.deleted.append(file_ids)
+
+        client = Client()
+        with patch("app.cloud._new_p115_client", return_value=client):
+            delete_p115_files("cookies", ["1", "2"])
+        self.assertEqual(client.deleted, [["1", "2"]])
+
+    def test_delete_p115_files_wraps_failure_without_leaking_cookie(self) -> None:
+        class Client:
+            def fs_delete(self, file_ids):
+                raise RuntimeError("boom")
+
+        with (
+            patch("app.cloud._new_p115_client", return_value=Client()),
+            self.assertRaises(SourceError) as raised,
+        ):
+            delete_p115_files("secret-cookie", ["1"])
+        self.assertIn("115 文件删除失败", str(raised.exception))
+        self.assertNotIn("secret-cookie", str(raised.exception))
 
 
 class P115SourceTests(unittest.TestCase):

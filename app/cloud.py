@@ -446,6 +446,14 @@ def _new_p115_client(cookies: str):
         raise SourceError(f"115 客户端初始化失败：{_p115_error(exc)}") from exc
 
 
+def delete_p115_files(cookies: str, file_ids: list[str]) -> None:
+    client = _new_p115_client(cookies)
+    try:
+        client.fs_delete(file_ids)
+    except Exception as exc:  # noqa: BLE001 - surface a sanitized error
+        raise SourceError(f"115 文件删除失败：{_p115_error(exc)}") from exc
+
+
 _P115_DIR_CACHE: dict[str, tuple[float, list[dict]]] = {}
 _P115_DIR_CACHE_LOCK = threading.Lock()
 _P115_DIR_CACHE_TTL = 120.0
