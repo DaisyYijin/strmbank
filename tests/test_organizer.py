@@ -707,16 +707,25 @@ class OrganizerModuleTests(unittest.TestCase):
         self.assertEqual(normal["media_type"], "movie")
         self.assertFalse(normal.get("code"))
 
-    def test_adult_code_supports_lowercase_and_letter_suffix(self) -> None:
-        parsed = organizer.parse_media_filename("idpc-018ch.1080p.mp4")
-        self.assertEqual(parsed["media_type"], "adult")
-        self.assertEqual(parsed["code"], "IDPC-018CH")
-        self.assertEqual(parsed["studio"], "IDPC")
-        self.assertEqual(parsed["number"], "018CH")
-        rules = organizer.parse_category_yaml(organizer.DEFAULT_CATEGORY_YAML)
-        adult_rules = [rule for rule in rules if rule["media_type"] == "adult"]
-        category = organizer._select_category_yaml(parsed, adult_rules)
-        self.assertTrue(category.startswith("小姐姐/"))
+    def test_adult_code_strips_release_suffix(self) -> None:
+        for filename in (
+            "idpc-018ch.1080p.mp4",
+            "IDPC-018C.1080p.mp4",
+        ):
+            with self.subTest(filename=filename):
+                parsed = organizer.parse_media_filename(filename)
+                self.assertEqual(parsed["media_type"], "adult")
+                self.assertEqual(parsed["code"], "IDPC-018")
+                self.assertEqual(parsed["studio"], "IDPC")
+                self.assertEqual(parsed["number"], "018")
+                rules = organizer.parse_category_yaml(
+                    organizer.DEFAULT_CATEGORY_YAML
+                )
+                adult_rules = [
+                    rule for rule in rules if rule["media_type"] == "adult"
+                ]
+                category = organizer._select_category_yaml(parsed, adult_rules)
+                self.assertTrue(category.startswith("小姐姐/"))
 
     def test_cloud_junk_rejects_promotional_and_tiny_videos(self) -> None:
         self.assertTrue(
@@ -1472,7 +1481,8 @@ class OrganizerRunTests(unittest.TestCase):
         lookup.assert_called_once()
         target = str(result["items"][0]["target"])
         self.assertIn("小姐姐", target)
-        self.assertIn("IDPC-018CH", target)
+        self.assertIn("IDPC-018", target)
+        self.assertNotIn("IDPC-018CH", target)
         self.assertNotIn("冗余", target)
 
 

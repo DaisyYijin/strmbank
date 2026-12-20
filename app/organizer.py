@@ -1829,14 +1829,10 @@ def _find_adult_code(stem: str) -> tuple[str, str, str, int, int] | None:
         number = fc2.group(1)
         return f"FC2-PPV-{number}", "FC2", number, fc2.start(), fc2.end()
     for match in re.finditer(
-        r"(?i)(?:^|[^a-z0-9])([a-z0-9]{2,10})-(\d{2,6})([a-z]{0,4})?(?![a-z0-9])",
+        r"(?i)(?:^|[^a-z0-9])([a-z0-9]{2,10})-(\d{2,6})(?:[a-z]{0,4})?(?![a-z0-9])",
         stem,
     ):
-        raw_prefix, number, raw_suffix = (
-            match.group(1),
-            match.group(2),
-            match.group(3) or "",
-        )
+        raw_prefix, number = match.group(1), match.group(2)
         prefix = raw_prefix.upper()
         if prefix in ADULT_CODE_EXCLUDED or not re.search(r"[A-Z]", prefix):
             continue
@@ -1846,9 +1842,7 @@ def _find_adult_code(stem: str) -> tuple[str, str, str, int, int] | None:
             or number.startswith("0")
         ):
             continue
-        suffix = raw_suffix.upper()
-        full_number = f"{number}{suffix}"
-        return f"{prefix}-{full_number}", prefix, full_number, match.start(), match.end()
+        return f"{prefix}-{number}", prefix, number, match.start(), match.end()
     return None
 
 
