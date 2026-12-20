@@ -47,6 +47,7 @@ DEFAULT_NOTIFICATIONS = {
     "emby": {
         "enabled": False,
         "token": "",
+        "delete_files": False,
     },
 }
 
@@ -144,7 +145,7 @@ def _validate_qq(section: dict) -> None:
 
 
 def _validate_emby(section: dict) -> None:
-    if section["enabled"] and not section["token"]:
+    if (section["enabled"] or section["delete_files"]) and not section["token"]:
         section["token"] = secrets.token_urlsafe(24)
 
 
@@ -211,6 +212,10 @@ def merge_notification_config(current: dict | None, payload: object) -> dict:
                 section["token"] = _as_text(update["token"], 256, "Emby Webhook Token")
             if "enabled" in update:
                 section["enabled"] = _as_bool(update["enabled"], "Emby 通知启用状态")
+            if "delete_files" in update:
+                section["delete_files"] = _as_bool(
+                    update["delete_files"], "Emby 删除联动"
+                )
             _validate_emby(section)
     return config
 
@@ -511,7 +516,13 @@ def parse_emby_event(payload: object) -> dict | None:
         lines.append(f"路径：{path}")
     if not lines:
         lines.append(f"事件：{event}")
-    return {"category": category, "title": title, "content": "\n".join(lines)}
+    return {
+        "category": category,
+        "title": title,
+        "content": "\n".join(lines),
+        "item_type": item_type,
+        "path": path,
+    }
 
 
 def _wecom_signature(token: str, timestamp: str, nonce: str, encrypted: str) -> str:

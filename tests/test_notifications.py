@@ -65,6 +65,16 @@ class NotificationModuleTests(unittest.TestCase):
         )
         self.assertNotIn("events", ignored["emby"])
 
+    def test_emby_delete_files_generates_token_without_notification_enabled(
+        self,
+    ) -> None:
+        config = notifications.merge_notification_config(
+            None, {"emby": {"delete_files": True}}
+        )
+        self.assertFalse(config["emby"]["enabled"])
+        self.assertTrue(config["emby"]["delete_files"])
+        self.assertTrue(config["emby"]["token"])
+
     def test_send_telegram(self) -> None:
         opener = QueuedOpener([{"ok": True}])
         config = {"token": "123:abc", "chat_id": "42"}
@@ -187,6 +197,21 @@ class NotificationModuleTests(unittest.TestCase):
         self.assertIsNone(
             notifications.parse_emby_event({"Event": "user.authenticated"})
         )
+
+    def test_emby_deleted_event_exposes_item_type_and_path(self) -> None:
+        event = notifications.parse_emby_event(
+            {
+                "Event": "library.deleted",
+                "Item": {
+                    "Name": "第 1 集",
+                    "Type": "Episode",
+                    "Path": "/media/测试剧/S01E01.strm",
+                },
+            }
+        )
+        self.assertEqual(event["category"], "deleted")
+        self.assertEqual(event["item_type"], "Episode")
+        self.assertEqual(event["path"], "/media/测试剧/S01E01.strm")
 
     def test_onebot_message_parsing(self) -> None:
         message = notifications.parse_onebot_message(
