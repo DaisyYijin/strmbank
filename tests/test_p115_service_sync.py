@@ -196,6 +196,16 @@ class P115ServiceSyncTests(unittest.TestCase):
         self.assertEqual(run["status"], "success", run["message"])
         notify.assert_not_called()
 
+    def test_notify_event_guard_drops_empty_incremental_message(self) -> None:
+        with patch(
+            "app.service.notifications.load_notification_config"
+        ) as load_config:
+            self.service.notify_event(
+                "媒体同步完成",
+                "增量同步：自上次同步检查点以来没有新的 115 生活日志事件",
+            )
+        load_config.assert_not_called()
+
     def test_incremental_sync_checks_waiting_organizer_directory(self) -> None:
         self.service.update_organizer(
             {

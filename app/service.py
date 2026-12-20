@@ -1639,6 +1639,14 @@ class AppService:
             self.add_log(f"通知发送异常：{title}", "error", "notifications")
 
     def notify_event(self, title: str, content: str) -> None:
+        title_text = str(title or "").strip()
+        content_text = str(content or "").strip()
+        if (
+            title_text == "媒体同步完成"
+            and content_text.startswith("增量同步：")
+            and "没有新的 115 生活日志事件" in content_text
+        ):
+            return
         try:
             with self.db() as conn:
                 meta = _meta(conn)
