@@ -5250,11 +5250,19 @@ adult:
         <form id="emby-notify-form" class="form-stack" novalidate>
           <div class="toggle-group">
             <label class="toggle-row">
-              <span class="toggle-copy"><strong>启用 Emby 事件通知</strong><small>开启后才会接收 Emby Webhook；关闭时保留已填写配置。</small></span>
+              <span class="toggle-copy"><strong>启用 Emby 事件通知</strong><small>开启后才会转发 Emby 事件通知；下方删除联动单独控制文件清理。</small></span>
               <input id="emby-notify-enabled" name="enabled" type="checkbox" ${cfg.enabled ? "checked" : ""}>
               <span class="switch" aria-hidden="true"></span>
             </label>
           </div>
+          <div class="toggle-group">
+            <label class="toggle-row">
+              <span class="toggle-copy"><strong>Emby 删除联动</strong><small>收到 Emby 删除事件后，自动删除本地 STRM、相关本地目录和 115 源文件；115 文件进入回收站。</small></span>
+              <input id="emby-notify-delete-files" name="delete_files" type="checkbox" ${cfg.delete_files ? "checked" : ""}>
+              <span class="switch" aria-hidden="true"></span>
+            </label>
+          </div>
+          <div class="inline-note">${icon("info", 15)}<span>删除联动开启后，Emby 的媒体库移除、扫描删除等 delete 事件也会触发清理。只处理当前同步记录中可以精确匹配的路径，不删除未纳入 Strmbank 管理的文件。</span></div>
           <div class="field">
             <label for="emby-notify-token">Webhook Token</label>
             <input id="emby-notify-token" name="token" type="text" maxlength="256" value="${esc(cfg.token || "")}" placeholder="保存后自动生成，也可以自行填写" spellcheck="false" autocomplete="off">
@@ -5281,7 +5289,7 @@ adult:
               <div><code>library.new</code><span>入库：新电影或剧集加入媒体库</span></div>
               <div><code>playback.start</code> / <code>playback.unpause</code><span>播放：开始播放或继续播放</span></div>
               <div><code>playback.pause</code> / <code>playback.stop</code><span>暂停或停止播放</span></div>
-              <div><code>library.deleted</code><span>删除：媒体从媒体库移除</span></div>
+              <div><code>library.deleted</code><span>删除：媒体从媒体库移除；开启删除联动时会同时删除本地 STRM、目录和 115 源文件</span></div>
               <div><code>webhook.test</code> / <code>test</code><span>测试 Emby 到本项目的通知链路</span></div>
             </div>
             <p>未列出的 Emby 事件会被忽略。事件名称可能随 Emby 版本略有差异，以 Webhooks 插件提供的选项为准。</p>
@@ -6737,6 +6745,7 @@ adult:
       }
     } else if (channel === "emby") {
       section.token = form.elements.token?.value.trim() || "";
+      section.delete_files = form.elements.delete_files?.checked === true;
     }
     return section;
   }
