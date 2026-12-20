@@ -227,6 +227,45 @@ class SubscriptionAutomationTests(unittest.TestCase):
                 self.service._subscription_wash_strategy("movie")
             )
 
+    def test_check_uses_wash_when_use_wash_enabled(self) -> None:
+        subscription = self._add("movie", "721", "组合排序")
+        automation = self._automation(
+            filters={"use_wash": True, "custom_priority": "FRDS"},
+            limits={"resource_delay_seconds": 0},
+        )
+        items = [
+            {"title": "Movie 1080p", "url": "u1", "source": "s", "type": "115", "size": ""},
+            {"title": "Movie 1080p FRDS", "url": "u2", "source": "s", "type": "115", "size": ""},
+        ]
+        with (
+            patch.object(
+                self.service,
+                "get_subscription_detail",
+                return_value={
+                    "sources": [
+                        {"name": "盘搜", "status": "ok", "items": items}
+                    ]
+                },
+            ),
+            patch.object(self.service, "notify_event") as notify,
+            patch.object(
+                self.service,
+                "_subscription_wash_strategy",
+                return_value={"prefer_resolution": "max"},
+            ) as strategy,
+        ):
+            state, _ = self.service._check_subscription_once(
+                subscription,
+                {},
+                automation,
+                datetime.now(timezone.utc),
+                10,
+            )
+        strategy.assert_called_once_with("movie")
+        self.assertEqual(state["last_result"], "ok")
+        self.assertEqual(notify.call_count, 1)
+        self.assertIn("FRDS", notify.call_args.args[1])
+
     def test_round_limits_due_subscriptions_and_stores_state(self) -> None:
         first = self._add("movie", "101", "第一部")
         self._add("movie", "102", "第二部")

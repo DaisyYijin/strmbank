@@ -57,6 +57,57 @@ class SubscriptionRulesTests(unittest.TestCase):
         result = subscription_rules.filter_and_rank(items, filters)
         self.assertEqual([item["url"] for item in result], ["u2", "u1"])
 
+    def test_wash_and_keywords_combine_keywords_first(self) -> None:
+        from app import organizer
+
+        strategy = organizer.parse_wash_yaml(
+            "电影洗版:\n"
+            "  media_type: movie\n"
+            "  priority_level:\n"
+            "    - resource_pix: 1080p\n"
+            "    - resource_pix: 2160p\n"
+        )[0]
+        items = [
+            {"title": "Movie 2160p FRDS", "url": "a", "source": "s", "type": "115", "size": ""},
+            {"title": "Movie 1080p", "url": "b", "source": "s", "type": "115", "size": ""},
+            {"title": "Movie 1080p FRDS", "url": "c", "source": "s", "type": "115", "size": ""},
+        ]
+        filters = {
+            "use_wash": True,
+            "custom_priority": "FRDS",
+            "min_size_gb": 0,
+            "max_size_gb": 0,
+            "chinese_subs": False,
+            "exclude_words": "",
+            "top_n": 0,
+        }
+        result = subscription_rules.filter_and_rank(
+            items,
+            filters,
+            wash_strategy=strategy,
+            subscription={"title": "Movie", "media_type": "movie"},
+        )
+        self.assertEqual([item["url"] for item in result], ["c", "a", "b"])
+
+    def test_keywords_work_without_wash_strategy(self) -> None:
+        items = [
+            {"title": "Movie 1080p", "url": "1080", "source": "s", "type": "115", "size": ""},
+            {"title": "Movie 1080p FRDS", "url": "frds", "source": "s", "type": "115", "size": ""},
+        ]
+        filters = {
+            "use_wash": True,
+            "custom_priority": "FRDS",
+            "min_size_gb": 0,
+            "max_size_gb": 0,
+            "chinese_subs": False,
+            "exclude_words": "",
+            "top_n": 0,
+        }
+        result = subscription_rules.filter_and_rank(
+            items, filters, wash_strategy=None
+        )
+        self.assertEqual([item["url"] for item in result], ["frds", "1080"])
+
     def test_basic_priority_prefers_quality_then_share_type(self) -> None:
         items = [
             {"title": "Movie 720p", "url": "720-115", "source": "s", "type": "115", "size": ""},

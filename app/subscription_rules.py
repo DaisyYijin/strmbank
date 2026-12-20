@@ -78,7 +78,9 @@ def filter_and_rank(
     min_size = _number(filters.get("min_size_gb"), 0.0)
     max_size = _number(filters.get("max_size_gb"), 0.0)
     chinese = bool(filters.get("chinese_subs"))
-    priority = str(filters.get("priority") or "basic")
+    use_wash = bool(filters.get("use_wash")) or str(
+        filters.get("priority") or ""
+    ) == "wash"
     kept: list[dict] = []
     for item in items:
         if not isinstance(item, dict):
@@ -97,13 +99,13 @@ def filter_and_rank(
                 continue
         kept.append(item)
 
-    custom_mode = priority == "custom"
-    wash_mode = priority == "wash" and isinstance(wash_strategy, dict)
+    wash_mode = use_wash and isinstance(wash_strategy, dict)
     ordered = list(enumerate(kept))
 
-    def sort_key(pair: tuple[int, dict]) -> tuple[int, int, int, int]:
+    def sort_key(pair: tuple[int, dict]) -> tuple[int, ...]:
         index, item = pair
         title = str(item.get("title") or "")
+        custom_rank = _custom_rank(title, custom)
         if wash_mode:
             metadata = organizer.parse_media_filename(title)
             if subscription:
@@ -133,12 +135,12 @@ def filter_and_rank(
             )
             wash_score, _ = organizer._quality_score(title, wash_strategy)
             return (
+                -custom_rank,
                 -wash_rank,
                 -wash_score,
                 -KIND_RANK.get(str(item.get("type") or ""), 0),
                 index,
             )
-        custom_rank = _custom_rank(title, custom) if custom_mode else 0
         return (
             -custom_rank,
             -_quality_rank(title),

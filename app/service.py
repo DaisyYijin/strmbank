@@ -3345,7 +3345,9 @@ class AppService:
                     raw_items.append(item)
         filters = automation.get("filters") or {}
         wash_strategy = None
-        if str(filters.get("priority") or "basic") == "wash":
+        if filters.get("use_wash") is True or str(
+            filters.get("priority") or ""
+        ) == "wash":
             wash_strategy = self._subscription_wash_strategy(
                 str(subscription.get("media_type") or "")
             )
