@@ -264,7 +264,10 @@ class SubscriptionAutomationTests(unittest.TestCase):
         strategy.assert_called_once_with("movie")
         self.assertEqual(state["last_result"], "ok")
         self.assertEqual(notify.call_count, 1)
-        self.assertIn("FRDS", notify.call_args.args[1])
+        first_bullet = next(
+            line for line in notify.call_args.args[1].splitlines() if line.startswith("- ")
+        )
+        self.assertIn("FRDS", first_bullet)
 
     def test_round_limits_due_subscriptions_and_stores_state(self) -> None:
         first = self._add("movie", "101", "第一部")

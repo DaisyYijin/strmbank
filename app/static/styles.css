@@ -6626,11 +6626,6 @@ html[data-theme="dark"] .subscription-detail-active.status-error .subscription-d
 .automation-label em { padding: 1px 7px; border: 1px solid var(--line-strong); border-radius: 99px; color: var(--muted); font-size: 11px; font-style: normal; }
 .automation-control { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; min-width: 0; }
 .automation-note { margin: 0; max-width: 100%; color: var(--muted); font-size: 12px; line-height: 1.65; overflow-wrap: anywhere; }
-.automation-segments { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 4px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel-2); }
-.automation-segment input { position: absolute; opacity: 0; pointer-events: none; }
-.automation-segment span { display: inline-flex; padding: 7px 16px; border-radius: 999px; color: var(--muted); font-size: 13px; cursor: pointer; transition: background .18s ease, color .18s ease; }
-.automation-segment input:checked + span { background: var(--panel); color: var(--text); box-shadow: 0 1px 4px rgba(0, 0, 0, .22); }
-.automation-segment input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
 .automation-switch { position: relative; display: inline-flex; flex: none; width: 46px; height: 26px; cursor: pointer; }
 .automation-switch input { position: absolute; opacity: 0; pointer-events: none; }
 .automation-slider { position: absolute; inset: 0; border-radius: 999px; background: var(--line-strong); transition: background .18s ease; }

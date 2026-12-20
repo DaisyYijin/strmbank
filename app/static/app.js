@@ -1882,7 +1882,7 @@
             <div class="automation-label">排除关键词</div>
             <div class="automation-control">
               <label class="automation-text-field"><input type="text" name="exclude_words" maxlength="500" placeholder="TC,枪版,CAM" value="${esc(filters.exclude_words || "")}"></label>
-              <p class="automation-note">标题包含任意一个词就跳过，逗号分隔；三种优先级模式都会生效。</p>
+              <p class="automation-note">标题包含任意一个词就跳过，逗号分隔；无论是否开启洗版、是否填写优先关键词都会生效。</p>
             </div>
           </div>
         </section>
