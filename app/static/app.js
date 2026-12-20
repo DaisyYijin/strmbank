@@ -1785,12 +1785,6 @@
     const section = sections.some(([key]) => key === state.subscriptionAutomationSection)
       ? state.subscriptionAutomationSection
       : "check";
-    const segments = (name, selected, options) => `<div class="automation-segments">${options
-      .map(
-        ([value, label]) =>
-          `<label class="automation-segment"><input type="radio" name="${name}" value="${value}" ${selected === value ? "checked" : ""}><span>${esc(label)}</span></label>`
-      )
-      .join("")}</div>`;
     const toggle = (name, checked) =>
       `<label class="automation-switch"><input type="checkbox" name="${name}" ${checked ? "checked" : ""}><span class="automation-slider" aria-hidden="true"></span></label>`;
     const numberField = (name, value, min, max) =>
@@ -1850,8 +1844,10 @@
           <div class="automation-row">
             <div class="automation-label">资源优先级</div>
             <div class="automation-control">
-              ${segments("priority", filters.priority || "basic", [["basic", "基础"], ["wash", "跟随洗版策略"], ["custom", "自定义优先关键词"]])}
-              <p class="automation-note">基础：清晰度优先，再选 115 / 阿里分享，再到磁力。跟随洗版策略读取「媒体整理 → 洗版策略」的偏好和优先级；自定义优先关键词只在自定义模式生效。</p>
+              <div class="automation-chips">
+                <label class="automation-chip"><input type="checkbox" name="use_wash" ${filters.use_wash ? "checked" : ""}><span>跟随洗版策略</span></label>
+              </div>
+              <p class="automation-note">不开启洗版且不填关键词时按基础排序；开启后读取「媒体整理 → 洗版策略」的偏好和优先级。优先关键词始终生效，两者同时时先比较关键词。</p>
               <label class="automation-text-field"><span>优先关键词</span><input type="text" name="custom_priority" maxlength="500" placeholder="简繁英,中字,FRDS" value="${esc(filters.custom_priority || "")}"></label>
             </div>
           </div>
@@ -1974,7 +1970,7 @@
         cron: String(formData.get("cron") ?? ""),
       },
       filters: {
-        priority: formData.get("priority") || "basic",
+        use_wash: checked("use_wash"),
         top_n: number("top_n", 0),
         chinese_subs: checked("chinese_subs"),
         min_size_gb: number("min_size_gb", 0),
