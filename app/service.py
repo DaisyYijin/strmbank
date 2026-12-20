@@ -25,7 +25,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from . import cloud, emby, notifications, organizer, p115_auth, p115_store, p115_sync, scraper, transfer
+from . import cloud, emby, notifications, organizer, p115_auth, p115_store, p115_sync, scraper, transfer, subscription_rules
 from .cloud import (
     SourceError,
     browse_p115_directories as browse_p115_directories_in_cloud,
@@ -109,6 +109,89 @@ DEFAULT_TMDB_LANGUAGE = "zh-CN"
 DEFAULT_STRM_FORMAT = "pick_code_name"
 DEFAULT_STRM_KEEP_EXT = "true"
 DEFAULT_STRM_EXIST = "overwrite"
+SUBSCRIPTION_CADENCE_PRESETS = {
+    "active": (30, 240),
+    "standard": (60, 720),
+    "saver": (360, 1440),
+}
+SUBSCRIPTION_NOTIFY_EVENTS = (
+    "new_resources",
+    "new_subscription",
+    "manual_transfer",
+    "long_not_found",
+    "missing_episodes",
+    "completed",
+)
+
+
+def _automation_int(
+    value: object, default: int, low: int, high: int, label: str, strict: bool
+) -> int:
+    if isinstance(value, bool):
+        value = None
+    elif isinstance(value, float):
+        value = int(value) if value.is_integer() else None
+    elif isinstance(value, str) and re.fullmatch(r"-?\d+", value.strip()):
+        value = int(value.strip())
+    elif not isinstance(value, int):
+        value = None
+    if value is None or not low <= value <= high:
+        if strict:
+            raise ServiceError(f"{label}格式有误", 400, "invalid_subscription_automation")
+        return default
+    return value
+
+
+def _automation_float(
+    value: object, default: float, low: float, high: float, label: str, strict: bool
+) -> float:
+    if isinstance(value, bool):
+        value = None
+    elif isinstance(value, str):
+        try:
+            value = float(value.strip())
+        except ValueError:
+            value = None
+    elif not isinstance(value, (int, float)):
+        value = None
+    if value is None or not low <= value <= high:
+        if strict:
+            raise ServiceError(f"{label}格式有误", 400, "invalid_subscription_automation")
+        return default
+    return float(value)
+
+
+def _automation_bool(value: object, default: bool, label: str, strict: bool) -> bool:
+    if not isinstance(value, bool):
+        if strict:
+            raise ServiceError(f"{label}格式有误", 400, "invalid_subscription_automation")
+        return default
+    return value
+
+
+def _automation_text(
+    value: object, default: str, max_length: int, label: str, strict: bool
+) -> str:
+    if not isinstance(value, str):
+        if strict:
+            raise ServiceError(f"{label}格式有误", 400, "invalid_subscription_automation")
+        return default
+    value = value.strip()
+    if len(value) > max_length:
+        if strict:
+            raise ServiceError(f"{label}过长", 400, "invalid_subscription_automation")
+        return value[:max_length]
+    return value
+
+
+def _automation_choice(
+    value: object, default: str, allowed: tuple[str, ...], label: str, strict: bool
+) -> str:
+    if not isinstance(value, str) or value not in allowed:
+        if strict:
+            raise ServiceError(f"{label}格式有误", 400, "invalid_subscription_automation")
+        return default
+    return value
 
 
 class ServiceError(Exception):
@@ -2292,6 +2375,297 @@ class AppService:
                     current[internal_key] = item.get(internal_key)
         return config
 
+    @staticmethod
+    def _subscription_automation_defaults() -> dict:
+        return {
+            "check": {
+                "enabled": False,
+                "cadence": "standard",
+                "new_interval_minutes": 60,
+                "old_interval_minutes": 720,
+                "after_air_hours": 3,
+                "movie_start": "digital",
+            },
+            "filters": {
+                "priority": "basic",
+                "top_n": 0,
+                "chinese_subs": False,
+                "min_size_gb": 0.0,
+                "max_size_gb": 0.0,
+                "exclude_words": "CAM,TS,TC,HDTC,枪版,抢先版",
+                "custom_priority": "",
+            },
+            "upgrade": {"default_upgrade": True, "upgrade_days": 30},
+            "notify": {
+                "events": ["new_resources", "new_subscription", "manual_transfer", "long_not_found"]
+            },
+            "limits": {
+                "max_subscriptions": 10,
+                "max_episodes": 50,
+                "max_resources": 50,
+                "resource_delay_seconds": 5,
+                "max_dirs": 30,
+                "preview_files": 8,
+            },
+        }
+
+    @classmethod
+    def _merge_subscription_automation(cls, base: object, override: object) -> dict:
+        defaults = cls._subscription_automation_defaults()
+        base = base if isinstance(base, dict) else {}
+        override = override if isinstance(override, dict) else {}
+        merged: dict = {}
+        for section, fields in defaults.items():
+            base_section = base.get(section) if isinstance(base.get(section), dict) else {}
+            override_section = override.get(section) if isinstance(override.get(section), dict) else {}
+            merged[section] = {}
+            for key, default in fields.items():
+                value = base_section.get(key, default)
+                if key in override_section:
+                    value = override_section[key]
+                merged[section][key] = value
+        return merged
+
+    @classmethod
+    def _normalize_subscription_automation(cls, raw: object, *, strict: bool) -> dict:
+        defaults = cls._subscription_automation_defaults()
+        raw = raw if isinstance(raw, dict) else {}
+
+        def section(name: str) -> dict:
+            value = raw.get(name)
+            return value if isinstance(value, dict) else {}
+
+        check = section("check")
+        filters = section("filters")
+        upgrade = section("upgrade")
+        notify = section("notify")
+        limits = section("limits")
+        d_check = defaults["check"]
+        d_filters = defaults["filters"]
+        d_upgrade = defaults["upgrade"]
+        d_notify = defaults["notify"]
+        d_limits = defaults["limits"]
+
+        min_size = _automation_float(
+            filters.get("min_size_gb", d_filters["min_size_gb"]),
+            d_filters["min_size_gb"],
+            0.0,
+            1000.0,
+            "单个视频大小下限",
+            strict,
+        )
+        max_size = _automation_float(
+            filters.get("max_size_gb", d_filters["max_size_gb"]),
+            d_filters["max_size_gb"],
+            0.0,
+            1000.0,
+            "单个视频大小上限",
+            strict,
+        )
+        if min_size > 0 and max_size > 0 and min_size > max_size:
+            if strict:
+                raise ServiceError(
+                    "单个视频大小下限不能大于上限", 400, "invalid_subscription_automation"
+                )
+            min_size = d_filters["min_size_gb"]
+            max_size = d_filters["max_size_gb"]
+
+        raw_events = notify.get("events", d_notify["events"])
+        events: list[str] = []
+        if not isinstance(raw_events, list):
+            if strict:
+                raise ServiceError("通知事件格式有误", 400, "invalid_subscription_automation")
+            raw_events = []
+        for event in raw_events:
+            if not isinstance(event, str) or event not in SUBSCRIPTION_NOTIFY_EVENTS:
+                if strict:
+                    raise ServiceError("通知事件格式有误", 400, "invalid_subscription_automation")
+                continue
+            if event not in events:
+                events.append(event)
+
+        return {
+            "check": {
+                "enabled": _automation_bool(
+                    check.get("enabled", d_check["enabled"]),
+                    d_check["enabled"],
+                    "定时检查开关",
+                    strict,
+                ),
+                "cadence": _automation_choice(
+                    check.get("cadence", d_check["cadence"]),
+                    d_check["cadence"],
+                    ("active", "standard", "saver", "custom"),
+                    "检查节奏",
+                    strict,
+                ),
+                "new_interval_minutes": _automation_int(
+                    check.get("new_interval_minutes", d_check["new_interval_minutes"]),
+                    d_check["new_interval_minutes"],
+                    5,
+                    10080,
+                    "新集检查间隔",
+                    strict,
+                ),
+                "old_interval_minutes": _automation_int(
+                    check.get("old_interval_minutes", d_check["old_interval_minutes"]),
+                    d_check["old_interval_minutes"],
+                    5,
+                    10080,
+                    "老集检查间隔",
+                    strict,
+                ),
+                "after_air_hours": _automation_int(
+                    check.get("after_air_hours", d_check["after_air_hours"]),
+                    d_check["after_air_hours"],
+                    0,
+                    72,
+                    "播出后开始找",
+                    strict,
+                ),
+                "movie_start": _automation_choice(
+                    check.get("movie_start", d_check["movie_start"]),
+                    d_check["movie_start"],
+                    ("digital", "theater45", "now"),
+                    "电影开始找",
+                    strict,
+                ),
+            },
+            "filters": {
+                "priority": _automation_choice(
+                    filters.get("priority", d_filters["priority"]),
+                    d_filters["priority"],
+                    ("basic", "wash", "custom"),
+                    "资源优先级",
+                    strict,
+                ),
+                "top_n": _automation_int(
+                    filters.get("top_n", d_filters["top_n"]),
+                    d_filters["top_n"],
+                    0,
+                    100,
+                    "只要命中前 N 条",
+                    strict,
+                ),
+                "chinese_subs": _automation_bool(
+                    filters.get("chinese_subs", d_filters["chinese_subs"]),
+                    d_filters["chinese_subs"],
+                    "中文字幕",
+                    strict,
+                ),
+                "min_size_gb": min_size,
+                "max_size_gb": max_size,
+                "exclude_words": _automation_text(
+                    filters.get("exclude_words", d_filters["exclude_words"]),
+                    d_filters["exclude_words"],
+                    500,
+                    "排除词",
+                    strict,
+                ),
+                "custom_priority": _automation_text(
+                    filters.get("custom_priority", d_filters["custom_priority"]),
+                    d_filters["custom_priority"],
+                    500,
+                    "自定义优先级",
+                    strict,
+                ),
+            },
+            "upgrade": {
+                "default_upgrade": _automation_bool(
+                    upgrade.get("default_upgrade", d_upgrade["default_upgrade"]),
+                    d_upgrade["default_upgrade"],
+                    "新订阅默认洗版",
+                    strict,
+                ),
+                "upgrade_days": _automation_int(
+                    upgrade.get("upgrade_days", d_upgrade["upgrade_days"]),
+                    d_upgrade["upgrade_days"],
+                    0,
+                    365,
+                    "补齐后再洗天数",
+                    strict,
+                ),
+            },
+            "notify": {"events": events},
+            "limits": {
+                "max_subscriptions": _automation_int(
+                    limits.get("max_subscriptions", d_limits["max_subscriptions"]),
+                    d_limits["max_subscriptions"],
+                    1,
+                    100,
+                    "一轮最多检查订阅数",
+                    strict,
+                ),
+                "max_episodes": _automation_int(
+                    limits.get("max_episodes", d_limits["max_episodes"]),
+                    d_limits["max_episodes"],
+                    0,
+                    1000,
+                    "一轮最多检查集数",
+                    strict,
+                ),
+                "max_resources": _automation_int(
+                    limits.get("max_resources", d_limits["max_resources"]),
+                    d_limits["max_resources"],
+                    1,
+                    500,
+                    "一轮最多试资源数",
+                    strict,
+                ),
+                "resource_delay_seconds": _automation_int(
+                    limits.get("resource_delay_seconds", d_limits["resource_delay_seconds"]),
+                    d_limits["resource_delay_seconds"],
+                    0,
+                    60,
+                    "资源之间歇",
+                    strict,
+                ),
+                "max_dirs": _automation_int(
+                    limits.get("max_dirs", d_limits["max_dirs"]),
+                    d_limits["max_dirs"],
+                    0,
+                    200,
+                    "列分享最多目录数",
+                    strict,
+                ),
+                "preview_files": _automation_int(
+                    limits.get("preview_files", d_limits["preview_files"]),
+                    d_limits["preview_files"],
+                    0,
+                    50,
+                    "先看分享文件数",
+                    strict,
+                ),
+            },
+        }
+
+    def get_subscription_automation_settings(self) -> dict:
+        with self.db() as conn:
+            raw = _meta(conn).get("subscription_automation_settings", "")
+        try:
+            stored = json.loads(raw) if raw else {}
+        except (TypeError, json.JSONDecodeError):
+            stored = {}
+        merged = self._merge_subscription_automation(stored, {})
+        return self._normalize_subscription_automation(merged, strict=False)
+
+    def update_subscription_automation_settings(self, payload: object) -> dict:
+        if not isinstance(payload, dict):
+            raise ServiceError("订阅设置参数格式有误", 400, "invalid_subscription_automation")
+        for section in self._subscription_automation_defaults():
+            if section in payload and not isinstance(payload[section], dict):
+                raise ServiceError("订阅设置参数格式有误", 400, "invalid_subscription_automation")
+        current = self.get_subscription_automation_settings()
+        merged = self._merge_subscription_automation(current, payload)
+        normalized = self._normalize_subscription_automation(merged, strict=True)
+        with self.db() as conn:
+            _set_meta(
+                conn,
+                "subscription_automation_settings",
+                json.dumps(normalized, ensure_ascii=False),
+            )
+        return normalized
+
     def get_subscription_settings(self) -> dict:
         with self.db() as conn:
             raw = _meta(conn).get("subscription_provider_settings", "")
@@ -4022,6 +4396,7 @@ class AppService:
             "items": items,
             "total": len(items),
             "tmdb_configured": bool(str(settings.get("tmdb_api_key") or "").strip()),
+            "automation": self.get_subscription_automation_settings(),
         }
 
     def add_subscription(self, payload: object) -> dict:

@@ -606,6 +606,13 @@ class WebHandler(BaseHTTPRequestHandler):
                     "POST": WebHandler._api_subscriptions_settings_update,
                 }
             )
+        if path == "/api/subscriptions/automation":
+            return allow(
+                {
+                    "GET": WebHandler._api_subscriptions_automation_get,
+                    "POST": WebHandler._api_subscriptions_automation_update,
+                }
+            )
         if path == "/api/subscriptions/discover":
             return allow({"POST": WebHandler._api_subscriptions_discover})
         if path == "/api/subscriptions/browser/check":
@@ -1031,6 +1038,16 @@ class WebHandler(BaseHTTPRequestHandler):
         self, service, session, token, method, path, query
     ) -> None:
         self._send_json(200, service.update_subscription_settings(self._read_json()))
+
+    def _api_subscriptions_automation_get(
+        self, service, session, token, method, path, query
+    ) -> None:
+        self._send_json(200, service.get_subscription_automation_settings())
+
+    def _api_subscriptions_automation_update(
+        self, service, session, token, method, path, query
+    ) -> None:
+        self._send_json(200, service.update_subscription_automation_settings(self._read_json()))
 
     def _api_subscriptions_discover(
         self, service, session, token, method, path, query

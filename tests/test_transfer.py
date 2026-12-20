@@ -166,6 +166,67 @@ class TransferServiceTests(unittest.TestCase):
         self.addCleanup(self.service.close)
         self.addCleanup(self._tmp.cleanup)
 
+    def test_subscription_automation_settings_validate_and_save(self) -> None:
+        initial = self.service.get_subscription_automation_settings()
+        self.assertFalse(initial["check"]["enabled"])
+        self.assertEqual(initial["check"]["cadence"], "standard")
+        self.assertEqual(initial["check"]["new_interval_minutes"], 60)
+        self.assertEqual(initial["check"]["old_interval_minutes"], 720)
+        self.assertEqual(
+            initial["notify"]["events"],
+            ["new_resources", "new_subscription", "manual_transfer", "long_not_found"],
+        )
+        updated = self.service.update_subscription_automation_settings(
+            {
+                "check": {
+                    "enabled": True,
+                    "cadence": "custom",
+                    "new_interval_minutes": 15,
+                    "old_interval_minutes": 120,
+                    "movie_start": "now",
+                },
+                "filters": {
+                    "top_n": 3,
+                    "chinese_subs": True,
+                    "min_size_gb": 2,
+                    "max_size_gb": 50,
+                    "exclude_words": "CAM",
+                },
+                "notify": {"events": ["new_resources", "new_resources", "long_not_found"]},
+            }
+        )
+        self.assertTrue(updated["check"]["enabled"])
+        self.assertEqual(updated["check"]["cadence"], "custom")
+        self.assertEqual(updated["check"]["new_interval_minutes"], 15)
+        self.assertEqual(updated["check"]["old_interval_minutes"], 120)
+        self.assertEqual(updated["check"]["movie_start"], "now")
+        self.assertEqual(updated["filters"]["top_n"], 3)
+        self.assertTrue(updated["filters"]["chinese_subs"])
+        self.assertEqual(updated["filters"]["min_size_gb"], 2)
+        self.assertEqual(updated["filters"]["max_size_gb"], 50)
+        self.assertEqual(updated["filters"]["priority"], "basic")
+        self.assertEqual(updated["notify"]["events"], ["new_resources", "long_not_found"])
+        self.assertEqual(updated["upgrade"]["upgrade_days"], 30)
+        with self.assertRaises(ServiceError):
+            self.service.update_subscription_automation_settings(
+                {"check": {"cadence": "bogus"}}
+            )
+        with self.assertRaises(ServiceError):
+            self.service.update_subscription_automation_settings(
+                {"check": {"new_interval_minutes": 0}}
+            )
+        with self.assertRaises(ServiceError):
+            self.service.update_subscription_automation_settings(
+                {"filters": {"min_size_gb": 10, "max_size_gb": 5}}
+            )
+        with self.assertRaises(ServiceError):
+            self.service.update_subscription_automation_settings(
+                {"notify": {"events": ["bogus_event"]}}
+            )
+        current = self.service.get_subscription_automation_settings()
+        self.assertTrue(current["check"]["enabled"])
+        self.assertEqual(current["filters"]["max_size_gb"], 50)
+
     def test_notification_command_accepts_links_and_lists_tasks(self) -> None:
         with patch.object(
             self.service, "submit_transfer_link", return_value="已接收"
