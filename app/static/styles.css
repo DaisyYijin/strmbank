@@ -6635,3 +6635,24 @@ html[data-theme="dark"] .subscription-detail-active.status-error .subscription-d
   .automation-actions { align-items: stretch; }
   .automation-actions .btn { width: 100%; }
 }
+.subscription-health { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.subscription-health-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.subscription-health-title { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.subscription-health-title strong { color: var(--text); font-size: 13px; }
+.subscription-health-title small { color: var(--muted); font-size: 11px; line-height: 1.45; }
+.subscription-health-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.subscription-health-row label { color: var(--muted); font-size: 12px; }
+.subscription-health-row input { flex: 1 1 150px; min-width: 0; height: 34px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel-2); color: var(--text); font: 600 13px/1.2 var(--mono); }
+.subscription-health-next { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.subscription-health-status { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.subscription-health-status.ok { color: #15803d; }
+.subscription-health-status.error { color: #b91c1c; }
+html[data-theme="dark"] .subscription-health-status.ok { color: #86efac; }
+html[data-theme="dark"] .subscription-health-status.error { color: #fca5a5; }
+.subscription-health-message { display: flex; align-items: flex-start; gap: 6px; margin: 0; padding: 8px 10px; border-radius: 9px; background: rgba(239, 68, 68, .09); color: #b91c1c; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+html[data-theme="dark"] .subscription-health-message { color: #fca5a5; }
+.subscription-health-note { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
+@media (max-width: 720px) {
+  .subscription-health-row input { flex-basis: 120px; }
+  .subscription-health-next { white-space: normal; }
+}

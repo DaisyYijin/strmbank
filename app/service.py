@@ -300,6 +300,12 @@ class AppService:
         self._subscription_captcha_lock = threading.Lock()
         self._subscription_captcha_sessions: dict[str, dict] = {}
         self._subscription_check_lock = threading.Lock()
+        self._source_operation_locks = {
+            name: threading.RLock() for name in self._subscription_provider_names()
+        }
+        self._source_health_lock = threading.Lock()
+        self._source_health_state_lock = threading.Lock()
+        self._source_health_attempts: dict[str, float] = {}
         self.active_library_id: int | None = None
         self.active_run_id: int | None = None
         self.stop_event = threading.Event()
@@ -307,7 +313,10 @@ class AppService:
         self._notification_thread: threading.Thread | None = None
         self.organizer_lock = threading.Lock()
         self.scraper_lock = threading.Lock()
-        self._checkin_locks = {"re0": threading.Lock(), "dian": threading.Lock()}
+        self._checkin_locks = {
+            "re0": self._source_operation_locks["RE0"],
+            "dian": self._source_operation_locks["颠影"],
+        }
         self._checkin_last_attempt = {"re0": 0.0, "dian": 0.0}
         self._scraper_state_lock = threading.Lock()
         self._scraper_state: dict = {"running": False, "progress": {}}
@@ -2877,6 +2886,385 @@ class AppService:
                 json.dumps(stored, ensure_ascii=False),
             )
 
+    def _source_health_defaults(self) -> dict[str, dict]:
+        return {
+            name: {
+                "enabled": False,
+                "cron": "0 4 * * *",
+                "last_run_at": "",
+                "last_attempt_at": 0.0,
+                "last_ok": None,
+                "last_status": "",
+                "last_message": "",
+                "failure_notified": False,
+            }
+            for name in self._subscription_provider_names()
+        }
+
+    def _load_source_health(self) -> dict[str, dict]:
+        with self.db() as conn:
+            raw = _meta(conn).get("subscription_source_health", "")
+        try:
+            stored = json.loads(raw) if raw else {}
+        except (TypeError, json.JSONDecodeError):
+            stored = {}
+        if not isinstance(stored, dict):
+            stored = {}
+        result = self._source_health_defaults()
+        for name, defaults in result.items():
+            row = stored.get(name)
+            if not isinstance(row, dict):
+                continue
+            state = dict(defaults)
+            state["enabled"] = bool(row.get("enabled", defaults["enabled"]))
+            state["cron"] = str(row.get("cron", defaults["cron"]) or "")
+            state["last_run_at"] = str(row.get("last_run_at") or "")
+            try:
+                state["last_attempt_at"] = float(row.get("last_attempt_at") or 0.0)
+            except (TypeError, ValueError):
+                state["last_attempt_at"] = 0.0
+            raw_ok = row.get("last_ok")
+            state["last_ok"] = raw_ok if raw_ok in (True, False) else None
+            state["last_status"] = str(row.get("last_status") or "")
+            state["last_message"] = str(row.get("last_message") or "")
+            state["failure_notified"] = bool(row.get("failure_notified", False))
+            result[name] = state
+        return result
+
+    def _save_source_health(self, data: dict) -> None:
+        with self.db() as conn:
+            _set_meta(
+                conn,
+                "subscription_source_health",
+                json.dumps(data, ensure_ascii=False),
+            )
+
+    def _source_health_cron_next_runs(self, expression: str) -> list[str]:
+        try:
+            normalized = normalize_cron_expression(expression)
+            if not normalized:
+                return []
+            return [
+                item.isoformat()
+                for item in cron_next_runs(normalized, datetime.now().astimezone(), 5)
+            ]
+        except CronError:
+            return []
+
+    def get_source_health(self) -> dict:
+        sources = {}
+        for name, state in self._load_source_health().items():
+            sources[name] = {
+                "enabled": bool(state["enabled"]),
+                "cron": state["cron"],
+                "cron_next_runs": self._source_health_cron_next_runs(state["cron"]),
+                "last_run_at": state["last_run_at"],
+                "last_ok": state["last_ok"],
+                "last_status": state["last_status"],
+                "last_message": state["last_message"],
+            }
+        return {"sources": sources}
+
+    def update_source_health(self, payload: object) -> dict:
+        if not isinstance(payload, dict):
+            raise ServiceError("来源自检配置格式有误", 400, "invalid_source_health")
+        source = str(payload.get("source") or "").strip()
+        if source not in self._subscription_provider_names():
+            raise ServiceError("未知的订阅来源", 400, "invalid_source_health_source")
+        with self._source_health_state_lock:
+            data = self._load_source_health()
+            state = data[source]
+            changed = False
+            if "enabled" in payload:
+                enabled = payload.get("enabled")
+                if not isinstance(enabled, bool):
+                    raise ServiceError("来源自检开关格式有误", 400, "invalid_source_health")
+                if state["enabled"] != enabled:
+                    state["enabled"] = enabled
+                    changed = True
+            if "cron" in payload:
+                try:
+                    cron = normalize_cron_expression(payload.get("cron"))
+                except CronError as exc:
+                    raise ServiceError(
+                        f"来源自检 Cron 表达式格式有误：{exc}",
+                        400,
+                        "invalid_source_health_cron",
+                    ) from exc
+                if state["cron"] != cron:
+                    state["cron"] = cron
+                    changed = True
+            if state["enabled"] and not state["cron"]:
+                raise ServiceError("启用来源自检时 Cron 不能为空", 400, "invalid_source_health_cron")
+            if changed:
+                state["last_run_at"] = utc_now()
+                state["failure_notified"] = False
+            self._save_source_health(data)
+        return self.get_source_health()
+
+    def _note_source_health_manual_success(self, name: str) -> None:
+        if name not in self._subscription_provider_names():
+            return
+        with self._source_health_state_lock:
+            data = self._load_source_health()
+            state = data[name]
+            state.update(
+                {
+                    "last_run_at": utc_now(),
+                    "last_ok": True,
+                    "last_status": "ok",
+                    "last_message": "手动登录验证通过",
+                    "failure_notified": False,
+                }
+            )
+            self._save_source_health(data)
+
+    def _source_health_failure_status(self, message: str) -> str:
+        low = str(message or "").lower()
+        markers = (
+            "验证",
+            "captcha",
+            "turnstile",
+            "cloudflare",
+            "人机",
+            "登录",
+            "未配置",
+            "需要",
+            "token",
+            "授权",
+            "滑块",
+        )
+        return "warning" if any(marker in low for marker in markers) else "error"
+
+    def _probe_source_health(self, name: str, provider: dict) -> dict:
+        if name in {"盘搜", "TG 频道", "RE0", "颠影"}:
+            try:
+                result = self._test_subscription_provider_impl({"name": name})
+            except Exception as exc:  # noqa: BLE001
+                return {
+                    "ok": False,
+                    "status": self._source_health_failure_status(str(exc)),
+                    "message": str(exc),
+                }
+            if result.get("ok"):
+                return {
+                    "ok": True,
+                    "status": "ok",
+                    "message": str(result.get("message") or "站点和登录状态正常"),
+                }
+            message = str(result.get("message") or "来源自检失败")
+            return {
+                "ok": False,
+                "status": self._source_health_failure_status(message),
+                "message": message,
+            }
+        if name == "观影":
+            browser_config = self._guanying_browser_config()
+            if not browser_config:
+                return {
+                    "ok": False,
+                    "status": "warning",
+                    "message": "缺少浏览器配置，无法自检",
+                }
+            base = str(provider.get("base_url") or "").rstrip("/")
+            username = str(provider.get("username") or "")
+            if not base:
+                return {
+                    "ok": False,
+                    "status": "warning",
+                    "message": "未配置观影站点地址",
+                }
+            session = self._load_guanying_browser_session(base, username)
+            if not session:
+                return {
+                    "ok": False,
+                    "status": "warning",
+                    "message": "观影尚未保存浏览器会话，请手动登录",
+                }
+            lookup = guanying_browser_lookup(
+                base,
+                "测试",
+                "",
+                "",
+                "",
+                "",
+                session,
+                browser_config,
+            )
+            if lookup.get("session_expired"):
+                return {
+                    "ok": False,
+                    "status": "warning",
+                    "message": "观影登录状态已失效，请重新登录",
+                }
+            if not lookup.get("ok"):
+                message = str(lookup.get("message") or "观影站点探测失败")
+                return {
+                    "ok": False,
+                    "status": self._source_health_failure_status(message),
+                    "message": message,
+                }
+            self._mark_provider_logged_in("观影")
+            return {"ok": True, "status": "ok", "message": "观影站点和登录状态正常"}
+        if name == "不太灵影视":
+            token = str(provider.get("token") or "").strip()
+            if not token:
+                return {
+                    "ok": False,
+                    "status": "warning",
+                    "message": "不太灵尚未保存登录 Token，请手动登录",
+                }
+            result = search_source("不太灵影视", provider, "测试")
+            if str(result.get("status") or "") in {"ok", "empty"}:
+                self._mark_provider_logged_in("不太灵影视")
+                return {"ok": True, "status": "ok", "message": "不太灵站点和 Token 状态正常"}
+            message = str(result.get("message") or "不太灵探测失败")
+            return {
+                "ok": False,
+                "status": self._source_health_failure_status(message),
+                "message": message,
+            }
+        return {"ok": False, "status": "error", "message": "未知来源"}
+
+    def _source_health_due(self, now: datetime | None = None) -> list[str]:
+        now_local = now or datetime.now().astimezone()
+        if now_local.tzinfo is None:
+            now_local = now_local.replace(tzinfo=datetime.now().astimezone().tzinfo)
+        with self.db() as conn:
+            raw = _meta(conn).get("subscription_provider_settings", "")
+        config = self._load_subscription_settings(raw)
+        health = self._load_source_health()
+        due: list[str] = []
+        missing_last_run: list[str] = []
+        for name in self._subscription_provider_names():
+            provider = config["providers"].get(name) or {}
+            state = health[name]
+            if not state.get("enabled") or not provider.get("enabled"):
+                continue
+            expression = str(state.get("cron") or "")
+            if not expression:
+                continue
+            try:
+                normalized = normalize_cron_expression(expression)
+            except CronError:
+                continue
+            last = parse_utc(state.get("last_run_at"))
+            if last is None:
+                missing_last_run.append(name)
+                continue
+            try:
+                runs = cron_next_runs(normalized, last.astimezone(), 1)
+            except CronError:
+                continue
+            if runs and runs[0] <= now_local:
+                due.append(name)
+        if missing_last_run:
+            with self._source_health_state_lock:
+                data = self._load_source_health()
+                for name in missing_last_run:
+                    data[name]["last_run_at"] = utc_now()
+                self._save_source_health(data)
+        return due
+
+    def _run_source_health_check(self, name: str) -> None:
+        if name not in self._subscription_provider_names():
+            return
+        with self.db() as conn:
+            raw = _meta(conn).get("subscription_provider_settings", "")
+        config = self._load_subscription_settings(raw)
+        provider = config["providers"].get(name) or {}
+        state = self._load_source_health().get(name) or {}
+        if not state.get("enabled") or not provider.get("enabled"):
+            return
+        lock = self._source_operation_locks.get(name)
+        if lock is not None:
+            lock.acquire()
+        try:
+            result = self._probe_source_health(name, provider)
+        except Exception as exc:  # noqa: BLE001
+            result = {
+                "ok": False,
+                "status": "error",
+                "message": str(exc),
+            }
+        finally:
+            if lock is not None:
+                lock.release()
+        ok = bool(result.get("ok"))
+        status = str(result.get("status") or ("ok" if ok else "error"))
+        message = str(result.get("message") or ("正常" if ok else "自检失败"))
+        with self._source_health_state_lock:
+            data = self._load_source_health()
+            current = data[name]
+            previous_ok = current.get("last_ok")
+            was_notified = bool(current.get("failure_notified"))
+            current.update(
+                {
+                    "last_run_at": utc_now(),
+                    "last_attempt_at": time.time(),
+                    "last_ok": ok,
+                    "last_status": status,
+                    "last_message": message,
+                }
+            )
+            should_notify = (not ok) and (not was_notified)
+            if ok:
+                current["failure_notified"] = False
+            elif should_notify:
+                current["failure_notified"] = True
+            self._save_source_health(data)
+        if should_notify:
+            self.add_log(
+                f"来源自检异常：{name}",
+                "warning" if status == "warning" else "error",
+                "subscription",
+                f"{message}\n请到 订阅设置 → 订阅源 手动处理。",
+            )
+            self.notify_event(
+                f"来源自检异常：{name}",
+                f"{message}\n请到 订阅设置 → 订阅源 手动处理。",
+            )
+        elif ok and previous_ok is False:
+            self.add_log(
+                f"来源自检恢复：{name}",
+                "info",
+                "subscription",
+                message,
+            )
+
+    def _source_health_tick(self, now: datetime | None = None) -> None:
+        if not self._source_health_lock.acquire(blocking=False):
+            return
+        try:
+            due = self._source_health_due(now)
+            if not due:
+                self._source_health_lock.release()
+                return
+            started_at = utc_now()
+            attempt_at = time.time()
+            with self._source_health_state_lock:
+                data = self._load_source_health()
+                for name in due:
+                    data[name]["last_run_at"] = started_at
+                    data[name]["last_attempt_at"] = attempt_at
+                self._save_source_health(data)
+
+            def worker(names: list[str] = due) -> None:
+                try:
+                    for source_name in names:
+                        self._run_source_health_check(source_name)
+                finally:
+                    self._source_health_lock.release()
+
+            threading.Thread(
+                target=worker,
+                name="strmbank-source-health",
+                daemon=True,
+            ).start()
+        except Exception:
+            self._source_health_lock.release()
+            raise
+
     def _check_subscription_once(
         self,
         subscription: dict,
@@ -3465,20 +3853,28 @@ class AppService:
 
     def test_subscription_provider(self, payload: object) -> dict:
         name = str(payload.get("name") or "未知来源") if isinstance(payload, dict) else "未知来源"
-        self.add_log(f"正在登录资源来源：{name}", "info", "subscription")
+        lock = self._source_operation_locks.get(name)
+        if lock is not None:
+            lock.acquire()
         try:
-            result = self._test_subscription_provider_impl(payload)
-        except Exception as exc:
-            self.add_log(f"{name} 登录失败：{exc}", "error", "subscription", detail=str(exc))
-            raise
-        message = str(result.get("message") or "")
-        if result.get("ok"):
-            self.add_log(f"{name} 登录成功：{message}", "success", "subscription")
-        elif result.get("need_captcha"):
-            self.add_log(f"{name} 等待手动完成验证", "warning", "subscription", detail=message)
-        else:
-            self.add_log(f"{name} 登录失败：{message}", "error", "subscription", detail=message)
-        return result
+            self.add_log(f"正在登录资源来源：{name}", "info", "subscription")
+            try:
+                result = self._test_subscription_provider_impl(payload)
+            except Exception as exc:
+                self.add_log(f"{name} 登录失败：{exc}", "error", "subscription", detail=str(exc))
+                raise
+            message = str(result.get("message") or "")
+            if result.get("ok"):
+                self.add_log(f"{name} 登录成功：{message}", "success", "subscription")
+                self._note_source_health_manual_success(name)
+            elif result.get("need_captcha"):
+                self.add_log(f"{name} 等待手动完成验证", "warning", "subscription", detail=message)
+            else:
+                self.add_log(f"{name} 登录失败：{message}", "error", "subscription", detail=message)
+            return result
+        finally:
+            if lock is not None:
+                lock.release()
 
     def _test_subscription_provider_impl(self, payload: object) -> dict:
         if not isinstance(payload, dict):
@@ -4249,6 +4645,7 @@ class AppService:
         message = str(result.get("message") or "")
         if result.get("ok"):
             self.add_log(f"{label} 登录成功：{message}", "success", "subscription")
+            self._note_source_health_manual_success(label)
         elif result.get("need_captcha"):
             self.add_log(f"{label} 验证码未通过：{message}", "warning", "subscription")
         else:
@@ -4653,28 +5050,31 @@ class AppService:
                     "items": [],
                 }
             if name == "观影":
-                result = self._guanying_provider_search(
-                    provider, query, original_title=original_title, media_type=media_type, tmdb_id=tmdb_id, year=year
-                )
+                with self._source_operation_locks["观影"]:
+                    result = self._guanying_provider_search(
+                        provider, query, original_title=original_title, media_type=media_type, tmdb_id=tmdb_id, year=year
+                    )
             elif name == "不太灵影视":
-                result = self._mukaku_provider_search(
-                    provider, query, original_title=original_title, media_type=media_type, tmdb_id=tmdb_id, year=year
-                )
+                with self._source_operation_locks["不太灵影视"]:
+                    result = self._mukaku_provider_search(
+                        provider, query, original_title=original_title, media_type=media_type, tmdb_id=tmdb_id, year=year
+                    )
             elif name in {"RE0", "颠影"}:
                 browser_config = self._guanying_browser_config()
                 if not browser_config:
                     result = {"status": "error", "message": f"{name} 需要内置浏览器，请先下载内置浏览器或填写程序路径", "items": []}
                 elif name == "RE0":
                     base = str(provider.get("base_url") or "https://re0.me").rstrip("/")
-                    operation = re0_browser_operation(
-                        base,
-                        str(provider.get("username") or ""),
-                        str(provider.get("password") or ""),
-                        media_type,
-                        tmdb_id,
-                        browser_config,
-                        self._load_named_browser_session("re0_browser_session", base),
-                    )
+                    with self._source_operation_locks[name]:
+                        operation = re0_browser_operation(
+                            base,
+                            str(provider.get("username") or ""),
+                            str(provider.get("password") or ""),
+                            media_type,
+                            tmdb_id,
+                            browser_config,
+                            self._load_named_browser_session("re0_browser_session", base),
+                        )
                     if operation.get("ok") and operation.get("storage_state"):
                         self._save_named_browser_session("re0_browser_session", operation["storage_state"], base)
                     items = operation.get("items") or []
@@ -4687,15 +5087,16 @@ class AppService:
                     dian_base = self._subscription_test_url(
                         str(provider.get("base_url") or "https://m.dian115.com")
                     )
-                    operation = dian_browser_operation(
-                        str(provider.get("email") or provider.get("username") or ""),
-                        str(provider.get("password") or ""),
-                        media_type,
-                        tmdb_id,
-                        browser_config,
-                        self._load_named_browser_session("dian_browser_session", dian_base),
-                        base_url=dian_base,
-                    )
+                    with self._source_operation_locks[name]:
+                        operation = dian_browser_operation(
+                            str(provider.get("email") or provider.get("username") or ""),
+                            str(provider.get("password") or ""),
+                            media_type,
+                            tmdb_id,
+                            browser_config,
+                            self._load_named_browser_session("dian_browser_session", dian_base),
+                            base_url=dian_base,
+                        )
                     if operation.get("ok") and operation.get("storage_state"):
                         self._save_named_browser_session("dian_browser_session", operation["storage_state"], dian_base)
                     items = operation.get("items") or []
@@ -4873,7 +5274,8 @@ class AppService:
         title = str(payload.get("title") or "").strip()
         clean_title = re.sub(r"\s*·\s*待解锁.*$", "", title).strip() or title or "资源"
         subscription_id = str(payload.get("subscription_id") or "").strip()
-        result = self._unlock_item_from_source(source, payload)
+        with self._source_operation_locks[source]:
+            result = self._unlock_item_from_source(source, payload)
         if not result.get("ok"):
             raise ServiceError(
                 str(result.get("message") or f"{source} 解锁失败"), 400, "source_unlock_failed"
@@ -8380,5 +8782,9 @@ class AppService:
                     self._subscription_check_tick()
                 except Exception:  # noqa: BLE001 - keep the scheduler alive
                     logger.exception("订阅自动检查异常")
+                try:
+                    self._source_health_tick()
+                except Exception:  # noqa: BLE001 - keep the scheduler alive
+                    logger.exception("订阅源定时自检异常")
             except Exception:  # noqa: BLE001 - keep the scheduler alive
                 logger.exception("定时调度检查异常")

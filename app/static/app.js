@@ -138,6 +138,7 @@
     subscriptionAutomationSection: "check",
     subscriptionCaptcha: null,
     sourceCheckins: null,
+    sourceHealth: null,
     loginDirtyProviders: new Set(),
     aliyunQr: null,
     aliyunQrTimer: null,
@@ -1403,6 +1404,50 @@
     </div>`;
   }
 
+  function subscriptionSourceHealthHtml(name, health, sourceEnabled) {
+    const h = health || {
+      enabled: false,
+      cron: "0 4 * * *",
+      cron_next_runs: [],
+      last_ok: null,
+      last_status: "",
+      last_message: "",
+      last_run_at: "",
+    };
+    const next = Array.isArray(h.cron_next_runs) && h.cron_next_runs.length ? h.cron_next_runs[0] : "";
+    let statusText = "等待首次自检";
+    let statusTone = "muted";
+    if (sourceEnabled === false) {
+      statusText = "来源未启用，自检不会执行";
+    } else if (!h.enabled) {
+      statusText = "未开启";
+    } else if (h.last_ok === true) {
+      statusText = `最近正常${h.last_run_at ? `（${formatDateTime(h.last_run_at)}）` : ""}`;
+      statusTone = "ok";
+    } else if (h.last_ok === false) {
+      statusText = `最近异常${h.last_run_at ? `（${formatDateTime(h.last_run_at)}）` : ""}`;
+      statusTone = "error";
+    }
+    const message = h.last_ok === false && h.last_message
+      ? `<p class="subscription-health-message">${icon("alert", 14)}<span>${esc(h.last_message)}</span></p>`
+      : "";
+    return `<section class="subscription-health" data-health-source="${esc(name)}">
+      <div class="subscription-health-head">
+        <div class="subscription-health-title"><strong>定时自检</strong><small>定期确认站点和账号状态；不自动重登、不处理验证码</small></div>
+        <label class="subscription-provider-toggle"><span>${h.enabled ? "已开启" : "未开启"}</span><input id="source-health-toggle" data-source="${esc(name)}" type="checkbox" ${h.enabled ? "checked" : ""}><span class="switch" aria-hidden="true"></span></label>
+      </div>
+      <div class="subscription-health-row">
+        <label for="source-health-cron">Cron</label>
+        <input id="source-health-cron" data-source="${esc(name)}" type="text" value="${esc(h.cron || "")}" placeholder="0 4 * * *" spellcheck="false" autocomplete="off" aria-label="来源自检 Cron 表达式">
+        <span class="subscription-health-next" id="source-health-next">下次：${next ? esc(formatDateTime(next)) : "—"}</span>
+      </div>
+      <div class="form-error" id="source-health-cron-error" role="alert" hidden></div>
+      <div class="subscription-health-status ${statusTone}">${icon(statusTone === "error" ? "alert" : statusTone === "ok" ? "check" : "clock", 14)}<span>${esc(statusText)}</span></div>
+      ${message}
+      <p class="subscription-health-note">异常会通过现有通知渠道提醒；自检不会触发签到、解锁或转存。</p>
+    </section>`;
+  }
+
   function subscriptionSettingsViewHtml() {
     const data = state.subscriptionSettings;
     if (!data) return loadingPanelHtml("正在读取订阅源…");
@@ -1418,6 +1463,7 @@
     }
     state.subscriptionSourceKey = selectedName;
     const selected = orderedProviders.find((provider) => provider.name === selectedName);
+    const sourceHealth = state.sourceHealth?.sources?.[selectedName] || null;
     const browser = data.browser || {};
     const browserStatus = state.subscriptionBrowserStatus;
     const download = state.subscriptionBrowserDownload || { state: "missing" };
@@ -1504,6 +1550,7 @@
                   </label>
                 </div>
                 <div class="subscription-provider-fields">${fieldsHtml}</div>
+                ${subscriptionSourceHealthHtml(selectedName, sourceHealth, selected.enabled)}
               </section>` : `<div class="subscription-source-empty">暂无可配置的资源来源</div>`}
               ${(() => {
                 const sourceKey = selectedName === "RE0" ? "re0" : selectedName === "颠影" ? "dian" : "";
@@ -1560,8 +1607,9 @@
             <div class="form-error" id="subscription-settings-error" role="alert" hidden></div>
             <div class="form-actions">
               ${(() => {
-                const loggedIn = Boolean(selected?.logged_in) && !state.loginDirtyProviders.has(selectedName);
-                const relogin = Boolean(selected?.logged_in) && state.loginDirtyProviders.has(selectedName);
+                const healthFailed = Boolean(sourceHealth && (sourceHealth.last_ok === false || ["warning", "error"].includes(sourceHealth.last_status)));
+                const loggedIn = Boolean(selected?.logged_in) && !state.loginDirtyProviders.has(selectedName) && !healthFailed;
+                const relogin = (Boolean(selected?.logged_in) && state.loginDirtyProviders.has(selectedName)) || healthFailed;
                 return `<button class="btn btn-secondary" type="button" data-action="test-subscription-source" ${loggedIn ? 'disabled aria-label="当前来源已登录"' : ""}>${icon(loggedIn ? "check" : "user", 16)}${loggedIn ? "已登录" : relogin ? "重新登录" : "登录"}</button>`;
               })()}
               <button class="btn btn-primary" type="submit">${icon("save", 16)}保存当前来源设置</button>
@@ -2172,6 +2220,26 @@
     }
   }
 
+  async function saveSourceHealth(source, payload, input) {
+    if (!source) return;
+    if (input) input.disabled = true;
+    try {
+      state.sourceHealth = await api("/api/subscriptions/health/config", {
+        method: "POST",
+        body: { source, ...payload },
+      });
+      if ("enabled" in payload) {
+        showToast(payload.enabled ? "已开启定时自检" : "已关闭定时自检", "success");
+      } else {
+        showToast("自检 Cron 已保存", "success");
+      }
+      render();
+    } catch (error) {
+      if (error.status !== 401) showToast(error.message || "保存来源自检失败", "error");
+      if (input && document.body.contains(input)) input.disabled = false;
+    }
+  }
+
   async function setSourceCheckinMode(source, mode, button) {
     if (!source || !mode) return;
     if (button) button.disabled = true;
@@ -2238,6 +2306,11 @@
       if (data.ok) {
         state.loginDirtyProviders.delete(name);
         await refreshSubscriptionSettingsState();
+        try {
+          state.sourceHealth = await api("/api/subscriptions/health");
+        } catch (error) {
+          if (error.status !== 401) showToast(error.message || "刷新来源自检状态失败", "error");
+        }
       }
       showToast(data.message || (data.ok ? "登录成功" : "登录失败"), data.ok ? "success" : "error");
       render();
@@ -3091,6 +3164,7 @@
 
 let cronPreviewTimer = null;
 let sourceCronPreviewTimer = null;
+let sourceHealthCronPreviewTimer = null;
 const yamlAnalysisTimers = {};
 
   function cronNextRunsHtml(runs) {
@@ -3176,6 +3250,39 @@ const yamlAnalysisTimers = {};
       const current = document.getElementById("source-checkin-cron");
       if (!current || current.value.trim() !== expression) return;
       list.innerHTML = cronNextRunsLinesHtml([]);
+      if (errorEl) {
+        errorEl.textContent = error.message || "Cron 表达式格式有误";
+        errorEl.hidden = false;
+      }
+    }
+  }
+
+  async function refreshSourceHealthCronPreview() {
+    const input = document.getElementById("source-health-cron");
+    const nextEl = document.getElementById("source-health-next");
+    const errorEl = document.getElementById("source-health-cron-error");
+    if (!input) return;
+    const expression = input.value.trim();
+    if (errorEl) {
+      errorEl.textContent = "";
+      errorEl.hidden = true;
+    }
+    if (!expression) {
+      if (nextEl) nextEl.textContent = "下次：—";
+      return;
+    }
+    try {
+      const data = await api(
+        `/api/sync/cron/preview?expression=${encodeURIComponent(expression)}`
+      );
+      const current = document.getElementById("source-health-cron");
+      if (!current || current.value.trim() !== expression) return;
+      const next = Array.isArray(data.next_runs) ? data.next_runs[0] : "";
+      if (nextEl) nextEl.textContent = "下次：" + (next ? formatDateTime(next) : "—");
+    } catch (error) {
+      const current = document.getElementById("source-health-cron");
+      if (!current || current.value.trim() !== expression) return;
+      if (nextEl) nextEl.textContent = "下次：—";
       if (errorEl) {
         errorEl.textContent = error.message || "Cron 表达式格式有误";
         errorEl.hidden = false;
@@ -5886,14 +5993,16 @@ adult:
         }
       }
     } else if (view === "subscriptions") {
-      const [subscriptionsData, subscriptionSettings, sourceCheckins] = await Promise.all([
+      const [subscriptionsData, subscriptionSettings, sourceCheckins, sourceHealth] = await Promise.all([
         api("/api/subscriptions"),
         api("/api/subscriptions/settings"),
         api("/api/subscriptions/checkins"),
+        api("/api/subscriptions/health"),
       ]);
       state.subscriptions = subscriptionsData;
       state.subscriptionSettings = subscriptionSettings;
       state.sourceCheckins = sourceCheckins;
+      state.sourceHealth = sourceHealth;
       state.subscriptionCaptcha = null;
       state.subscriptionSearched = false;
       state.subscriptionResults = [];
@@ -7639,6 +7748,14 @@ adult:
       sourceCronPreviewTimer = window.setTimeout(() => refreshSourceCronPreview(), 350);
       return;
     }
+    if (target instanceof HTMLInputElement && target.id === "source-health-cron") {
+      window.clearTimeout(sourceHealthCronPreviewTimer);
+      sourceHealthCronPreviewTimer = window.setTimeout(
+        () => refreshSourceHealthCronPreview(),
+        350
+      );
+      return;
+    }
     if (target instanceof HTMLInputElement && target.id === "strm-direct-domain") {
       updateStrmExample();
       return;
@@ -7693,6 +7810,14 @@ adult:
     }
     if (target instanceof HTMLInputElement && target.id === "source-checkin-cron") {
       await saveSourceCheckinCron(target.dataset.source || "", target.value.trim(), target);
+      return;
+    }
+    if (target instanceof HTMLInputElement && target.id === "source-health-toggle") {
+      await saveSourceHealth(target.dataset.source || "", { enabled: target.checked }, target);
+      return;
+    }
+    if (target instanceof HTMLInputElement && target.id === "source-health-cron") {
+      await saveSourceHealth(target.dataset.source || "", { cron: target.value.trim() }, target);
       return;
     }
     if (target instanceof HTMLInputElement && target.id === "scraper-enabled-toggle") {
@@ -7787,6 +7912,15 @@ adult:
       event.key === "Enter" &&
       event.target instanceof HTMLInputElement &&
       event.target.id === "source-checkin-cron"
+    ) {
+      event.preventDefault();
+      event.target.blur();
+      return;
+    }
+    if (
+      event.key === "Enter" &&
+      event.target instanceof HTMLInputElement &&
+      event.target.id === "source-health-cron"
     ) {
       event.preventDefault();
       event.target.blur();
