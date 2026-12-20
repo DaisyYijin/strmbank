@@ -6420,6 +6420,12 @@ adult:
     warning: "警告",
     error: "错误",
   };
+  const LOG_CONSOLE_LEVELS = {
+    info: "INFO",
+    success: "SUCCESS",
+    warning: "WARN",
+    error: "ERROR",
+  };
 
   function compactLogLine(line) {
     const text = String(line || "").trim();
@@ -6471,16 +6477,6 @@ adult:
     return text;
   }
 
-  function logFlowLineHtml(line) {
-    const text = String(line || "");
-    const arrowIndex = text.indexOf("→");
-    if (arrowIndex < 0) return esc(text);
-    const origin = text.slice(0, arrowIndex).trim();
-    const target = text.slice(arrowIndex + 1).trim();
-    const tone = /冗余|失败|错误|无法|缺少/.test(target) ? "warning" : "success";
-    return `<span class="log-flow-origin">${esc(origin)}</span><span class="log-flow-arrow">→</span><span class="log-flow-target tone-${tone}">${esc(target)}</span>`;
-  }
-
   function logMatchesFilters(log) {
     const filters = state.logFilters || {};
     const level = ["info", "success", "warning", "error"].includes(log.level) ? log.level : "info";
@@ -6496,27 +6492,16 @@ adult:
     return true;
   }
 
-  function logCardHtml(log) {
+  function logConsoleLineHtml(log) {
     const level = ["info", "success", "warning", "error"].includes(log.level) ? log.level : "info";
     const sourceKey = String(log.source || "system");
     const source = LOG_SOURCE_LABELS[sourceKey] || sourceKey;
     const detailText = String(log.detail || "").trim();
     const lines = detailText.split(/\r?\n/).map(compactLogLine).filter(Boolean);
-    const collapsed = lines.length > 2 || detailText.length > 280;
     const detailHtml = lines.length
-      ? `<div class="log-detail">${lines.map((line) => `<div class="log-detail-line">${logFlowLineHtml(line)}</div>`).join("")}</div>`
+      ? `<div class="log-console-detail">${lines.map((line) => `<div class="log-console-detail-line">${esc(line)}</div>`).join("")}</div>`
       : "";
-    const toggle = collapsed
-      ? `<details class="log-detail-toggle"><summary>${icon("chevronRight", 13)}<span>查看详细信息</span><small>${lines.length} 行</small></summary>${detailHtml}</details>`
-      : detailHtml;
-    return `<article class="log-card log-card-${level}" data-log-id="${esc(log.id || "")}">
-      <div class="log-card-head">
-        <div class="log-card-badges"><span class="log-level-badge level-${level}">${esc(LOG_LEVEL_LABELS[level] || level)}</span><span class="log-source-badge">${esc(source)}</span></div>
-        <time class="log-time">${esc(formatDateTime(log.created_at))}</time>
-      </div>
-      <div class="log-message">${esc(log.message || "")}</div>
-      ${toggle}
-    </article>`;
+    return `<div class="log-console-line log-console-${level}" data-log-id="${esc(log.id || "")}"><span class="log-console-time">${esc(formatDateTime(log.created_at, true))}</span> <span class="log-console-level">${esc(LOG_CONSOLE_LEVELS[level] || String(level).toUpperCase())}</span> <span class="log-console-source">[${esc(source)}]</span> <span class="log-console-message">${esc(log.message || "")}</span>${detailHtml}</div>`;
   }
 
   function logsTextHtml(logs) {
@@ -6527,7 +6512,7 @@ adult:
     if (!filtered.length) {
       return `<div class="log-empty"><span class="log-empty-icon">${icon("search", 22)}</span><strong>没有匹配的日志</strong><p>可以调整级别、来源或搜索关键词。</p><button class="btn btn-secondary btn-sm" type="button" data-action="clear-log-filters">清除筛选</button></div>`;
     }
-    return filtered.map(logCardHtml).join("");
+    return filtered.map(logConsoleLineHtml).join("");
   }
 
   function updateLogsDom(data) {
@@ -6546,7 +6531,7 @@ adult:
       state.logRenderKey = renderKey;
     }
     if (metaEl) {
-      metaEl.textContent = `共 ${data.total ?? logs.length} 条，实时刷新，显示最近 ${logs.length} 条，最新在前`;
+      metaEl.textContent = `控制台模式，共 ${data.total ?? logs.length} 条，实时刷新，显示最近 ${logs.length} 条，最新在前`;
     }
     if (summaryEl) {
       const active = state.logFilters.level || state.logFilters.source || state.logFilters.query;
@@ -6628,7 +6613,7 @@ adult:
       <div class="card-title-row">
         <div class="card-title">
           <span class="card-title-icon">${icon("clock", 19)}</span>
-          <div><h2>日志</h2><p id="logs-meta">共 ${esc(data.total ?? logs.length)} 条，实时刷新，显示最近 ${esc(logs.length)} 条，最新在前</p></div>
+          <div><h2>日志</h2><p id="logs-meta">控制台模式，共 ${esc(data.total ?? logs.length)} 条，实时刷新，显示最近 ${esc(logs.length)} 条，最新在前</p></div>
         </div>
         <div class="form-actions">
           <button class="btn btn-secondary btn-sm" type="button" data-action="refresh-logs">${icon("refresh", 14)}刷新</button>
