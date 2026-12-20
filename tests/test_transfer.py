@@ -635,6 +635,7 @@ class TransferServiceTests(unittest.TestCase):
         self.assertTrue(
             any("RE0签到" in message and "签到成功" in message for message in messages)
         )
+        self.assertEqual(sum("RE0签到" in message for message in messages), 1)
         self.assertTrue(any("今日已签到，跳过" in message for message in messages))
 
     def test_guanying_saved_session_marks_provider_logged_in(self) -> None:
