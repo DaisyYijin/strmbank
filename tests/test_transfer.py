@@ -658,6 +658,26 @@ class TransferServiceTests(unittest.TestCase):
             )
         )
 
+    def test_source_checkin_legacy_time_update_is_rejected(self) -> None:
+        self.service.update_source_checkin(
+            {
+                "source": "re0",
+                "enabled": True,
+                "cron": "35 9 * * MON",
+                "mode": "gamble",
+            }
+        )
+        self.service._save_checkin_result("re0", result="ok", ok=True)
+        before = self.service.get_source_checkins()["re0"]
+        with self.assertRaises(ServiceError) as legacy:
+            self.service.update_source_checkin({"source": "re0", "time": "07:15"})
+        self.assertEqual(legacy.exception.code, "invalid_checkin_cron")
+        after = self.service.get_source_checkins()["re0"]
+        self.assertEqual(after["cron"], before["cron"])
+        self.assertEqual(after["enabled"], before["enabled"])
+        self.assertEqual(after["mode"], before["mode"])
+        self.assertEqual(after["last_done"], before["last_done"])
+
     def test_scheduled_checkin_uses_cron(self) -> None:
         self.service.update_source_checkin(
             {"source": "re0", "enabled": True, "cron": "0 8 * * *"}

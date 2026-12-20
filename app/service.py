@@ -3500,6 +3500,12 @@ class AppService:
         config = self._load_checkin_config(source)
         if "enabled" in payload:
             config["enabled"] = bool(payload.get("enabled"))
+        if "cron" not in payload and "time" in payload:
+            raise ServiceError(
+                "签到时间已改为 Cron 表达式，请刷新页面后重试",
+                400,
+                "invalid_checkin_cron",
+            )
         if "cron" in payload:
             try:
                 cron = normalize_cron_expression(payload.get("cron"))
