@@ -85,6 +85,189 @@ class SubscriptionRulesTests(unittest.TestCase):
         self.assertAlmostEqual(subscription_rules.parse_size_gb("500 MB"), 500 / 1024)
         self.assertIsNone(subscription_rules.parse_size_gb(""))
 
+    def test_select_wash_strategy_uses_media_type_and_yaml_order(self) -> None:
+        strategies = [
+            {
+                "name": "分类策略",
+                "media_type": "movie",
+                "categories": ["电影/科幻"],
+            },
+            {"name": "电影一", "media_type": "movie", "categories": []},
+            {"name": "电影二", "media_type": "movie", "categories": []},
+        ]
+        selected = subscription_rules.select_wash_strategy(strategies, "movie")
+        self.assertEqual(selected["name"], "电影一")
+        self.assertIsNone(
+            subscription_rules.select_wash_strategy(strategies, "tv")
+        )
+
+    def test_wash_priority_uses_strategy_preference(self) -> None:
+        from app import organizer
+
+        strategy = organizer.parse_wash_yaml(
+            "电影洗版:\n  media_type: movie\n  prefer:\n    max_pix: 1080p\n"
+        )[0]
+        items = [
+            {
+                "title": "Movie 4K",
+                "url": "4k",
+                "source": "s",
+                "type": "115",
+                "size": "",
+            },
+            {
+                "title": "Movie 1080p",
+                "url": "1080",
+                "source": "s",
+                "type": "115",
+                "size": "",
+            },
+        ]
+        filters = {
+            "priority": "wash",
+            "min_size_gb": 0,
+            "max_size_gb": 0,
+            "chinese_subs": False,
+            "exclude_words": "",
+            "top_n": 0,
+            "custom_priority": "",
+        }
+        result = subscription_rules.filter_and_rank(
+            items, filters, wash_strategy=strategy
+        )
+        self.assertEqual([item["url"] for item in result], ["1080", "4k"])
+
+    def test_wash_without_strategy_falls_back_to_basic(self) -> None:
+        items = [
+            {
+                "title": "Movie 1080p",
+                "url": "1080",
+                "source": "s",
+                "type": "115",
+                "size": "",
+            },
+            {
+                "title": "Movie 4K",
+                "url": "4k",
+                "source": "s",
+                "type": "magnet",
+                "size": "",
+            },
+        ]
+        filters = {
+            "priority": "wash",
+            "min_size_gb": 0,
+            "max_size_gb": 0,
+            "chinese_subs": False,
+            "exclude_words": "",
+            "top_n": 0,
+            "custom_priority": "",
+        }
+        result = subscription_rules.filter_and_rank(
+            items, filters, wash_strategy=None
+        )
+        self.assertEqual([item["url"] for item in result], ["4k", "1080"])
+
+    def test_wash_priority_matches_subscription_metadata(self) -> None:
+        from app import organizer
+
+        strategy = organizer.parse_wash_yaml(
+            "剧集洗版:\n"
+            "  media_type: tv\n"
+            "  priority_level:\n"
+            "    - title: 测试剧\n"
+            "      resource_pix: 1080p\n"
+            "    - title: 测试剧\n"
+        )[0]
+        items = [
+            {
+                "title": "Show 2160p",
+                "url": "2160",
+                "source": "s",
+                "type": "115",
+                "size": "",
+            },
+            {
+                "title": "Show 1080p",
+                "url": "1080",
+                "source": "s",
+                "type": "115",
+                "size": "",
+            },
+            {
+                "title": "Show 1080p TC",
+                "url": "tc",
+                "source": "s",
+                "type": "115",
+                "size": "",
+            },
+        ]
+        filters = {
+            "priority": "wash",
+            "min_size_gb": 0,
+            "max_size_gb": 0,
+            "chinese_subs": False,
+            "exclude_words": "TC",
+            "top_n": 0,
+            "custom_priority": "",
+        }
+        result = subscription_rules.filter_and_rank(
+            items,
+            filters,
+            wash_strategy=strategy,
+            subscription={
+                "title": "测试剧",
+                "year": "2026",
+                "tmdb_id": "1",
+                "original_title": "Show",
+                "media_type": "tv",
+            },
+        )
+        self.assertEqual([item["url"] for item in result], ["1080", "2160"])
+
+    def test_custom_priority_keywords_and_exclude_words(self) -> None:
+        items = [
+            {
+                "title": "Movie 简中",
+                "url": "zh",
+                "source": "s",
+                "type": "115",
+                "size": "",
+            },
+            {
+                "title": "Movie 繁中",
+                "url": "cht",
+                "source": "s",
+                "type": "115",
+                "size": "",
+            },
+            {
+                "title": "Movie 英字",
+                "url": "en",
+                "source": "s",
+                "type": "115",
+                "size": "",
+            },
+            {
+                "title": "Movie 简中 TC",
+                "url": "tc",
+                "source": "s",
+                "type": "115",
+                "size": "",
+            },
+        ]
+        filters = {
+            "priority": "custom",
+            "custom_priority": "简中,繁中,英字",
+            "min_size_gb": 0,
+            "max_size_gb": 0,
+            "chinese_subs": False,
+            "exclude_words": "TC",
+            "top_n": 0,
+        }
+        result = subscription_rules.filter_and_rank(items, filters)
+        self.assertEqual([item["url"] for item in result], ["zh", "cht", "en"])
+
 
 if __name__ == "__main__":
     unittest.main()

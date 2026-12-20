@@ -200,6 +200,33 @@ class SubscriptionAutomationTests(unittest.TestCase):
         self.assertEqual(state["last_result"], "empty")
         self.assertNotIn("next_check_at", state)
 
+    def test_subscription_wash_strategy_reads_organizer_yaml(self) -> None:
+        self.service.update_organizer(
+            {
+                "wash": {
+                    "yaml": (
+                        "电影洗版:\n"
+                        "  media_type: movie\n"
+                        "  prefer:\n"
+                        "    max_pix: 1080p\n"
+                    )
+                }
+            }
+        )
+        strategy = self.service._subscription_wash_strategy("movie")
+        self.assertIsNotNone(strategy)
+        self.assertEqual(strategy["prefer_resolution"], "1080p")
+        self.assertIsNone(self.service._subscription_wash_strategy("tv"))
+
+    def test_invalid_wash_yaml_falls_back_to_basic(self) -> None:
+        with patch(
+            "app.service.organizer.parse_wash_yaml",
+            side_effect=ValueError("bad yaml"),
+        ):
+            self.assertIsNone(
+                self.service._subscription_wash_strategy("movie")
+            )
+
     def test_round_limits_due_subscriptions_and_stores_state(self) -> None:
         first = self._add("movie", "101", "第一部")
         self._add("movie", "102", "第二部")

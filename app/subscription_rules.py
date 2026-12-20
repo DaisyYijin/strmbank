@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 
+from . import organizer
+
 SIZE_RE = re.compile(r"([0-9]+(?:\.[0-9]+)?)\s*(TB|GB|MB|KB)", re.I)
 CHINESE_SUBS_RE = re.compile(
     r"中字|中文字幕|简体|繁体|繁简|简繁|内封|双语|中英|chs|cht", re.I
@@ -48,7 +50,29 @@ def _number(value: object, default: float) -> float:
         return default
 
 
-def filter_and_rank(items: list[dict], filters: dict) -> list[dict]:
+def select_wash_strategy(
+    strategies: list[dict], media_type: str
+) -> dict | None:
+    normalized_type = str(media_type or "").strip().lower()
+    for strategy in strategies or []:
+        if not isinstance(strategy, dict):
+            continue
+        if strategy.get("categories"):
+            continue
+        strategy_type = str(strategy.get("media_type") or "").strip().lower()
+        if strategy_type and strategy_type != normalized_type:
+            continue
+        return strategy
+    return None
+
+
+def filter_and_rank(
+    items: list[dict],
+    filters: dict,
+    *,
+    wash_strategy: dict | None = None,
+    subscription: dict | None = None,
+) -> list[dict]:
     exclude = [word.lower() for word in _keywords(filters.get("exclude_words"))]
     custom = _keywords(filters.get("custom_priority"))
     min_size = _number(filters.get("min_size_gb"), 0.0)
@@ -74,11 +98,46 @@ def filter_and_rank(items: list[dict], filters: dict) -> list[dict]:
         kept.append(item)
 
     custom_mode = priority == "custom"
+    wash_mode = priority == "wash" and isinstance(wash_strategy, dict)
     ordered = list(enumerate(kept))
 
     def sort_key(pair: tuple[int, dict]) -> tuple[int, int, int, int]:
         index, item = pair
         title = str(item.get("title") or "")
+        if wash_mode:
+            metadata = organizer.parse_media_filename(title)
+            if subscription:
+                metadata["title"] = (
+                    subscription.get("title") or metadata.get("title") or ""
+                )
+                metadata["year"] = (
+                    subscription.get("year") or metadata.get("year") or ""
+                )
+                metadata["tmdb_id"] = (
+                    subscription.get("tmdb_id")
+                    or metadata.get("tmdb_id")
+                    or ""
+                )
+                metadata["en_title"] = (
+                    subscription.get("original_title")
+                    or metadata.get("en_title")
+                    or ""
+                )
+                metadata["media_type"] = (
+                    subscription.get("media_type")
+                    or metadata.get("media_type")
+                    or ""
+                )
+            wash_rank = organizer._wash_priority_rank(
+                wash_strategy, metadata
+            )
+            wash_score, _ = organizer._quality_score(title, wash_strategy)
+            return (
+                -wash_rank,
+                -wash_score,
+                -KIND_RANK.get(str(item.get("type") or ""), 0),
+                index,
+            )
         custom_rank = _custom_rank(title, custom) if custom_mode else 0
         return (
             -custom_rank,

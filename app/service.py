@@ -2870,6 +2870,26 @@ class AppService:
         if event in events:
             self.notify_event(title, content)
 
+    def _subscription_wash_strategy(self, media_type: str) -> dict | None:
+        with self.db() as conn:
+            config = self._load_organizer_config_files(
+                _meta(conn).get("organizer_config", "")
+            )
+        wash_yaml = str((config.get("wash") or {}).get("yaml") or "")
+        try:
+            strategies = organizer.parse_wash_yaml(wash_yaml)
+        except ValueError as exc:
+            self.add_log(
+                "订阅洗版策略解析失败，回退基础排序",
+                "warning",
+                "subscription",
+                str(exc),
+            )
+            return None
+        return subscription_rules.select_wash_strategy(
+            strategies, media_type
+        )
+
     def _load_subscription_states(self) -> dict:
         with self.db() as conn:
             raw = _meta(conn).get("subscription_check_states", "")
@@ -3326,8 +3346,17 @@ class AppService:
             for item in source.get("items") or []:
                 if isinstance(item, dict):
                     raw_items.append(item)
+        filters = automation.get("filters") or {}
+        wash_strategy = None
+        if str(filters.get("priority") or "basic") == "wash":
+            wash_strategy = self._subscription_wash_strategy(
+                str(subscription.get("media_type") or "")
+            )
         filtered = subscription_rules.filter_and_rank(
-            raw_items, automation.get("filters") or {}
+            raw_items,
+            filters,
+            wash_strategy=wash_strategy,
+            subscription=subscription,
         )
         limit = int(limit_resources or 0)
         seen = [url for url in state.get("seen_urls") or [] if isinstance(url, str)]
