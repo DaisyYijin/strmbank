@@ -5666,7 +5666,10 @@ class AppService:
             "User-Agent": "Mozilla/5.0 Strmbank",
         }
         last_error = ""
-        for base in ("https://api.aliyundrive.com", "https://api.alipan.com"):
+        for base in (
+            "https://api.aliyundrive.com",
+            "https://api.alipan.com",
+        ):
             try:
                 request = urllib.request.Request(
                     f"{base}{path}",
@@ -5875,7 +5878,12 @@ class AppService:
             "User-Agent": "Mozilla/5.0 Strmbank",
         }
         last_error = ""
-        for base in ("https://api.aliyundrive.com", "https://api.alipan.com"):
+        for base in (
+            "https://auth.alipan.com",
+            "https://auth.aliyundrive.com",
+            "https://api.aliyundrive.com",
+            "https://api.alipan.com",
+        ):
             try:
                 request = urllib.request.Request(
                     f"{base}/v2/account/token",
@@ -5885,6 +5893,23 @@ class AppService:
                 )
                 with urllib.request.urlopen(request, timeout=15) as response:
                     payload = json.loads(response.read().decode("utf-8", errors="replace"))
+            except urllib.error.HTTPError as exc:
+                detail = ""
+                try:
+                    error_payload = json.loads(
+                        exc.read().decode("utf-8", errors="replace")
+                    )
+                    detail = str(
+                        error_payload.get("message")
+                        or error_payload.get("error_description")
+                        or error_payload.get("error")
+                        or error_payload.get("code")
+                        or ""
+                    ).strip()
+                except Exception:  # noqa: BLE001
+                    detail = ""
+                last_error = f"HTTP {exc.code}" + (f"：{detail}" if detail else "")
+                continue
             except Exception as exc:  # noqa: BLE001
                 last_error = str(exc)
                 continue

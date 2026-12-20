@@ -2226,6 +2226,38 @@ class OrganizerServiceTests(unittest.TestCase):
             self.service._organize_after_incremental_sync()
         run.assert_not_called()
 
+    def test_aliyun_refresh_prefers_auth_endpoint(self) -> None:
+        self.service.update_aliyun_config({"refresh_token": "refresh-token"})
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return json.dumps(
+                    {
+                        "access_token": "access-token",
+                        "default_drive_id": "drive-id",
+                        "refresh_token": "refresh-token",
+                    }
+                ).encode("utf-8")
+
+        with patch(
+            "app.service.urllib.request.urlopen",
+            return_value=FakeResponse(),
+        ) as urlopen:
+            token, drive_id = self.service._aliyun_access_context()
+        self.assertEqual(token, "access-token")
+        self.assertEqual(drive_id, "drive-id")
+        self.assertTrue(
+            urlopen.call_args.args[0].full_url.startswith(
+                "https://auth.alipan.com"
+            )
+        )
+
 
 class FakeP115OrganizerBackend:
     def __init__(self, roots: list[str], files: list[dict]):
