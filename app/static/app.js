@@ -206,7 +206,7 @@
       ? subscriptionTabPref
       : "subscriptions";
     state.subscriptionSourceKey = typeof prefs.subscriptionSourceKey === "string" ? prefs.subscriptionSourceKey : "";
-    state.subscriptionAutomationSection = ["check", "filters", "upgrade", "notify", "transfer", "limits"].includes(
+    state.subscriptionAutomationSection = ["check", "filters", "notify", "transfer", "limits"].includes(
       prefs.subscriptionAutomationSection
     )
       ? prefs.subscriptionAutomationSection
@@ -1724,14 +1724,12 @@
     const automation = data?.automation || {};
     const check = automation.check || {};
     const filters = automation.filters || {};
-    const upgrade = automation.upgrade || {};
     const transfer = automation.transfer || {};
     const limits = automation.limits || {};
     const events = new Set(Array.isArray(automation.notify?.events) ? automation.notify.events : []);
     const sections = [
       ["check", "检查计划"],
       ["filters", "资源筛选"],
-      ["upgrade", "洗版"],
       ["notify", "通知"],
       ["transfer", "自动转存"],
       ["limits", "节流与限额"],
@@ -1778,34 +1776,25 @@
             </aside>
             <div class="subscription-source-detail">
               <section class="subscription-provider-card automation-panel" data-automation-section="check" ${section === "check" ? "" : "hidden"}>
-                <div class="automation-panel-head"><h3>检查计划</h3><p>多久查一次、播出后多久开始找，只用于订阅自动检查；是否自动转存见「自动转存」。</p></div>
+                <div class="automation-panel-head"><h3>检查计划</h3><p>按 Cron 定时检查全部订阅；到点后从已启用的订阅源查找新资源。是否自动转存见「自动转存」。</p></div>
           <div class="automation-row">
             <div class="automation-label">定时检查</div>
             <div class="automation-control">${toggle("check_enabled", Boolean(check.enabled))}</div>
           </div>
           <div class="automation-row">
-            <div class="automation-label">检查节奏</div>
+            <div class="automation-label">Cron 表达式</div>
             <div class="automation-control">
-              ${segments("cadence", check.cadence || "standard", [["active", "积极"], ["standard", "标准"], ["saver", "省着用"], ["custom", "自定义"]])}
-              <p class="automation-note">最新一集在 7 天内按新集间隔，否则按老集间隔（电影按发行日期 30 天内）。预设：积极 30 分钟 / 4 小时，标准 1 小时 / 12 小时，省着用 6 小时 / 24 小时；自定义用下面的分钟数。</p>
-              <div class="automation-inline-fields">
-                <label class="automation-inline-field"><span>新集间隔</span>${numberField("new_interval_minutes", check.new_interval_minutes ?? 60, 5, 10080)}<span>分钟</span></label>
-                <label class="automation-inline-field"><span>老集间隔</span>${numberField("old_interval_minutes", check.old_interval_minutes ?? 720, 5, 10080)}<span>分钟</span></label>
+              <input id="subscription-check-cron" name="cron" type="text" value="${esc(check.cron || "0 * * * *")}" placeholder="0 * * * *" spellcheck="false" autocomplete="off" aria-label="订阅检查 Cron 表达式">
+              <div class="form-error" id="subscription-check-cron-error" role="alert" hidden></div>
+              <div class="cron-next-lines" id="subscription-check-cron-next-list">${cronNextRunsLinesHtml([])}</div>
+              <p class="automation-note">标准 5 字段 Cron，例如 <code>0 * * * *</code> 每小时整点，<code>*/30 * * * *</code> 每 30 分钟。服务器本地时间；开启时必须填写。</p>
+              <div class="cron-presets">
+                <span class="cron-presets-label">快捷方式</span>
+                <button type="button" class="cron-preset" data-action="apply-subscription-cron" data-cron="0 * * * *">每小时整点</button>
+                <button type="button" class="cron-preset" data-action="apply-subscription-cron" data-cron="*/30 * * * *">每 30 分钟</button>
+                <button type="button" class="cron-preset" data-action="apply-subscription-cron" data-cron="0 8 * * *">每天 08:00</button>
               </div>
             </div>
-          </div>
-          <div class="automation-row">
-            <div class="automation-label">播出后开始找</div>
-            <div class="automation-control">
-              <div class="automation-inline-fields">
-                <label class="automation-inline-field">${numberField("after_air_hours", check.after_air_hours ?? 3, 0, 72)}<span>小时后</span></label>
-              </div>
-              <p class="automation-note">最新一集播出的当天，等这么多小时后再检查；其他日期按检查节奏正常检查。</p>
-            </div>
-          </div>
-          <div class="automation-row">
-            <div class="automation-label">电影开始找</div>
-            <div class="automation-control">${segments("movie_start", check.movie_start || "digital", [["digital", "数字发行后"], ["theater45", "院线 45 天后"], ["now", "立刻"]])}</div>
           </div>
         </section>
               <section class="subscription-provider-card automation-panel" data-automation-section="filters" ${section === "filters" ? "" : "hidden"}>
@@ -1813,9 +1802,9 @@
           <div class="automation-row">
             <div class="automation-label">资源优先级</div>
             <div class="automation-control">
-              ${segments("priority", filters.priority || "basic", [["basic", "基础"], ["wash", "跟随洗版策略"], ["custom", "自定义"]])}
-              <p class="automation-note">基础：清晰度优先，再选 115 / 阿里分享，再到磁力。跟随洗版策略在第二期接入，当前等同基础。</p>
-              <label class="automation-text-field"><span>自定义优先级</span><input type="text" name="custom_priority" maxlength="500" placeholder="逗号分隔，例如：杜比,4K,中字" value="${esc(filters.custom_priority || "")}"></label>
+              ${segments("priority", filters.priority || "basic", [["basic", "基础"], ["wash", "跟随洗版策略"], ["custom", "自定义优先关键词"]])}
+              <p class="automation-note">基础：清晰度优先，再选 115 / 阿里分享，再到磁力。跟随洗版策略读取「媒体整理 → 洗版策略」的偏好和优先级；自定义优先关键词只在自定义模式生效。</p>
+              <label class="automation-text-field"><span>优先关键词</span><input type="text" name="custom_priority" maxlength="500" placeholder="简繁英,中字,FRDS" value="${esc(filters.custom_priority || "")}"></label>
             </div>
           </div>
           <div class="automation-row">
@@ -1831,7 +1820,7 @@
             <div class="automation-label">中文字幕</div>
             <div class="automation-control">
               ${toggle("chinese_subs", Boolean(filters.chinese_subs))}
-              <p class="automation-note">第一期按资源标题里的“中字 / 简繁 / 内封”等关键词判断，文件级字幕在第二期。</p>
+              <p class="automation-note">开启后只保留标题带中文字幕标记的资源；这是硬过滤，优先关键词只影响排序。</p>
             </div>
           </div>
           <div class="automation-row">
@@ -1846,29 +1835,12 @@
             </div>
           </div>
           <div class="automation-row">
-            <div class="automation-label">排除词</div>
+            <div class="automation-label">排除关键词</div>
             <div class="automation-control">
-              <label class="automation-text-field"><input type="text" name="exclude_words" maxlength="500" placeholder="CAM,TS,TC,枪版" value="${esc(filters.exclude_words || "")}"></label>
-              <p class="automation-note">标题包含任意一个词就跳过，逗号分隔。</p>
+              <label class="automation-text-field"><input type="text" name="exclude_words" maxlength="500" placeholder="TC,枪版,CAM" value="${esc(filters.exclude_words || "")}"></label>
+              <p class="automation-note">标题包含任意一个词就跳过，逗号分隔；三种优先级模式都会生效。</p>
             </div>
           </div>
-        </section>
-              <section class="subscription-provider-card automation-panel" data-automation-section="upgrade" ${section === "upgrade" ? "" : "hidden"}>
-                <div class="automation-panel-head"><h3>洗版</h3><p>库里已有、没达标的集，出现更好的 115 分享就换进来。</p></div>
-          <div class="automation-row">
-            <div class="automation-label">新订阅默认洗版</div>
-            <div class="automation-control">${toggle("default_upgrade", upgrade.default_upgrade !== false)}</div>
-          </div>
-          <div class="automation-row">
-            <div class="automation-label">补齐后再洗</div>
-            <div class="automation-control">
-              <div class="automation-inline-fields">
-                <label class="automation-inline-field">${numberField("upgrade_days", upgrade.upgrade_days ?? 30, 0, 365)}<span>天</span></label>
-              </div>
-              <p class="automation-note">补集期间一直洗，补齐后再洗这么多天。</p>
-            </div>
-          </div>
-          <p class="automation-phase-note">洗版、补集在第一期只保存设置，第二期接入。</p>
         </section>
               <section class="subscription-provider-card automation-panel" data-automation-section="notify" ${section === "notify" ? "" : "hidden"}>
                 <div class="automation-panel-head"><h3>通知</h3><p>自动检查发现新资源、长期找不到等事件时推送；使用「消息通知」里已启用的渠道。</p></div>
@@ -1879,11 +1851,8 @@
               ["new_subscription", "新订阅", false],
               ["manual_transfer", "提交了资源", false],
               ["long_not_found", "长期找不到", false],
-              ["missing_episodes", "补上了缺集", true],
-              ["completed", "订阅完成", true],
             ])}</div>
           </div>
-          <p class="automation-phase-note">补上了缺集、订阅完成，以及“花了积分 / 资源内容不对”的提醒属于第二期自动转存、补集和整理范围。</p>
         </section>
               <section class="subscription-provider-card automation-panel" data-automation-section="transfer" ${section === "transfer" ? "" : "hidden"}>
                 <div class="automation-panel-head"><h3>自动转存</h3><p>发现新资源后自动提交 115；自动解锁会消耗 RE0 / 颠影 积分，必须由你设置上限。</p></div>
@@ -1919,27 +1888,15 @@
             <div class="automation-control"><div class="automation-inline-fields"><label class="automation-inline-field">${numberField("max_subscriptions", limits.max_subscriptions ?? 10, 1, 100)}<span>个订阅</span></label></div></div>
           </div>
           <div class="automation-row">
-            <div class="automation-label">一轮最多检查集数 <em>第二期</em></div>
-            <div class="automation-control"><div class="automation-inline-fields"><label class="automation-inline-field">${numberField("max_episodes", limits.max_episodes ?? 50, 0, 1000)}<span>集</span></label></div></div>
-          </div>
-          <div class="automation-row">
             <div class="automation-label">一轮最多试资源</div>
             <div class="automation-control"><div class="automation-inline-fields"><label class="automation-inline-field">${numberField("max_resources", limits.max_resources ?? 50, 1, 500)}<span>条资源</span></label></div></div>
           </div>
           <div class="automation-row">
-            <div class="automation-label">资源之间歇</div>
+            <div class="automation-label">订阅之间歇</div>
             <div class="automation-control">
               <div class="automation-inline-fields"><label class="automation-inline-field">${numberField("resource_delay_seconds", limits.resource_delay_seconds ?? 5, 0, 60)}<span>秒</span></label></div>
-              <p class="automation-note">0 = 不歇。第一期间歇用于两个订阅检查之间，第二期用于资源提交之间。</p>
+              <p class="automation-note">0 = 不歇；用于两个订阅的检查之间。</p>
             </div>
-          </div>
-          <div class="automation-row">
-            <div class="automation-label">列分享最多进 <em>第二期</em></div>
-            <div class="automation-control"><div class="automation-inline-fields"><label class="automation-inline-field">${numberField("max_dirs", limits.max_dirs ?? 30, 0, 200)}<span>个目录</span></label></div></div>
-          </div>
-          <div class="automation-row">
-            <div class="automation-label">先看几条分享的文件 <em>第二期</em></div>
-            <div class="automation-control"><div class="automation-inline-fields"><label class="automation-inline-field">${numberField("preview_files", limits.preview_files ?? 8, 0, 50)}<span>条分享</span></label></div></div>
           </div>
         </section>
               <div class="automation-actions">
@@ -1966,11 +1923,7 @@
     const payload = {
       check: {
         enabled: checked("check_enabled"),
-        cadence: formData.get("cadence") || "standard",
-        new_interval_minutes: number("new_interval_minutes", 60),
-        old_interval_minutes: number("old_interval_minutes", 720),
-        after_air_hours: number("after_air_hours", 3),
-        movie_start: formData.get("movie_start") || "digital",
+        cron: String(formData.get("cron") ?? ""),
       },
       filters: {
         priority: formData.get("priority") || "basic",
@@ -1981,10 +1934,6 @@
         exclude_words: String(formData.get("exclude_words") ?? ""),
         custom_priority: String(formData.get("custom_priority") ?? ""),
       },
-      upgrade: {
-        default_upgrade: checked("default_upgrade"),
-        upgrade_days: number("upgrade_days", 30),
-      },
       notify: { events },
       transfer: {
         auto_transfer: checked("auto_transfer"),
@@ -1993,11 +1942,8 @@
       },
       limits: {
         max_subscriptions: number("max_subscriptions", 10),
-        max_episodes: number("max_episodes", 50),
         max_resources: number("max_resources", 50),
         resource_delay_seconds: number("resource_delay_seconds", 5),
-        max_dirs: number("max_dirs", 30),
-        preview_files: number("preview_files", 8),
       },
     };
     if (button) setButtonBusy(button, true, "保存中…");
@@ -3168,6 +3114,7 @@
 let cronPreviewTimer = null;
 let sourceCronPreviewTimer = null;
 let sourceHealthCronPreviewTimer = null;
+let subscriptionCronPreviewTimer = null;
 const yamlAnalysisTimers = {};
 
   function cronNextRunsHtml(runs) {
@@ -3221,6 +3168,42 @@ const yamlAnalysisTimers = {};
       const current = document.getElementById("sync-cron");
       if (!current || current.value.trim() !== expression) return;
       list.innerHTML = cronNextRunsHtml([]);
+      if (errorEl) {
+        errorEl.textContent = error.message || "Cron 表达式格式有误";
+        errorEl.hidden = false;
+      }
+    }
+  }
+
+  async function refreshSubscriptionCronPreview() {
+    const input = document.getElementById("subscription-check-cron");
+    const list = document.getElementById(
+      "subscription-check-cron-next-list"
+    );
+    const errorEl = document.getElementById(
+      "subscription-check-cron-error"
+    );
+    if (!input || !list) return;
+    const expression = input.value.trim();
+    if (errorEl) {
+      errorEl.textContent = "";
+      errorEl.hidden = true;
+    }
+    if (!expression) {
+      list.innerHTML = cronNextRunsLinesHtml([]);
+      return;
+    }
+    try {
+      const data = await api(
+        `/api/sync/cron/preview?expression=${encodeURIComponent(expression)}`
+      );
+      const current = document.getElementById("subscription-check-cron");
+      if (!current || current.value.trim() !== expression) return;
+      list.innerHTML = cronNextRunsLinesHtml(data.next_runs || []);
+    } catch (error) {
+      const current = document.getElementById("subscription-check-cron");
+      if (!current || current.value.trim() !== expression) return;
+      list.innerHTML = cronNextRunsLinesHtml([]);
       if (errorEl) {
         errorEl.textContent = error.message || "Cron 表达式格式有误";
         errorEl.hidden = false;
@@ -7432,7 +7415,7 @@ adult:
         break;
       }
       case "select-subscription-automation": {
-        const nextSection = ["check", "filters", "upgrade", "notify", "transfer", "limits"].includes(
+        const nextSection = ["check", "filters", "notify", "transfer", "limits"].includes(
           actionEl.dataset.section
         )
           ? actionEl.dataset.section
@@ -7569,6 +7552,14 @@ adult:
       case "apply-cron-preset":
         applyCronExpression(actionEl.dataset.cron || "");
         break;
+      case "apply-subscription-cron": {
+        const input = document.getElementById("subscription-check-cron");
+        if (input) {
+          input.value = actionEl.dataset.cron || "";
+          refreshSubscriptionCronPreview();
+        }
+        break;
+      }
       case "start-sync-run":
         await startSyncRun(actionEl);
         break;
@@ -7890,6 +7881,17 @@ adult:
       );
       return;
     }
+    if (
+      target instanceof HTMLInputElement &&
+      target.id === "subscription-check-cron"
+    ) {
+      window.clearTimeout(subscriptionCronPreviewTimer);
+      subscriptionCronPreviewTimer = window.setTimeout(
+        () => refreshSubscriptionCronPreview(),
+        400
+      );
+      return;
+    }
     if (target instanceof HTMLInputElement && target.id === "strm-direct-domain") {
       updateStrmExample();
       return;
@@ -8055,6 +8057,15 @@ adult:
       event.key === "Enter" &&
       event.target instanceof HTMLInputElement &&
       event.target.id === "source-health-cron"
+    ) {
+      event.preventDefault();
+      event.target.blur();
+      return;
+    }
+    if (
+      event.key === "Enter" &&
+      event.target instanceof HTMLInputElement &&
+      event.target.id === "subscription-check-cron"
     ) {
       event.preventDefault();
       event.target.blur();
@@ -8264,6 +8275,9 @@ adult:
       return;
     }
     app.innerHTML = renderApp();
+    if (document.getElementById("subscription-check-cron")) {
+      window.setTimeout(() => refreshSubscriptionCronPreview(), 0);
+    }
     if (window.matchMedia("(max-width: 980px)").matches) {
       const nav = app.querySelector(".nav");
       const activeNav = nav?.querySelector(".nav-item.active");
