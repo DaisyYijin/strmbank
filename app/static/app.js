@@ -135,6 +135,7 @@
     subscriptionBrowserStatus: null,
     subscriptionBrowserDownload: null,
     subscriptionSourceKey: "",
+    subscriptionAutomationSection: "check",
     subscriptionCaptcha: null,
     sourceCheckins: null,
     loginDirtyProviders: new Set(),
@@ -176,6 +177,7 @@
           accountTab: state.accountTab,
           subscriptionTab: state.subscriptionTab,
           subscriptionSourceKey: state.subscriptionSourceKey,
+          subscriptionAutomationSection: state.subscriptionAutomationSection,
           subscriptionMediaType: state.subscriptionMediaType,
           subscriptionGenre: state.subscriptionGenre,
           subscriptionCountry: state.subscriptionCountry,
@@ -202,6 +204,11 @@
       ? subscriptionTabPref
       : "subscriptions";
     state.subscriptionSourceKey = typeof prefs.subscriptionSourceKey === "string" ? prefs.subscriptionSourceKey : "";
+    state.subscriptionAutomationSection = ["check", "filters", "upgrade", "notify", "limits"].includes(
+      prefs.subscriptionAutomationSection
+    )
+      ? prefs.subscriptionAutomationSection
+      : "check";
     state.subscriptionMediaType = ["all", "movie", "tv"].includes(prefs.subscriptionMediaType) ? prefs.subscriptionMediaType : "all";
     state.subscriptionGenre = typeof prefs.subscriptionGenre === "string" ? prefs.subscriptionGenre : "";
     state.subscriptionCountry = typeof prefs.subscriptionCountry === "string" ? prefs.subscriptionCountry : "";
@@ -1624,6 +1631,16 @@
     const upgrade = automation.upgrade || {};
     const limits = automation.limits || {};
     const events = new Set(Array.isArray(automation.notify?.events) ? automation.notify.events : []);
+    const sections = [
+      ["check", "检查计划"],
+      ["filters", "资源筛选"],
+      ["upgrade", "洗版"],
+      ["notify", "通知"],
+      ["limits", "节流与限额"],
+    ];
+    const section = sections.some(([key]) => key === state.subscriptionAutomationSection)
+      ? state.subscriptionAutomationSection
+      : "check";
     const segments = (name, selected, options) => `<div class="automation-segments">${options
       .map(
         ([value, label]) =>
@@ -1641,9 +1658,29 @@
       )
       .join("")}</div>`;
     return `<div class="cinema-subscriptions subscription-automation-page">
-      <form id="subscription-automation-form" class="subscription-automation-form" novalidate>
-        <section class="panel settings-card settings-card-wide automation-panel">
-          <div class="automation-panel-head"><h2>检查计划</h2><p>多久查一次、播出后多久开始找。只用于订阅自动检查，不会自动转存。</p></div>
+      <section class="panel settings-card settings-card-wide subscription-settings-panel">
+        <div class="card-title-row">
+          <div class="card-title">
+            <span class="card-title-icon">${icon("sliders", 19)}</span>
+            <div><h2>订阅设置</h2><p>选择左侧设置项，在右侧修改；保存后对全部订阅全局生效。</p></div>
+          </div>
+        </div>
+        <form id="subscription-automation-form" class="form-stack" novalidate>
+          <div class="subscription-sources-layout">
+            <aside class="subscription-source-sidebar">
+              <div class="subscription-source-sidebar-head">${icon("sliders", 18)}<span>设置项</span></div>
+              <nav class="subscription-source-list">
+                ${sections
+                  .map(
+                    ([key, label]) =>
+                      `<button class="subscription-source-item automation-nav-item ${section === key ? "active" : ""}" type="button" data-action="select-subscription-automation" data-section="${key}"><span class="subscription-source-name">${esc(label)}</span></button>`
+                  )
+                  .join("")}
+              </nav>
+            </aside>
+            <div class="subscription-source-detail">
+              <section class="subscription-provider-card automation-panel" data-automation-section="check" ${section === "check" ? "" : "hidden"}>
+                <div class="automation-panel-head"><h3>检查计划</h3><p>多久查一次、播出后多久开始找。只用于订阅自动检查，不会自动转存。</p></div>
           <div class="automation-row">
             <div class="automation-label">定时检查</div>
             <div class="automation-control">${toggle("check_enabled", Boolean(check.enabled))}</div>
@@ -1673,8 +1710,8 @@
             <div class="automation-control">${segments("movie_start", check.movie_start || "digital", [["digital", "数字发行后"], ["theater45", "院线 45 天后"], ["now", "立刻"]])}</div>
           </div>
         </section>
-        <section class="panel settings-card settings-card-wide automation-panel">
-          <div class="automation-panel-head"><h2>资源筛选</h2><p>自动检查时先按这些规则过滤和排序；手动查看详情不受影响。</p></div>
+              <section class="subscription-provider-card automation-panel" data-automation-section="filters" ${section === "filters" ? "" : "hidden"}>
+                <div class="automation-panel-head"><h3>资源筛选</h3><p>自动检查时先按这些规则过滤和排序；手动查看详情不受影响。</p></div>
           <div class="automation-row">
             <div class="automation-label">资源优先级</div>
             <div class="automation-control">
@@ -1718,8 +1755,8 @@
             </div>
           </div>
         </section>
-        <section class="panel settings-card settings-card-wide automation-panel">
-          <div class="automation-panel-head"><h2>洗版</h2><p>库里已有、没达标的集，出现更好的 115 分享就换进来。</p></div>
+              <section class="subscription-provider-card automation-panel" data-automation-section="upgrade" ${section === "upgrade" ? "" : "hidden"}>
+                <div class="automation-panel-head"><h3>洗版</h3><p>库里已有、没达标的集，出现更好的 115 分享就换进来。</p></div>
           <div class="automation-row">
             <div class="automation-label">新订阅默认洗版</div>
             <div class="automation-control">${toggle("default_upgrade", upgrade.default_upgrade !== false)}</div>
@@ -1735,8 +1772,8 @@
           </div>
           <p class="automation-phase-note">洗版、补集在第一期只保存设置，第二期接入。</p>
         </section>
-        <section class="panel settings-card settings-card-wide automation-panel">
-          <div class="automation-panel-head"><h2>通知</h2><p>自动检查发现新资源、长期找不到等事件时推送；使用「消息通知」里已启用的渠道。</p></div>
+              <section class="subscription-provider-card automation-panel" data-automation-section="notify" ${section === "notify" ? "" : "hidden"}>
+                <div class="automation-panel-head"><h3>通知</h3><p>自动检查发现新资源、长期找不到等事件时推送；使用「消息通知」里已启用的渠道。</p></div>
           <div class="automation-row">
             <div class="automation-label">推送</div>
             <div class="automation-control">${chips([
@@ -1750,8 +1787,8 @@
           </div>
           <p class="automation-phase-note">补上了缺集、订阅完成，以及“花了积分 / 资源内容不对”的提醒属于第二期自动转存、补集和整理范围。</p>
         </section>
-        <section class="panel settings-card settings-card-wide automation-panel">
-          <div class="automation-panel-head"><h2>节流与限额</h2><p>防风控、防一次搜出几百条的保险，平时不用改。</p></div>
+              <section class="subscription-provider-card automation-panel" data-automation-section="limits" ${section === "limits" ? "" : "hidden"}>
+                <div class="automation-panel-head"><h3>节流与限额</h3><p>防风控、防一次搜出几百条的保险，平时不用改。</p></div>
           <div class="automation-row">
             <div class="automation-label">一轮最多检查</div>
             <div class="automation-control"><div class="automation-inline-fields"><label class="automation-inline-field">${numberField("max_subscriptions", limits.max_subscriptions ?? 10, 1, 100)}<span>个订阅</span></label></div></div>
@@ -1780,11 +1817,14 @@
             <div class="automation-control"><div class="automation-inline-fields"><label class="automation-inline-field">${numberField("preview_files", limits.preview_files ?? 8, 0, 50)}<span>条分享</span></label></div></div>
           </div>
         </section>
-        <div class="automation-actions">
-          <span class="automation-note">保存后立即生效。只检查和通知，不会自动转存 115，也不会花积分。</span>
-          <button class="btn btn-primary" type="button" data-action="save-subscription-automation">${icon("save", 15)}保存订阅设置</button>
-        </div>
-      </form>
+              <div class="automation-actions">
+                <span class="automation-note">保存后立即生效。只检查和通知，不会自动转存 115，也不会花积分。</span>
+                <button class="btn btn-primary" type="button" data-action="save-subscription-automation">${icon("save", 15)}保存订阅设置</button>
+              </div>
+            </div>
+          </div>
+        </form>
+      </section>
     </div>`;
   }
 
@@ -1851,7 +1891,7 @@
     const tabs = [
       ["subscriptions", "sparkles", "影视订阅"],
       ["automation", "sliders", "订阅设置"],
-      ["sources", "settings", "订阅源"],
+      ["sources", "server", "订阅源"],
     ];
     const tabsHtml = `<div class="settings-tabbar subscription-tabs">${tabs
       .map(
@@ -7080,6 +7120,24 @@ adult:
           : "subscriptions";
         state.subscriptionTab = nextTab;
         render();
+        break;
+      }
+      case "select-subscription-automation": {
+        const nextSection = ["check", "filters", "upgrade", "notify", "limits"].includes(
+          actionEl.dataset.section
+        )
+          ? actionEl.dataset.section
+          : "check";
+        state.subscriptionAutomationSection = nextSection;
+        const form = actionEl.closest("#subscription-automation-form");
+        if (form) {
+          form.querySelectorAll("[data-automation-section]").forEach((panel) => {
+            panel.hidden = panel.dataset.automationSection !== nextSection;
+          });
+          form.querySelectorAll(".automation-nav-item").forEach((item) => {
+            item.classList.toggle("active", item.dataset.section === nextSection);
+          });
+        }
         break;
       }
       case "check-subscription-browser":

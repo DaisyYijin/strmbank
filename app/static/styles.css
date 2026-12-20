@@ -6588,23 +6588,23 @@ html[data-theme="dark"] .subscription-detail-active.status-error .subscription-d
 }
 
 /* Subscription automation settings */
-.subscription-automation-form { display: flex; flex-direction: column; gap: 18px; }
-.automation-panel { padding: 24px 26px; }
-.automation-panel-head { margin-bottom: 18px; }
-.automation-panel-head h2 { margin: 0 0 6px; font-size: 18px; }
+.automation-panel { min-width: 0; }
+.automation-panel[hidden] { display: none; }
+.automation-panel-head { margin-bottom: 0; }
+.automation-panel-head h3 { margin: 0 0 6px; font-size: 17px; }
 .automation-panel-head p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.6; }
 .automation-row { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 18px; align-items: start; padding: 16px 0; border-top: 1px solid var(--line); }
 .automation-panel-head + .automation-row { border-top: 0; padding-top: 0; }
 .automation-label { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--text-soft); font-size: 14px; line-height: 1.6; }
 .automation-label em { padding: 1px 7px; border: 1px solid var(--line-strong); border-radius: 99px; color: var(--muted); font-size: 11px; font-style: normal; }
 .automation-control { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; min-width: 0; }
-.automation-note { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.65; }
+.automation-note { margin: 0; max-width: 100%; color: var(--muted); font-size: 12px; line-height: 1.65; overflow-wrap: anywhere; }
 .automation-segments { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 4px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel-2); }
 .automation-segment input { position: absolute; opacity: 0; pointer-events: none; }
 .automation-segment span { display: inline-flex; padding: 7px 16px; border-radius: 999px; color: var(--muted); font-size: 13px; cursor: pointer; transition: background .18s ease, color .18s ease; }
 .automation-segment input:checked + span { background: var(--panel); color: var(--text); box-shadow: 0 1px 4px rgba(0, 0, 0, .22); }
 .automation-segment input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
-.automation-switch { position: relative; display: inline-flex; flex: 0 0 46px; width: 46px; height: 26px; cursor: pointer; }
+.automation-switch { position: relative; display: inline-flex; flex: none; width: 46px; height: 26px; cursor: pointer; }
 .automation-switch input { position: absolute; opacity: 0; pointer-events: none; }
 .automation-slider { position: absolute; inset: 0; border-radius: 999px; background: var(--line-strong); transition: background .18s ease; }
 .automation-slider::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .2); transition: transform .18s ease; }
@@ -6631,7 +6631,6 @@ html[data-theme="dark"] .subscription-detail-active.status-error .subscription-d
 .automation-actions .automation-note { flex: 1 1 240px; }
 .subscription-check-state { margin: 6px 0 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
 @media (max-width: 720px) {
-  .automation-panel { padding: 18px; }
   .automation-row { grid-template-columns: 1fr; gap: 8px; padding: 14px 0; }
   .automation-actions { align-items: stretch; }
   .automation-actions .btn { width: 100%; }
