@@ -7391,6 +7391,15 @@ adult:
 
   document.addEventListener("keydown", (event) => {
     if (handleRenameUndoRedo(event)) return;
+    if (
+      event.key === "Enter" &&
+      event.target instanceof HTMLInputElement &&
+      event.target.id === "source-checkin-cron"
+    ) {
+      event.preventDefault();
+      event.target.blur();
+      return;
+    }
     const tagEntry =
       event.target instanceof HTMLElement ? event.target.closest(".tag-entry") : null;
     if (tagEntry) {
