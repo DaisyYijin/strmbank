@@ -166,10 +166,14 @@ def search_tg(channels: str, query: str) -> dict:
         return {"status": "error", "message": "尚未配置 TG 频道", "items": []}
     items: list[dict] = []
     errors: list[str] = []
-    for channel in names[:8]:
+    for channel in names[:20]:
         try:
             url = f"https://t.me/s/{urllib.parse.quote(channel)}?q={urllib.parse.quote(query)}"
-            status, raw = _get(url, timeout=15)
+            try:
+                status, raw = _get(url, timeout=15)
+            except Exception:  # noqa: BLE001 - transient TLS/connection resets are common
+                time.sleep(0.6)
+                status, raw = _get(url, timeout=15)
             if status != 200:
                 errors.append(f"@{channel} HTTP {status}")
                 continue

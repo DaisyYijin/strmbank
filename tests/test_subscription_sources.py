@@ -40,6 +40,45 @@ class SubscriptionSourceTests(unittest.TestCase):
         self.assertIn("https://115.com/s/demo", urls)
         self.assertTrue(all(item["source"] == "TG 频道" for item in result["items"]))
 
+    def test_tg_search_uses_more_than_eight_channels(self) -> None:
+        channels = "\n".join(f"chan{index}" for index in range(10))
+        seen: list[str] = []
+
+        def fake_get(url, **kwargs):
+            seen.append(url)
+            return (
+                200,
+                f'<div class="tgme_widget_message_wrap"><a href="magnet:?xt=urn:btih:hash{len(seen)}">'
+                f"magnet:?xt=urn:btih:hash{len(seen)}</a></div>".encode(),
+            )
+
+        with patch.object(subscription_sources, "_get", side_effect=fake_get):
+            result = subscription_sources.search_tg(channels, "电影")
+        self.assertEqual(len(seen), 10)
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(len(result["items"]), 10)
+
+    def test_tg_search_retries_connection_error_once(self) -> None:
+        page = (
+            '<div class="tgme_widget_message_wrap">'
+            '<a href="https://115.com/s/demo">https://115.com/s/demo</a></div>'
+        )
+        calls = {"count": 0}
+
+        def fake_get(url, **kwargs):
+            calls["count"] += 1
+            if calls["count"] == 1:
+                raise ConnectionResetError("reset")
+            return 200, page.encode()
+
+        with (
+            patch.object(subscription_sources, "_get", side_effect=fake_get),
+            patch("app.subscription_sources.time.sleep"),
+        ):
+            result = subscription_sources.search_tg("chan", "电影")
+        self.assertEqual(calls["count"], 2)
+        self.assertEqual(result["status"], "ok")
+
     def test_browser_only_sources_report_pending_adapter(self) -> None:
         result = subscription_sources.search_source("RE0", {}, "测试")
         self.assertEqual(result["status"], "unavailable")
