@@ -667,11 +667,11 @@ def dian_browser_operation(
                 if code:
                     url += "?password=" + urllib.parse.quote(code)
             locked = not bool(url)
+            cost = share.get("unlock_cost")
             if locked:
-                cost = share.get("unlock_cost")
                 if cost is not None:
                     title += f" · 待解锁（{cost} 积分）"
-                url = base + "/"
+                url = base + "/r/" + urllib.parse.quote(key) if key else base + "/"
             item = {
                 "title": title,
                 "url": url,
@@ -681,6 +681,9 @@ def dian_browser_operation(
                 "size": str(share.get("total_size_human") or ""),
                 "date": str(share.get("created_at") or "")[:10],
                 "needs_unlock": locked,
+                "unlock_points": cost if cost is not None else None,
+                "unlock_id": share.get("id"),
+                "unlock_key": key,
             }
             items.append(item)
         return {"ok": True, "items": items, "storage_state": browser.storage_snapshot(base)}
@@ -1024,6 +1027,9 @@ def re0_browser_operation(
                         "size": row.get("size") or "",
                         "date": row.get("created_at") or "",
                         "needs_unlock": not bool(row.get("owned") or row.get("url")),
+                        "unlock_points": points if points is not None else None,
+                        "unlock_id": "",
+                        "unlock_key": row["slug"],
                     })
                 return {"ok": True, "items": items, "storage_state": browser.storage_snapshot(base)}
             path = str(browser.evaluate("location.pathname", await_promise=False) or "")
@@ -1315,6 +1321,310 @@ def re0_browser_checkin(
         return {"ok": False, "message": "RE0 签到：等待结果超时，站点可能改版或网络较慢"}
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "message": f"RE0 签到失败：{exc}"}
+    finally:
+        if browser is not None:
+            browser.close()
+
+
+def _unlock_result_url(value: object) -> str:
+    """Return the first usable 115/magnet/ED2K link from a page value."""
+    if isinstance(value, (list, tuple)):
+        for item in value:
+            found = _unlock_result_url(item)
+            if found:
+                return found
+        return ""
+    if not isinstance(value, str):
+        return ""
+    url = value.strip()
+    if not url:
+        return ""
+    low = url.lower()
+    if low.startswith("magnet:?xt=urn:btih:") or low.startswith("ed2k:"):
+        return url
+    try:
+        parsed = urllib.parse.urlsplit(url)
+    except ValueError:
+        return ""
+    host = (parsed.hostname or "").lower()
+    if (
+        parsed.scheme in {"http", "https"}
+        and host
+        and any(host == item or host.endswith("." + item) for item in ("115.com", "115cdn.com", "115vod.com", "anxia.com"))
+        and parsed.path.startswith("/s/")
+    ):
+        return url
+    return ""
+
+
+def _unlock_links_from_page(browser: CDPBrowser) -> list[str]:
+    try:
+        values = browser.evaluate(
+            r"""(() => {
+              const matches = [];
+              for (const a of document.querySelectorAll('a[href]')) matches.push(a.href);
+              const text = document.body ? document.body.innerText : '';
+              matches.push(...(text.match(/(?:magnet:\?xt=urn:btih:[^\s"'<>]+|ed2k:\/\/[^\s"'<>]+|https?:\/\/[^\s"'<>]*(?:115\.com|115cdn\.com|115vod\.com|anxia\.com)\/s\/[^\s"'<>]+)/gi) || []));
+              return matches;
+            })()""",
+            await_promise=False,
+        )
+    except Exception:  # noqa: BLE001 - page may be navigating
+        return []
+    if not isinstance(values, list):
+        return []
+    found: list[str] = []
+    for value in values:
+        url = _unlock_result_url(value)
+        if url and url not in found:
+            found.append(url)
+    return found
+
+
+def _unlock_success(browser: CDPBrowser, base: str, url: str, label: str) -> dict:
+    try:
+        storage = browser.storage_snapshot(base)
+    except Exception:  # noqa: BLE001
+        storage = {}
+    return {"ok": True, "url": url, "message": f"{label}解锁成功", "storage_state": storage}
+
+
+def re0_browser_unlock(
+    base_url: str,
+    username: str,
+    password: str,
+    resource_url: str,
+    browser_config: dict,
+    storage_state: dict | None = None,
+) -> dict:
+    """Unlock a RE0 resource page through the site's own confirm button."""
+    base = str(base_url or "https://re0.me").rstrip("/")
+    raw_url = str(resource_url or "").strip()
+    try:
+        parsed = urllib.parse.urlsplit(raw_url)
+        base_parsed = urllib.parse.urlsplit(base)
+        slug = parsed.path[len("/resource/115/"):].strip("/")
+    except ValueError:
+        return {"ok": False, "message": "RE0 解锁链接格式有误"}
+    if (
+        parsed.scheme not in {"http", "https"}
+        or parsed.netloc.lower() != base_parsed.netloc.lower()
+        or not parsed.path.startswith("/resource/115/")
+        or not re.fullmatch(r"[A-Za-z0-9_-]+", slug or "")
+    ):
+        return {"ok": False, "message": "RE0 解锁链接格式有误，只能打开 RE0 本站的 115 资源页"}
+    browser = None
+    try:
+        browser, message = _re0_login(base, username, password, browser_config, storage_state)
+        if browser is None:
+            return {"ok": False, "message": message}
+        browser.goto(base + parsed.path, wait_seconds=1.0)
+        click_script = r"""(() => {
+          const buttons = [...document.querySelectorAll('button, [role="button"]')];
+          const target = buttons.find((el) => {
+            const text = (el.textContent || '').replace(/\s+/g, ' ').trim();
+            return text.includes('确认解锁') && !el.disabled;
+          });
+          if (!target) return false;
+          target.click();
+          return true;
+        })()"""
+        click_deadline = time.time() + 15
+        clicked = False
+        while time.time() < click_deadline:
+            try:
+                clicked = bool(browser.evaluate(click_script, await_promise=False))
+            except Exception:  # noqa: BLE001 - page may still be loading
+                clicked = False
+            if clicked:
+                break
+            try:
+                href = browser.evaluate("location.href", await_promise=False)
+            except Exception:  # noqa: BLE001
+                href = ""
+            link = _unlock_result_url(href)
+            if link:
+                return _unlock_success(browser, base, link, "RE0 ")
+            links = _unlock_links_from_page(browser)
+            if links:
+                return _unlock_success(browser, base, links[0], "RE0 ")
+            time.sleep(0.5)
+        if not clicked:
+            try:
+                href = browser.evaluate("location.href", await_promise=False)
+            except Exception:  # noqa: BLE001
+                href = ""
+            link = _unlock_result_url(href)
+            if link:
+                return _unlock_success(browser, base, link, "RE0 ")
+            return {
+                "ok": False,
+                "message": "RE0 解锁失败：没有找到「确认解锁」按钮（可能已解锁、积分不足或页面改版）",
+                "storage_state": browser.storage_snapshot(base),
+            }
+        result_deadline = time.time() + 30
+        while time.time() < result_deadline:
+            try:
+                href = browser.evaluate("location.href", await_promise=False)
+            except Exception:  # noqa: BLE001
+                href = ""
+            link = _unlock_result_url(href)
+            if link:
+                return _unlock_success(browser, base, link, "RE0 ")
+            links = _unlock_links_from_page(browser)
+            if links:
+                return _unlock_success(browser, base, links[0], "RE0 ")
+            time.sleep(0.5)
+        try:
+            text = str(browser.evaluate("document.body.innerText", await_promise=False) or "")
+        except Exception:  # noqa: BLE001
+            text = ""
+        hint = "（积分不足）" if "积分不足" in text else ("（需要人机验证）" if "验证" in text else "")
+        return {
+            "ok": False,
+            "message": f"RE0 解锁未完成{hint}",
+            "storage_state": browser.storage_snapshot(base),
+        }
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "message": f"RE0 解锁失败：{exc}"}
+    finally:
+        if browser is not None:
+            browser.close()
+
+
+def _dian_share_url(share: dict) -> str:
+    url = str(share.get("url_115") or share.get("url") or "").strip()
+    code = str(share.get("receive_code") or "").strip()
+    if not url and share.get("share_code"):
+        url = "https://115cdn.com/s/" + str(share.get("share_code"))
+        if code:
+            url += "?password=" + urllib.parse.quote(code)
+    return url
+
+
+def _dian_find_share(payload: dict, share_id: int) -> dict | None:
+    shares = payload.get("shares") if isinstance(payload, dict) else []
+    for share in shares if isinstance(shares, list) else []:
+        if not isinstance(share, dict):
+            continue
+        try:
+            if int(share.get("id") or 0) == share_id:
+                return share
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
+def dian_browser_unlock(
+    base_url: str,
+    email: str,
+    password: str,
+    resource_key: str,
+    share_id: int | str,
+    browser_config: dict,
+    storage_state: dict | None = None,
+) -> dict:
+    """Unlock a Dian share by clicking its own 获取 button, then read the unlocked URL."""
+    base = str(base_url or "https://m.dian115.com").rstrip("/")
+    key = str(resource_key or "").strip()
+    try:
+        numeric_share_id = int(share_id)
+    except (TypeError, ValueError):
+        numeric_share_id = 0
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", key or "") or numeric_share_id <= 0:
+        return {"ok": False, "message": "癫影解锁参数有误"}
+    browser = None
+    try:
+        browser = _browser(base, browser_config, storage_state)
+        for _ in range(25):
+            try:
+                title = str(browser.evaluate("document.title", await_promise=False) or "")
+            except Exception:  # noqa: BLE001
+                title = ""
+            if title and not any(marker in title.lower() for marker in ("just a moment", "attention required", "cloudflare")):
+                break
+            time.sleep(1.0)
+        browser.evaluate("(" + DIAN_SIGN_JS + ")()")
+        _dian_ensure_login(browser, email, password)
+        detail_path = "/resource-detail?key=" + urllib.parse.quote(key)
+        status, payload = _dian_call(browser, "GET", detail_path)
+        if status != 200 or str(payload.get("code") or "ok") != "ok":
+            raise RuntimeError(f"读取癫影资源失败：{_dian_error(status, payload)}")
+        share = _dian_find_share(payload, numeric_share_id)
+        if share is None:
+            return {"ok": False, "message": "癫影解锁失败：没有找到目标分享"}
+        url = _dian_share_url(share)
+        if url:
+            return _unlock_success(browser, base, url, "癫影")
+        resource = payload.get("resource") if isinstance(payload.get("resource"), dict) else {}
+        title = _dian_title(share, str(resource.get("title") or ""))
+        browser.goto(base + "/r/" + urllib.parse.quote(key), wait_seconds=1.5)
+        try:
+            browser.evaluate("(" + DIAN_SIGN_JS + ")()")
+        except Exception:  # noqa: BLE001
+            pass
+        click_script = (
+            r"""(() => {
+              const normalize = (value) => String(value || '').replace(/\s+/g, ' ').trim();
+              const title = normalize(__TITLE__);
+              const prefix = title.slice(0, Math.min(24, title.length));
+              const buttons = [...document.querySelectorAll('button.share-main-action')].filter((el) => {
+                const text = normalize(el.textContent);
+                return !el.disabled && (text === '获取' || text === '查看');
+              });
+              let target = buttons.find((button) => {
+                const card = button.closest('li') || button.parentElement;
+                return card && normalize(card.innerText).includes(prefix);
+              });
+              if (!target && buttons.length === 1) target = buttons[0];
+              if (!target) return false;
+              target.click();
+              return true;
+            })()"""
+        ).replace("__TITLE__", json.dumps(title, ensure_ascii=False))
+        click_deadline = time.time() + 20
+        clicked = False
+        while time.time() < click_deadline:
+            try:
+                clicked = bool(browser.evaluate(click_script, await_promise=False))
+            except Exception:  # noqa: BLE001
+                clicked = False
+            if clicked:
+                break
+            time.sleep(0.5)
+        if not clicked:
+            return {
+                "ok": False,
+                "message": "癫影解锁失败：没有找到目标分享的「获取」按钮（可能已解锁、权限不足或页面改版）",
+                "storage_state": browser.storage_snapshot(base),
+            }
+        result_deadline = time.time() + 40
+        while time.time() < result_deadline:
+            time.sleep(1.0)
+            status, payload = _dian_call(browser, "GET", detail_path)
+            if status == 200 and str(payload.get("code") or "ok") == "ok":
+                share = _dian_find_share(payload, numeric_share_id)
+                url = _dian_share_url(share) if share else ""
+                if url:
+                    return _unlock_success(browser, base, url, "癫影")
+            try:
+                text = str(browser.evaluate("document.body.innerText", await_promise=False) or "")
+            except Exception:  # noqa: BLE001
+                text = ""
+            if "积分不足" in text:
+                return {"ok": False, "message": "癫影解锁失败：积分不足"}
+        try:
+            text = str(browser.evaluate("document.body.innerText", await_promise=False) or "")
+        except Exception:  # noqa: BLE001
+            text = ""
+        hint = "（需要人机验证）" if "验证" in text or "turnstile" in text.lower() else ""
+        return {
+            "ok": False,
+            "message": f"癫影解锁未完成{hint}",
+            "storage_state": browser.storage_snapshot(base),
+        }
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "message": f"癫影解锁失败：{exc}"}
     finally:
         if browser is not None:
             browser.close()

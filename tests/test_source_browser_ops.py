@@ -442,6 +442,244 @@ class Re0ResourceTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual(len(result["items"]), 1)
         self.assertEqual(result["items"][0]["source"], "RE0")
+        self.assertEqual(result["items"][0]["unlock_points"], 2)
+        self.assertEqual(result["items"][0]["unlock_key"], "demo_slug-1")
+        self.assertTrue(result["items"][0]["needs_unlock"])
+
+    def test_dian_resource_items_expose_unlock_metadata(self) -> None:
+        class FakeBrowser:
+            def evaluate(self, expression: str, *, await_promise: bool = True):
+                if "document.title" in expression:
+                    return "测试"
+                return None
+
+            def close(self) -> None:
+                pass
+
+            def storage_snapshot(self, base: str) -> dict:
+                return {"cookies": []}
+
+        payload = {
+            "code": "ok",
+            "resource": {"title": "测试电影"},
+            "shares": [
+                {
+                    "id": 7,
+                    "title_override": "测试电影 4K",
+                    "status": "active",
+                    "unlock_cost": 3,
+                }
+            ],
+        }
+        with (
+            patch.object(ops, "_browser", return_value=FakeBrowser()),
+            patch.object(ops, "_dian_ensure_login", return_value={"nickname": "tester"}),
+            patch.object(ops, "_dian_call", return_value=(200, payload)),
+            patch.object(ops.time, "sleep"),
+        ):
+            result = ops.dian_browser_operation(
+                "user@example.com",
+                "pass",
+                "movie",
+                "123",
+                {"executable_path": "/opt/chrome", "headless": True, "timeout": 60},
+                base_url="https://m.dian115.com",
+            )
+        self.assertTrue(result["ok"])
+        item = result["items"][0]
+        self.assertTrue(item["needs_unlock"])
+        self.assertEqual(item["unlock_points"], 3)
+        self.assertEqual(item["unlock_id"], 7)
+        self.assertEqual(item["unlock_key"], ops.dian_resource_key("movie", "123"))
+        self.assertEqual(
+            item["url"],
+            "https://m.dian115.com/r/" + ops.dian_resource_key("movie", "123"),
+        )
+
+
+class _Re0UnlockBrowser:
+    def __init__(self, allow_click: bool = True) -> None:
+        self.allow_click = allow_click
+        self.clicked = False
+        self.goto_url = ""
+        self.url = ""
+
+    def goto(self, url: str, wait_seconds: float = 0.8) -> None:
+        self.goto_url = url
+        self.url = url
+
+    def evaluate(self, expression: str, *, await_promise: bool = True):
+        if "确认解锁" in expression:
+            if not self.allow_click:
+                return False
+            self.clicked = True
+            self.url = "https://115.com/s/demo"
+            return True
+        if "location.href" in expression:
+            return self.url
+        if "querySelectorAll" in expression:
+            return []
+        if "document.body" in expression:
+            return "积分不足" if not self.allow_click else "确认解锁"
+        return None
+
+    def close(self) -> None:
+        pass
+
+    def storage_snapshot(self, base: str) -> dict:
+        return {"cookies": []}
+
+
+class _DianUnlockBrowser:
+    def __init__(self, allow_click: bool = True) -> None:
+        self.allow_click = allow_click
+        self.clicked = False
+        self.goto_url = ""
+
+    def goto(self, url: str, wait_seconds: float = 0.8) -> None:
+        self.goto_url = url
+
+    def evaluate(self, expression: str, *, await_promise: bool = True):
+        if "document.title" in expression:
+            return "测试"
+        if "share-main-action" in expression:
+            if not self.allow_click:
+                return False
+            self.clicked = True
+            return True
+        if "document.body" in expression:
+            return "测试剧 获取"
+        return None
+
+    def close(self) -> None:
+        pass
+
+    def storage_snapshot(self, base: str) -> dict:
+        return {"cookies": []}
+
+
+class SourceUnlockTests(unittest.TestCase):
+    config = {"executable_path": "/opt/chrome", "headless": True, "timeout": 60}
+
+    def test_re0_unlock_clicks_confirm_and_returns_share(self) -> None:
+        clock = _Clock()
+        browser = _Re0UnlockBrowser()
+        with (
+            patch.object(ops, "time", clock),
+            patch.object(ops, "_re0_login", return_value=(browser, "RE0 登录状态正常")),
+        ):
+            result = ops.re0_browser_unlock(
+                "https://re0.me",
+                "user",
+                "pass",
+                "https://re0.me/resource/115/demo_slug-1",
+                self.config,
+            )
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["url"], "https://115.com/s/demo")
+        self.assertTrue(browser.clicked)
+        self.assertEqual(browser.goto_url, "https://re0.me/resource/115/demo_slug-1")
+
+    def test_re0_unlock_rejects_other_hosts(self) -> None:
+        with patch.object(ops, "_re0_login") as login:
+            result = ops.re0_browser_unlock(
+                "https://re0.me",
+                "user",
+                "pass",
+                "https://evil.example/resource/115/demo",
+                self.config,
+            )
+        self.assertFalse(result["ok"])
+        login.assert_not_called()
+
+    def test_re0_unlock_reports_missing_button(self) -> None:
+        clock = _Clock()
+        browser = _Re0UnlockBrowser(allow_click=False)
+        with (
+            patch.object(ops, "time", clock),
+            patch.object(ops, "_re0_login", return_value=(browser, "RE0 登录状态正常")),
+        ):
+            result = ops.re0_browser_unlock(
+                "https://re0.me",
+                "user",
+                "pass",
+                "https://re0.me/resource/115/demo_slug-1",
+                self.config,
+            )
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["message"])
+
+    def test_dian_unlock_clicks_share_and_returns_url(self) -> None:
+        clock = _Clock()
+        browser = _DianUnlockBrowser()
+        key = ops.dian_resource_key("tv", "12345")
+
+        def fake_call(browser, method, path, body=None):
+            share = {
+                "id": 7,
+                "title_override": "测试剧",
+                "status": "active",
+                "unlock_cost": 3,
+            }
+            if browser.clicked:
+                share["url_115"] = "https://115.com/s/demo"
+            return 200, {
+                "code": "ok",
+                "resource": {"title": "测试剧"},
+                "shares": [share],
+            }
+
+        with (
+            patch.object(ops, "time", clock),
+            patch.object(ops, "_browser", return_value=browser),
+            patch.object(ops, "_dian_ensure_login", return_value={"nickname": "tester"}),
+            patch.object(ops, "_dian_call", side_effect=fake_call),
+        ):
+            result = ops.dian_browser_unlock(
+                "https://m.dian115.com",
+                "user@example.com",
+                "pass",
+                key,
+                7,
+                self.config,
+            )
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["url"], "https://115.com/s/demo")
+        self.assertTrue(browser.clicked)
+        self.assertEqual(browser.goto_url, "https://m.dian115.com/r/" + key)
+
+    def test_dian_unlock_reports_verification_failure(self) -> None:
+        clock = _Clock()
+        browser = _DianUnlockBrowser(allow_click=False)
+        key = ops.dian_resource_key("tv", "12345")
+        payload = {
+            "code": "ok",
+            "resource": {"title": "测试剧"},
+            "shares": [
+                {
+                    "id": 7,
+                    "title_override": "测试剧",
+                    "status": "active",
+                    "unlock_cost": 3,
+                }
+            ],
+        }
+        with (
+            patch.object(ops, "time", clock),
+            patch.object(ops, "_browser", return_value=browser),
+            patch.object(ops, "_dian_ensure_login", return_value={"nickname": "tester"}),
+            patch.object(ops, "_dian_call", return_value=(200, payload)),
+        ):
+            result = ops.dian_browser_unlock(
+                "https://m.dian115.com",
+                "user@example.com",
+                "pass",
+                key,
+                7,
+                self.config,
+            )
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["message"])
 
 
 class Re0CheckinToastTests(unittest.TestCase):

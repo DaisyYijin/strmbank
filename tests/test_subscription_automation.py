@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from app.config import load_config
-from app.service import AppService
+from app.service import AppService, ServiceError
 
 
 class SubscriptionAutomationTests(unittest.TestCase):
@@ -586,6 +586,576 @@ class SubscriptionAutomationTests(unittest.TestCase):
         self.assertEqual(notify.call_count, 1)
         self.assertIn("新订阅", notify.call_args.args[0])
         self.assertIn("新订阅电影", notify.call_args.args[0])
+
+    def test_manual_transfer_marks_subscription_seen(self) -> None:
+        subscription = self._add("movie", "701", "手动转存已见")
+        magnet = "magnet:?xt=urn:btih:ABCDEF1234567890ABCDEF1234567890ABCDEF12&dn=demo"
+        with (
+            patch.object(self.service, "p115_cookies", return_value="cookies"),
+            patch.object(self.service, "submit_transfer_link", return_value="已提交"),
+        ):
+            self.service.submit_subscription_resource(
+                {
+                    "url": magnet,
+                    "title": "手动转存资源",
+                    "subscription_id": subscription["id"],
+                }
+            )
+        states = self.service._load_subscription_states()
+        self.assertIn(magnet, states[subscription["id"]]["seen_urls"])
+
+    def _enable_re0(self) -> None:
+        self.service.update_subscription_settings(
+            {
+                "providers": {
+                    "RE0": {
+                        "enabled": True,
+                        "base_url": "https://re0.me",
+                        "username": "user",
+                        "password": "pass",
+                    }
+                }
+            }
+        )
+
+    def test_unlock_requires_115_login(self) -> None:
+        self._enable_re0()
+        with (
+            patch.object(self.service, "p115_cookies", return_value=""),
+            patch("app.service.re0_browser_unlock") as unlock,
+        ):
+            with self.assertRaises(ServiceError):
+                self.service.unlock_subscription_resource(
+                    {
+                        "source": "RE0",
+                        "url": "https://re0.me/resource/115/demo",
+                        "title": "测试",
+                    }
+                )
+        unlock.assert_not_called()
+
+    def test_unlock_re0_submits_and_marks_seen(self) -> None:
+        subscription = self._add("movie", "711", "解锁电影")
+        self._enable_re0()
+        browser = {
+            "ok": True,
+            "url": "https://115.com/s/demo",
+            "storage_state": {"cookies": []},
+        }
+        with (
+            patch.object(self.service, "p115_cookies", return_value="cookies"),
+            patch.object(
+                self.service,
+                "_guanying_browser_config",
+                return_value={"executable_path": "/opt/chrome"},
+            ),
+            patch.object(
+                self.service, "_load_named_browser_session", return_value={}
+            ),
+            patch.object(self.service, "_save_named_browser_session"),
+            patch("app.service.re0_browser_unlock", return_value=browser) as unlock,
+            patch.object(self.service, "submit_transfer_link", return_value="已提交") as submit,
+        ):
+            result = self.service.unlock_subscription_resource(
+                {
+                    "subscription_id": subscription["id"],
+                    "source": "RE0",
+                    "url": "https://re0.me/resource/115/demo",
+                    "title": "解锁电影 · 待解锁（4 积分）",
+                    "unlock_points": 4,
+                }
+            )
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["url"], "https://115.com/s/demo")
+        self.assertEqual(unlock.call_args.args[3], "https://re0.me/resource/115/demo")
+        self.assertEqual(submit.call_args.args[0]["kind"], "115_share")
+        self.assertEqual(submit.call_args.args[0]["share_code"], "demo")
+        states = self.service._load_subscription_states()
+        seen = states[subscription["id"]]["seen_urls"]
+        self.assertIn("https://re0.me/resource/115/demo", seen)
+        self.assertIn("https://115.com/s/demo", seen)
+
+    def test_unlock_failure_does_not_submit(self) -> None:
+        subscription = self._add("movie", "721", "解锁失败电影")
+        self._enable_re0()
+        with (
+            patch.object(self.service, "p115_cookies", return_value="cookies"),
+            patch.object(
+                self.service,
+                "_guanying_browser_config",
+                return_value={"executable_path": "/opt/chrome"},
+            ),
+            patch.object(
+                self.service, "_load_named_browser_session", return_value={}
+            ),
+            patch(
+                "app.service.re0_browser_unlock",
+                return_value={"ok": False, "message": "积分不足"},
+            ),
+            patch.object(self.service, "submit_transfer_link") as submit,
+        ):
+            with self.assertRaises(ServiceError):
+                self.service.unlock_subscription_resource(
+                    {
+                        "subscription_id": subscription["id"],
+                        "source": "RE0",
+                        "url": "https://re0.me/resource/115/demo",
+                        "title": "解锁失败电影",
+                    }
+                )
+        submit.assert_not_called()
+
+    def test_unlock_transfer_failure_marks_original_seen(self) -> None:
+        subscription = self._add("movie", "731", "解锁后转存失败")
+        self._enable_re0()
+        with (
+            patch.object(self.service, "p115_cookies", return_value="cookies"),
+            patch.object(
+                self.service,
+                "_guanying_browser_config",
+                return_value={"executable_path": "/opt/chrome"},
+            ),
+            patch.object(
+                self.service, "_load_named_browser_session", return_value={}
+            ),
+            patch(
+                "app.service.re0_browser_unlock",
+                return_value={
+                    "ok": True,
+                    "url": "https://115.com/s/demo",
+                    "storage_state": {"cookies": []},
+                },
+            ),
+            patch.object(
+                self.service,
+                "submit_transfer_link",
+                side_effect=ServiceError("115 失败", 409, "p115_failed"),
+            ),
+        ):
+            with self.assertRaises(ServiceError) as raised:
+                self.service.unlock_subscription_resource(
+                    {
+                        "subscription_id": subscription["id"],
+                        "source": "RE0",
+                        "url": "https://re0.me/resource/115/demo",
+                        "title": "解锁后转存失败",
+                    }
+                )
+        self.assertIn("解锁成功，但提交 115 失败", raised.exception.message)
+        states = self.service._load_subscription_states()
+        seen = states[subscription["id"]]["seen_urls"]
+        self.assertIn("https://re0.me/resource/115/demo", seen)
+        self.assertNotIn("https://115.com/s/demo", seen)
+
+    def test_unlock_dian_passes_key_and_share_id(self) -> None:
+        subscription = self._add("movie", "741", "癫影解锁")
+        self.service.update_subscription_settings(
+            {
+                "providers": {
+                    "颠影": {
+                        "enabled": True,
+                        "base_url": "https://m.dian115.com",
+                        "email": "user@example.com",
+                        "password": "pass",
+                    }
+                }
+            }
+        )
+        with (
+            patch.object(self.service, "p115_cookies", return_value="cookies"),
+            patch.object(
+                self.service,
+                "_guanying_browser_config",
+                return_value={"executable_path": "/opt/chrome"},
+            ),
+            patch.object(
+                self.service, "_load_named_browser_session", return_value={}
+            ),
+            patch.object(self.service, "_save_named_browser_session"),
+            patch(
+                "app.service.dian_browser_unlock",
+                return_value={
+                    "ok": True,
+                    "url": "https://115.com/s/demo",
+                    "storage_state": {"cookies": []},
+                },
+            ) as unlock,
+            patch.object(self.service, "submit_transfer_link", return_value="已提交"),
+        ):
+            self.service.unlock_subscription_resource(
+                {
+                    "subscription_id": subscription["id"],
+                    "source": "颠影",
+                    "url": "https://m.dian115.com/r/key",
+                    "unlock_key": "key",
+                    "unlock_id": 9,
+                    "title": "癫影解锁",
+                }
+            )
+        self.assertEqual(unlock.call_args.args[3], "key")
+        self.assertEqual(unlock.call_args.args[4], 9)
+
+    def _auto_sources(self, item: dict) -> list[dict]:
+        return [{"name": item.get("source") or "盘搜", "status": "ok", "items": [item]}]
+
+    def test_auto_transfer_off_keeps_phase_one_behavior(self) -> None:
+        subscription = self._add("movie", "751", "自动转存关闭")
+        automation = self._automation(check={"enabled": True})
+        sources = self._auto_sources(
+            {
+                "title": "直接资源 4K",
+                "url": "https://115.com/s/direct",
+                "source": "盘搜",
+                "type": "115",
+            }
+        )
+        with (
+            patch.object(self.service, "_subscription_tmdb_detail", return_value={}),
+            patch.object(
+                self.service,
+                "get_subscription_detail",
+                return_value={"sources": sources},
+            ),
+            patch.object(self.service, "submit_transfer_link") as submit,
+            patch.object(self.service, "notify_event") as notify,
+        ):
+            state, used = self.service._check_subscription_once(
+                subscription, {}, automation, datetime.now(timezone.utc), 10
+            )
+        submit.assert_not_called()
+        self.assertEqual(used, 1)
+        self.assertEqual(state["seen_urls"], ["https://115.com/s/direct"])
+        self.assertEqual(notify.call_count, 1)
+        self.assertIn("订阅有新资源", notify.call_args.args[0])
+
+    def test_auto_transfer_submits_direct_item(self) -> None:
+        subscription = self._add("movie", "761", "自动转存")
+        automation = self._automation(
+            check={"enabled": True}, transfer={"auto_transfer": True}
+        )
+        sources = self._auto_sources(
+            {
+                "title": "直接资源 4K",
+                "url": "https://115.com/s/direct",
+                "source": "盘搜",
+                "type": "115",
+            }
+        )
+        with (
+            patch.object(self.service, "_subscription_tmdb_detail", return_value={}),
+            patch.object(
+                self.service,
+                "get_subscription_detail",
+                return_value={"sources": sources},
+            ),
+            patch.object(self.service, "p115_cookies", return_value="cookies"),
+            patch.object(self.service, "submit_transfer_link", return_value="已提交") as submit,
+            patch.object(self.service, "notify_event") as notify,
+        ):
+            state, used = self.service._check_subscription_once(
+                subscription, {}, automation, datetime.now(timezone.utc), 10
+            )
+        self.assertEqual(used, 1)
+        self.assertEqual(state["seen_urls"], ["https://115.com/s/direct"])
+        self.assertEqual(submit.call_args.args[0]["share_code"], "direct")
+        self.assertEqual(notify.call_count, 1)
+        self.assertIn("已提交资源", notify.call_args.args[0])
+
+    def test_auto_unlock_respects_points_limit(self) -> None:
+        subscription = self._add("movie", "771", "积分上限")
+        self._enable_re0()
+        automation = self._automation(
+            check={"enabled": True},
+            transfer={
+                "auto_transfer": True,
+                "auto_unlock": True,
+                "max_unlock_points": 2,
+            },
+        )
+        item = {
+            "title": "锁定 4K · 待解锁（4 积分）",
+            "url": "https://re0.me/resource/115/demo",
+            "source": "RE0",
+            "type": "115",
+            "needs_unlock": True,
+            "unlock_points": 4,
+            "unlock_key": "demo",
+        }
+        with (
+            patch.object(self.service, "_subscription_tmdb_detail", return_value={}),
+            patch.object(
+                self.service,
+                "get_subscription_detail",
+                return_value={"sources": self._auto_sources(item)},
+            ),
+            patch.object(self.service, "p115_cookies", return_value="cookies"),
+            patch.object(self.service, "_unlock_item_from_source") as unlock,
+            patch.object(self.service, "submit_transfer_link") as submit,
+            patch.object(self.service, "notify_event") as notify,
+        ):
+            state, used = self.service._check_subscription_once(
+                subscription, {}, automation, datetime.now(timezone.utc), 10
+            )
+        unlock.assert_not_called()
+        submit.assert_not_called()
+        self.assertEqual(used, 1)
+        self.assertIn("https://re0.me/resource/115/demo", state["seen_urls"])
+        self.assertEqual(notify.call_count, 1)
+        self.assertIn("未自动转存", notify.call_args.args[1])
+
+    def test_auto_unlock_skips_when_disabled(self) -> None:
+        subscription = self._add("movie", "781", "自动解锁关闭")
+        self._enable_re0()
+        automation = self._automation(
+            check={"enabled": True}, transfer={"auto_transfer": True}
+        )
+        item = {
+            "title": "锁定 4K · 待解锁（0 积分）",
+            "url": "https://re0.me/resource/115/demo",
+            "source": "RE0",
+            "type": "115",
+            "needs_unlock": True,
+            "unlock_points": 0,
+            "unlock_key": "demo",
+        }
+        with (
+            patch.object(self.service, "_subscription_tmdb_detail", return_value={}),
+            patch.object(
+                self.service,
+                "get_subscription_detail",
+                return_value={"sources": self._auto_sources(item)},
+            ),
+            patch.object(self.service, "p115_cookies", return_value="cookies"),
+            patch.object(self.service, "_unlock_item_from_source") as unlock,
+            patch.object(self.service, "submit_transfer_link") as submit,
+        ):
+            self.service._check_subscription_once(
+                subscription, {}, automation, datetime.now(timezone.utc), 10
+            )
+        unlock.assert_not_called()
+        submit.assert_not_called()
+
+    def test_auto_unlock_allows_free_lock_when_max_zero(self) -> None:
+        subscription = self._add("movie", "786", "免费自动解锁")
+        self._enable_re0()
+        automation = self._automation(
+            check={"enabled": True},
+            transfer={
+                "auto_transfer": True,
+                "auto_unlock": True,
+                "max_unlock_points": 0,
+            },
+        )
+        item = {
+            "title": "锁定 4K · 待解锁（0 积分）",
+            "url": "https://re0.me/resource/115/demo",
+            "source": "RE0",
+            "type": "115",
+            "needs_unlock": True,
+            "unlock_points": 0,
+            "unlock_key": "demo",
+        }
+        with (
+            patch.object(self.service, "_subscription_tmdb_detail", return_value={}),
+            patch.object(
+                self.service,
+                "get_subscription_detail",
+                return_value={"sources": self._auto_sources(item)},
+            ),
+            patch.object(self.service, "p115_cookies", return_value="cookies"),
+            patch.object(
+                self.service,
+                "_unlock_item_from_source",
+                return_value={
+                    "ok": True,
+                    "url": "https://115.com/s/free",
+                    "message": "ok",
+                },
+            ) as unlock,
+            patch.object(self.service, "submit_transfer_link", return_value="已提交") as submit,
+        ):
+            state, used = self.service._check_subscription_once(
+                subscription, {}, automation, datetime.now(timezone.utc), 10
+            )
+        unlock.assert_called_once()
+        self.assertEqual(submit.call_args.args[0]["share_code"], "free")
+        self.assertEqual(used, 1)
+        self.assertIn("https://115.com/s/free", state["seen_urls"])
+
+    def test_auto_unlock_requires_auto_transfer(self) -> None:
+        subscription = self._add("movie", "788", "只开自动解锁")
+        self._enable_re0()
+        automation = self._automation(
+            check={"enabled": True},
+            transfer={
+                "auto_transfer": False,
+                "auto_unlock": True,
+                "max_unlock_points": 10,
+            },
+        )
+        item = {
+            "title": "锁定 4K · 待解锁（4 积分）",
+            "url": "https://re0.me/resource/115/demo",
+            "source": "RE0",
+            "type": "115",
+            "needs_unlock": True,
+            "unlock_points": 4,
+            "unlock_key": "demo",
+        }
+        with (
+            patch.object(self.service, "_subscription_tmdb_detail", return_value={}),
+            patch.object(
+                self.service,
+                "get_subscription_detail",
+                return_value={"sources": self._auto_sources(item)},
+            ),
+            patch.object(self.service, "_unlock_item_from_source") as unlock,
+            patch.object(self.service, "submit_transfer_link") as submit,
+            patch.object(self.service, "notify_event") as notify,
+        ):
+            state, used = self.service._check_subscription_once(
+                subscription, {}, automation, datetime.now(timezone.utc), 10
+            )
+        unlock.assert_not_called()
+        submit.assert_not_called()
+        self.assertEqual(used, 1)
+        self.assertIn("https://re0.me/resource/115/demo", state["seen_urls"])
+        self.assertEqual(notify.call_count, 1)
+        self.assertIn("订阅有新资源", notify.call_args.args[0])
+
+    def test_auto_unlock_unlocks_and_submits(self) -> None:
+        subscription = self._add("movie", "791", "自动解锁提交")
+        self._enable_re0()
+        automation = self._automation(
+            check={"enabled": True},
+            transfer={
+                "auto_transfer": True,
+                "auto_unlock": True,
+                "max_unlock_points": 10,
+            },
+        )
+        item = {
+            "title": "锁定 4K · 待解锁（4 积分）",
+            "url": "https://re0.me/resource/115/demo",
+            "source": "RE0",
+            "type": "115",
+            "needs_unlock": True,
+            "unlock_points": 4,
+            "unlock_key": "demo",
+        }
+        with (
+            patch.object(self.service, "_subscription_tmdb_detail", return_value={}),
+            patch.object(
+                self.service,
+                "get_subscription_detail",
+                return_value={"sources": self._auto_sources(item)},
+            ),
+            patch.object(self.service, "p115_cookies", return_value="cookies"),
+            patch.object(
+                self.service,
+                "_unlock_item_from_source",
+                return_value={
+                    "ok": True,
+                    "url": "https://115.com/s/unlocked",
+                    "message": "ok",
+                },
+            ) as unlock,
+            patch.object(self.service, "submit_transfer_link", return_value="已提交") as submit,
+            patch.object(self.service, "notify_event") as notify,
+        ):
+            state, used = self.service._check_subscription_once(
+                subscription, {}, automation, datetime.now(timezone.utc), 10
+            )
+        unlock.assert_called_once()
+        self.assertEqual(submit.call_args.args[0]["share_code"], "unlocked")
+        self.assertEqual(used, 1)
+        self.assertIn("https://re0.me/resource/115/demo", state["seen_urls"])
+        self.assertIn("https://115.com/s/unlocked", state["seen_urls"])
+        self.assertEqual(notify.call_count, 1)
+        self.assertIn("已提交资源", notify.call_args.args[0])
+
+    def test_auto_transfer_requires_115_login(self) -> None:
+        subscription = self._add("movie", "801", "115 未登录")
+        automation = self._automation(
+            check={"enabled": True},
+            transfer={"auto_transfer": True, "auto_unlock": True, "max_unlock_points": 10},
+        )
+        item = {
+            "title": "锁定 4K · 待解锁（4 积分）",
+            "url": "https://re0.me/resource/115/demo",
+            "source": "RE0",
+            "type": "115",
+            "needs_unlock": True,
+            "unlock_points": 4,
+            "unlock_key": "demo",
+        }
+        with (
+            patch.object(self.service, "_subscription_tmdb_detail", return_value={}),
+            patch.object(
+                self.service,
+                "get_subscription_detail",
+                return_value={"sources": self._auto_sources(item)},
+            ),
+            patch.object(self.service, "p115_cookies", return_value=""),
+            patch.object(self.service, "_unlock_item_from_source") as unlock,
+            patch.object(self.service, "submit_transfer_link") as submit,
+            patch.object(self.service, "notify_event") as notify,
+        ):
+            state, used = self.service._check_subscription_once(
+                subscription, {}, automation, datetime.now(timezone.utc), 10
+            )
+        unlock.assert_not_called()
+        submit.assert_not_called()
+        self.assertEqual(used, 1)
+        self.assertIn("https://re0.me/resource/115/demo", state["seen_urls"])
+        self.assertEqual(notify.call_count, 1)
+        self.assertIn("订阅有新资源", notify.call_args.args[0])
+
+    def test_auto_unlock_failure_is_processed_once(self) -> None:
+        subscription = self._add("movie", "811", "解锁失败")
+        self._enable_re0()
+        automation = self._automation(
+            check={"enabled": True},
+            transfer={
+                "auto_transfer": True,
+                "auto_unlock": True,
+                "max_unlock_points": 10,
+            },
+        )
+        item = {
+            "title": "锁定 4K · 待解锁（4 积分）",
+            "url": "https://re0.me/resource/115/demo",
+            "source": "RE0",
+            "type": "115",
+            "needs_unlock": True,
+            "unlock_points": 4,
+            "unlock_key": "demo",
+        }
+        now = datetime.now(timezone.utc)
+        with (
+            patch.object(self.service, "_subscription_tmdb_detail", return_value={}),
+            patch.object(
+                self.service,
+                "get_subscription_detail",
+                return_value={"sources": self._auto_sources(item)},
+            ),
+            patch.object(self.service, "p115_cookies", return_value="cookies"),
+            patch.object(
+                self.service,
+                "_unlock_item_from_source",
+                return_value={"ok": False, "message": "积分不足"},
+            ) as unlock,
+            patch.object(self.service, "submit_transfer_link") as submit,
+        ):
+            state, used = self.service._check_subscription_once(
+                subscription, {}, automation, now, 10
+            )
+            self.service._check_subscription_once(
+                subscription, state, automation, now + timedelta(hours=1), 10
+            )
+        self.assertEqual(unlock.call_count, 1)
+        submit.assert_not_called()
+
 
     def test_manual_transfer_notifies_subscription_event(self) -> None:
         self._add("movie", "501", "手动转存电影")

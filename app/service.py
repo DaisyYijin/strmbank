@@ -67,12 +67,14 @@ from .subscription_sources import (
 from .source_browser_ops import (
     dian_browser_operation,
     dian_browser_checkin,
+    dian_browser_unlock,
     guanying_browser_lookup,
     mukaku_browser_get_captcha,
     mukaku_browser_login,
     mukaku_browser_lookup,
     re0_browser_operation,
     re0_browser_checkin,
+    re0_browser_unlock,
 )
 from .generator import (
     DEFAULT_DATA_EXTENSIONS,
@@ -2400,6 +2402,11 @@ class AppService:
             "notify": {
                 "events": ["new_resources", "new_subscription", "manual_transfer", "long_not_found"]
             },
+            "transfer": {
+                "auto_transfer": False,
+                "auto_unlock": False,
+                "max_unlock_points": 0,
+            },
             "limits": {
                 "max_subscriptions": 10,
                 "max_episodes": 50,
@@ -2440,11 +2447,13 @@ class AppService:
         filters = section("filters")
         upgrade = section("upgrade")
         notify = section("notify")
+        transfer = section("transfer")
         limits = section("limits")
         d_check = defaults["check"]
         d_filters = defaults["filters"]
         d_upgrade = defaults["upgrade"]
         d_notify = defaults["notify"]
+        d_transfer = defaults["transfer"]
         d_limits = defaults["limits"]
 
         min_size = _automation_float(
@@ -2588,6 +2597,28 @@ class AppService:
                 ),
             },
             "notify": {"events": events},
+            "transfer": {
+                "auto_transfer": _automation_bool(
+                    transfer.get("auto_transfer", d_transfer["auto_transfer"]),
+                    d_transfer["auto_transfer"],
+                    "自动提交 115 开关",
+                    strict,
+                ),
+                "auto_unlock": _automation_bool(
+                    transfer.get("auto_unlock", d_transfer["auto_unlock"]),
+                    d_transfer["auto_unlock"],
+                    "自动解锁开关",
+                    strict,
+                ),
+                "max_unlock_points": _automation_int(
+                    transfer.get("max_unlock_points", d_transfer["max_unlock_points"]),
+                    d_transfer["max_unlock_points"],
+                    0,
+                    1000,
+                    "单条资源最多积分",
+                    strict,
+                ),
+            },
             "limits": {
                 "max_subscriptions": _automation_int(
                     limits.get("max_subscriptions", d_limits["max_subscriptions"]),
@@ -2818,6 +2849,18 @@ class AppService:
             return {}
         return stored if isinstance(stored, dict) else {}
 
+    def _mark_subscription_seen(self, subscription_id: str, urls: list[str]) -> None:
+        if not subscription_id:
+            return
+        state = dict(self._load_subscription_states().get(subscription_id) or {})
+        seen = [url for url in state.get("seen_urls") or [] if isinstance(url, str)]
+        for value in urls:
+            url = str(value or "").strip()
+            if url and url not in seen:
+                seen.append(url)
+        state["seen_urls"] = seen[-200:]
+        self._save_subscription_state(subscription_id, state)
+
     def _save_subscription_state(self, subscription_id: str, state: dict) -> None:
         with self.db() as conn:
             raw = _meta(conn).get("subscription_check_states", "")
@@ -2901,32 +2944,169 @@ class AppService:
             if not url or url in seen:
                 continue
             new_items.append(item)
-            seen.append(url)
             if limit > 0 and len(new_items) >= limit:
                 break
-        state["seen_urls"] = seen[-200:]
         state["last_check_at"] = now_iso
+        transfer_settings = automation.get("transfer") or {}
+        auto_transfer = bool(transfer_settings.get("auto_transfer"))
+        extra_seen: list[str] = []
+        attention: list[dict] = []
         if filtered:
             state["last_result"] = "ok"
             state["last_message"] = f"找到 {len(filtered)} 条资源"
             state["missing_since"] = ""
             state["notified_missing"] = False
             if new_items:
-                top = "\n".join(
-                    f"- {str(item.get('title') or '')[:80]}" for item in new_items[:5]
-                )
-                self.add_log(
-                    f"订阅检查：{title}",
-                    "info",
-                    "subscription",
-                    f"发现 {len(new_items)} 条新资源",
-                )
-                self._notify_subscription(
-                    automation,
-                    "new_resources",
-                    f"订阅有新资源：{title}",
-                    f"找到 {len(new_items)} 条新资源：\n{top}",
-                )
+                if not auto_transfer:
+                    top = "\n".join(
+                        f"- {str(item.get('title') or '')[:80]}" for item in new_items[:5]
+                    )
+                    self.add_log(
+                        f"订阅检查：{title}",
+                        "info",
+                        "subscription",
+                        f"发现 {len(new_items)} 条新资源",
+                    )
+                    self._notify_subscription(
+                        automation,
+                        "new_resources",
+                        f"订阅有新资源：{title}",
+                        f"找到 {len(new_items)} 条新资源：\n{top}",
+                    )
+                elif not self.p115_cookies():
+                    attention.extend(new_items)
+                    self.add_log(
+                        f"订阅检查：{title}",
+                        "warning",
+                        "subscription",
+                        "115 未登录，跳过自动转存",
+                    )
+                else:
+                    auto_unlock = bool(transfer_settings.get("auto_unlock"))
+                    max_points = int(transfer_settings.get("max_unlock_points") or 0)
+                    for item in new_items:
+                        item_url = str(item.get("url") or "")
+                        item_title = str(item.get("title") or "").strip()
+                        clean_title = (
+                            re.sub(r"\s*·\s*待解锁.*$", "", item_title).strip()
+                            or item_title
+                            or title
+                        )
+                        if item.get("needs_unlock"):
+                            source = str(item.get("source") or "")
+                            cost_raw = item.get("unlock_points")
+                            try:
+                                cost = int(cost_raw) if cost_raw is not None else None
+                            except (TypeError, ValueError):
+                                cost = None
+                            if (
+                                source not in {"RE0", "颠影"}
+                                or not auto_unlock
+                                or cost is None
+                                or cost < 0
+                                or (cost > 0 and cost > max_points)
+                            ):
+                                attention.append(item)
+                                continue
+                            try:
+                                unlocked = self._unlock_item_from_source(source, item)
+                            except ServiceError as exc:
+                                self.add_log(
+                                    f"订阅自动解锁失败：{title}",
+                                    "warning",
+                                    "subscription",
+                                    f"{source}：{exc.message}",
+                                )
+                                attention.append(item)
+                                continue
+                            if not unlocked.get("ok"):
+                                self.add_log(
+                                    f"订阅自动解锁失败：{title}",
+                                    "warning",
+                                    "subscription",
+                                    f"{source}：{unlocked.get('message') or '解锁失败'}",
+                                )
+                                attention.append(item)
+                                continue
+                            unlocked_url = str(unlocked.get("url") or "").strip()
+                            if not unlocked_url:
+                                attention.append(item)
+                                continue
+                            self.add_log(
+                                f"{source} 自动解锁：{clean_title[:60]}",
+                                "info",
+                                "subscription",
+                                "自动解锁后提交 115"
+                                + (f"（约 {cost} 积分）" if cost else ""),
+                            )
+                            try:
+                                self.submit_subscription_resource(
+                                    {
+                                        "url": unlocked_url,
+                                        "password": str(item.get("password") or ""),
+                                        "title": clean_title,
+                                        "subscription_id": str(subscription.get("id") or ""),
+                                    },
+                                    mark_seen=False,
+                                )
+                            except ServiceError as exc:
+                                self.add_log(
+                                    f"订阅自动转存失败：{title}",
+                                    "warning",
+                                    "subscription",
+                                    f"{source}：{exc.message}",
+                                )
+                                attention.append(item)
+                                continue
+                            extra_seen.append(unlocked_url)
+                        else:
+                            try:
+                                self.submit_subscription_resource(
+                                    {
+                                        "url": item_url,
+                                        "password": str(item.get("password") or ""),
+                                        "title": clean_title,
+                                        "subscription_id": str(subscription.get("id") or ""),
+                                    },
+                                    mark_seen=False,
+                                )
+                            except ServiceError as exc:
+                                self.add_log(
+                                    f"订阅自动转存失败：{title}",
+                                    "warning",
+                                    "subscription",
+                                    exc.message,
+                                )
+                                attention.append(item)
+                if auto_transfer:
+                    if attention:
+                        top = "\n".join(
+                            f"- {str(item.get('title') or '')[:80]}"
+                            for item in attention[:5]
+                        )
+                        submitted_count = len(new_items) - len(attention)
+                        self.add_log(
+                            f"订阅检查：{title}",
+                            "warning",
+                            "subscription",
+                            f"自动转存 {submitted_count} 条，未处理 {len(attention)} 条",
+                        )
+                        self._notify_subscription(
+                            automation,
+                            "new_resources",
+                            f"订阅有新资源：{title}",
+                            f"有 {len(attention)} 条新资源未自动转存：\n{top}",
+                        )
+                    else:
+                        self.add_log(
+                            f"订阅检查：{title}",
+                            "info",
+                            "subscription",
+                            f"自动转存 {len(new_items)} 条",
+                        )
+                seen.extend(str(item.get("url") or "") for item in new_items)
+                seen.extend(extra_seen)
+            state["seen_urls"] = seen[-200:]
         else:
             state["last_result"] = "empty"
             state["last_message"] = "没有找到资源"
@@ -4545,7 +4725,7 @@ class AppService:
             "sources": sources,
         }
 
-    def submit_subscription_resource(self, payload: object) -> dict:
+    def submit_subscription_resource(self, payload: object, *, mark_seen: bool = True) -> dict:
         if not isinstance(payload, dict):
             raise ServiceError("转存参数格式有误", 400, "invalid_resource_transfer")
         url = str(payload.get("url") or "").strip()
@@ -4611,7 +4791,104 @@ class AppService:
                     f"已提交资源：{title[:60] or parsed.get('label') or '资源'}",
                     f"{parsed.get('label') or parsed.get('kind')}：{url[:300]}",
                 )
+                if mark_seen:
+                    self._mark_subscription_seen(subscription_id, [url])
         return {"ok": True, "message": message, "kind": parsed.get("kind") or ""}
+
+    def _unlock_item_from_source(self, source: str, payload: dict) -> dict:
+        if source not in {"RE0", "颠影"}:
+            raise ServiceError("只支持解锁 RE0 或 颠影 的锁定资源", 400, "invalid_unlock_source")
+        with self.db() as conn:
+            config = self._load_subscription_settings(
+                _meta(conn).get("subscription_provider_settings", "")
+            )
+        provider = config["providers"].get(source) or {}
+        if not provider.get("enabled"):
+            raise ServiceError(f"{source} 来源未启用，请先在订阅源中启用", 400, "source_disabled")
+        browser_config = self._guanying_browser_config()
+        if not browser_config:
+            raise ServiceError(f"{source} 解锁需要内置浏览器，请先下载内置浏览器或填写程序路径", 400, "browser_not_ready")
+        if source == "RE0":
+            base = str(provider.get("base_url") or "https://re0.me").rstrip("/")
+            session_key = "re0_browser_session"
+            result = re0_browser_unlock(
+                base,
+                str(provider.get("username") or ""),
+                str(provider.get("password") or ""),
+                str(payload.get("url") or ""),
+                browser_config,
+                self._load_named_browser_session(session_key, base),
+            )
+        else:
+            base = str(provider.get("base_url") or "https://m.dian115.com").rstrip("/")
+            session_key = "dian_browser_session"
+            result = dian_browser_unlock(
+                base,
+                str(provider.get("email") or provider.get("username") or ""),
+                str(provider.get("password") or ""),
+                str(payload.get("unlock_key") or ""),
+                payload.get("unlock_id"),
+                browser_config,
+                self._load_named_browser_session(session_key, base),
+            )
+        if result.get("storage_state"):
+            self._save_named_browser_session(session_key, result["storage_state"], base)
+        return result
+
+    def unlock_subscription_resource(self, payload: object) -> dict:
+        if not isinstance(payload, dict):
+            raise ServiceError("解锁参数格式有误", 400, "invalid_unlock_request")
+        source = str(payload.get("source") or "").strip()
+        if source not in {"RE0", "颠影"}:
+            raise ServiceError("只支持解锁 RE0 或 颠影 的锁定资源", 400, "invalid_unlock_source")
+        if not self.p115_cookies():
+            raise ServiceError("请先登录 115 网盘，再进行解锁并转存", 409, "p115_not_logged_in")
+        title = str(payload.get("title") or "").strip()
+        clean_title = re.sub(r"\s*·\s*待解锁.*$", "", title).strip() or title or "资源"
+        subscription_id = str(payload.get("subscription_id") or "").strip()
+        result = self._unlock_item_from_source(source, payload)
+        if not result.get("ok"):
+            raise ServiceError(
+                str(result.get("message") or f"{source} 解锁失败"), 400, "source_unlock_failed"
+            )
+        unlocked_url = str(result.get("url") or "").strip()
+        if not unlocked_url:
+            raise ServiceError(f"{source} 解锁成功但没有拿到可用链接", 502, "source_unlock_no_url")
+        if subscription_id:
+            self._mark_subscription_seen(subscription_id, [str(payload.get("url") or "")])
+        points = str(payload.get("unlock_points") or "").strip()
+        self.add_log(
+            f"{source} 资源解锁成功：{clean_title[:60]}",
+            "info",
+            "subscription",
+            "解锁后提交 115" + (f"（约 {points} 积分）" if points and points != "0" else ""),
+        )
+        try:
+            submitted = self.submit_subscription_resource(
+                {
+                    "url": unlocked_url,
+                    "password": str(payload.get("password") or ""),
+                    "title": clean_title,
+                    "subscription_id": subscription_id,
+                }
+            )
+        except ServiceError as exc:
+            self.add_log(
+                f"{source} 资源已解锁但提交 115 失败：{clean_title[:60]}",
+                "error",
+                "subscription",
+                exc.message,
+            )
+            raise ServiceError(
+                f"解锁成功，但提交 115 失败：{exc.message}", exc.status, exc.code
+            ) from exc
+        message = str(submitted.get("message") or "已提交 115").strip()
+        return {
+            "ok": True,
+            "message": f"解锁并提交成功：{message}",
+            "url": unlocked_url,
+            "kind": submitted.get("kind") or "",
+        }
 
     def discover_subscriptions(self, payload: object) -> dict:
         if not isinstance(payload, dict):

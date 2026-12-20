@@ -204,7 +204,7 @@
       ? subscriptionTabPref
       : "subscriptions";
     state.subscriptionSourceKey = typeof prefs.subscriptionSourceKey === "string" ? prefs.subscriptionSourceKey : "";
-    state.subscriptionAutomationSection = ["check", "filters", "upgrade", "notify", "limits"].includes(
+    state.subscriptionAutomationSection = ["check", "filters", "upgrade", "notify", "transfer", "limits"].includes(
       prefs.subscriptionAutomationSection
     )
       ? prefs.subscriptionAutomationSection
@@ -1049,13 +1049,23 @@
     });
   }
 
-  function subscriptionResourceActionHtml(item) {
+  function subscriptionResourceActionHtml(item, subscription = {}) {
     const url = String(item?.url || "").trim();
     const low = url.toLowerCase();
     const isDownload = low.startsWith("magnet:") || low.startsWith("ed2k:");
     const is115 = /^https?:\/\/([^/]+\.)?(115\.com|115cdn\.com|115vod\.com|anxia\.com)\/s\//i.test(url);
     if (item?.needs_unlock) {
-      return `<span class="subscription-resource-locked">${icon("clock", 14)}需先到来源站解锁</span>${url ? `<a class="btn btn-secondary btn-sm" href="${esc(url)}" target="_blank" rel="noopener noreferrer">前往来源</a>` : ""}`;
+      const source = String(item?.source || "").trim();
+      const points = Number(item?.unlock_points || 0);
+      const unlockLabel = points > 0 ? `解锁并转存（${points} 积分）` : "解锁并转存";
+      const unlockButton = ["RE0", "颠影"].includes(source)
+        ? `<button class="btn btn-primary btn-sm" type="button" data-action="unlock-transfer-subscription-resource" data-url="${esc(url)}" data-password="${esc(item?.password || "")}" data-title="${esc(item?.title || "")}" data-source="${esc(source)}" data-unlock-id="${esc(item?.unlock_id ?? "")}" data-unlock-key="${esc(item?.unlock_key || "")}" data-unlock-points="${esc(points)}" data-subscription-id="${esc(subscription?.id || "")}">${icon("key", 14)}${esc(unlockLabel)}</button>`
+        : "";
+      const jumpLink = url
+        ? `<a class="btn btn-secondary btn-sm" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${icon("globe", 14)}前往来源</a>`
+        : "";
+      if (unlockButton) return `${unlockButton}${jumpLink}`;
+      return `<span class="subscription-resource-locked">${icon("clock", 14)}需先到来源站解锁</span>${jumpLink}`;
     }
     if (isDownload || is115) {
       const label = is115 ? "转存到 115" : "磁力下载到 115";
@@ -1107,7 +1117,7 @@
         ${item.date ? `<span>时间：${esc(item.date)}</span>` : ""}
         ${item.channel ? `<span>频道：${esc(item.channel)}</span>` : ""}
       </div>
-      <div class="subscription-detail-resource-actions">${subscriptionResourceActionHtml(item)}</div>
+      <div class="subscription-detail-resource-actions">${subscriptionResourceActionHtml(item, subscription)}</div>
     </article>`;
     const tabsHtml = orderedSources.map((source) => {
       const active = source.name === activeSourceName;
@@ -1271,6 +1281,41 @@
       showToast(data.message || "已提交到 115 网盘处理", "success");
     } catch (error) {
       if (error.status !== 401) showToast(error.message || "提交到 115 失败", "error");
+      if (document.body.contains(button)) {
+        button.disabled = false;
+        button.innerHTML = original;
+      }
+    }
+  }
+
+  async function unlockTransferSubscriptionResource(button) {
+    const url = button?.dataset.url || "";
+    if (!url) return;
+    const subscriptionId = button?.dataset.subscriptionId
+      || (state.modal?.type === "subscription-detail" ? (state.modal.id || "") : "");
+    const original = button.innerHTML;
+    button.disabled = true;
+    button.innerHTML = `<span class="spinner"></span>解锁并提交中…`;
+    try {
+      const data = await api("/api/subscriptions/unlock", {
+        method: "POST",
+        body: {
+          subscription_id: subscriptionId,
+          source: button.dataset.source || "",
+          url,
+          password: button.dataset.password || "",
+          title: button.dataset.title || "",
+          unlock_id: button.dataset.unlockId || "",
+          unlock_key: button.dataset.unlockKey || "",
+          unlock_points: Number(button.dataset.unlockPoints || 0),
+        },
+        timeoutMs: 180000,
+      });
+      button.innerHTML = `${icon("check", 14)}已提交`;
+      button.disabled = true;
+      showToast(data.message || "解锁并提交成功", "success");
+    } catch (error) {
+      if (error.status !== 401) showToast(error.message || "解锁并提交失败", "error");
       if (document.body.contains(button)) {
         button.disabled = false;
         button.innerHTML = original;
@@ -1629,6 +1674,7 @@
     const check = automation.check || {};
     const filters = automation.filters || {};
     const upgrade = automation.upgrade || {};
+    const transfer = automation.transfer || {};
     const limits = automation.limits || {};
     const events = new Set(Array.isArray(automation.notify?.events) ? automation.notify.events : []);
     const sections = [
@@ -1636,6 +1682,7 @@
       ["filters", "资源筛选"],
       ["upgrade", "洗版"],
       ["notify", "通知"],
+      ["transfer", "自动转存"],
       ["limits", "节流与限额"],
     ];
     const section = sections.some(([key]) => key === state.subscriptionAutomationSection)
@@ -1680,7 +1727,7 @@
             </aside>
             <div class="subscription-source-detail">
               <section class="subscription-provider-card automation-panel" data-automation-section="check" ${section === "check" ? "" : "hidden"}>
-                <div class="automation-panel-head"><h3>检查计划</h3><p>多久查一次、播出后多久开始找。只用于订阅自动检查，不会自动转存。</p></div>
+                <div class="automation-panel-head"><h3>检查计划</h3><p>多久查一次、播出后多久开始找，只用于订阅自动检查；是否自动转存见「自动转存」。</p></div>
           <div class="automation-row">
             <div class="automation-label">定时检查</div>
             <div class="automation-control">${toggle("check_enabled", Boolean(check.enabled))}</div>
@@ -1787,6 +1834,33 @@
           </div>
           <p class="automation-phase-note">补上了缺集、订阅完成，以及“花了积分 / 资源内容不对”的提醒属于第二期自动转存、补集和整理范围。</p>
         </section>
+              <section class="subscription-provider-card automation-panel" data-automation-section="transfer" ${section === "transfer" ? "" : "hidden"}>
+                <div class="automation-panel-head"><h3>自动转存</h3><p>发现新资源后自动提交 115；自动解锁会消耗 RE0 / 颠影 积分，必须由你设置上限。</p></div>
+                <div class="automation-row">
+                  <div class="automation-label">自动提交 115</div>
+                  <div class="automation-control">
+                    ${toggle("auto_transfer", Boolean(transfer.auto_transfer))}
+                    <p class="automation-note">开启后，后台检查发现的<strong>新资源</strong>会直接提交 115；已经通知过的老资源不会自动处理。</p>
+                  </div>
+                </div>
+                <div class="automation-row">
+                  <div class="automation-label">自动解锁</div>
+                  <div class="automation-control">
+                    ${toggle("auto_unlock", Boolean(transfer.auto_unlock))}
+                    <p class="automation-note">只在开启“自动提交 115”时生效；需要 115 已登录、对应来源已启用并在内置浏览器里保持登录。</p>
+                  </div>
+                </div>
+                <div class="automation-row">
+                  <div class="automation-label">单条资源最多积分</div>
+                  <div class="automation-control">
+                    <div class="automation-inline-fields">
+                      <label class="automation-inline-field">${numberField("max_unlock_points", transfer.max_unlock_points ?? 0, 0, 1000)}<span>积分</span></label>
+                    </div>
+                    <p class="automation-note">0 = 不自动解锁需要积分的资源（免费解锁仍会执行）；积分未知时也不解锁。手动点“解锁并转存”不受此上限限制。</p>
+                  </div>
+                </div>
+                <p class="automation-phase-note">超出上限、关闭自动解锁或 115 未登录时只通知，不会扣积分；自动解锁失败会记录原因，该资源不会在后续检查里反复尝试。</p>
+              </section>
               <section class="subscription-provider-card automation-panel" data-automation-section="limits" ${section === "limits" ? "" : "hidden"}>
                 <div class="automation-panel-head"><h3>节流与限额</h3><p>防风控、防一次搜出几百条的保险，平时不用改。</p></div>
           <div class="automation-row">
@@ -1818,7 +1892,7 @@
           </div>
         </section>
               <div class="automation-actions">
-                <span class="automation-note">保存后立即生效。只检查和通知，不会自动转存 115，也不会花积分。</span>
+                <span class="automation-note">保存后立即生效。自动转存和自动解锁只处理之后新发现的资源；手动解锁不受积分上限限制。</span>
                 <button class="btn btn-primary" type="button" data-action="save-subscription-automation">${icon("save", 15)}保存订阅设置</button>
               </div>
             </div>
@@ -1861,6 +1935,11 @@
         upgrade_days: number("upgrade_days", 30),
       },
       notify: { events },
+      transfer: {
+        auto_transfer: checked("auto_transfer"),
+        auto_unlock: checked("auto_unlock"),
+        max_unlock_points: number("max_unlock_points", 0),
+      },
       limits: {
         max_subscriptions: number("max_subscriptions", 10),
         max_episodes: number("max_episodes", 50),
@@ -7123,7 +7202,7 @@ adult:
         break;
       }
       case "select-subscription-automation": {
-        const nextSection = ["check", "filters", "upgrade", "notify", "limits"].includes(
+        const nextSection = ["check", "filters", "upgrade", "notify", "transfer", "limits"].includes(
           actionEl.dataset.section
         )
           ? actionEl.dataset.section
@@ -7181,6 +7260,9 @@ adult:
         break;
       case "transfer-subscription-resource":
         await transferSubscriptionResource(actionEl);
+        break;
+      case "unlock-transfer-subscription-resource":
+        await unlockTransferSubscriptionResource(actionEl);
         break;
       case "save-subscription-automation":
         await saveSubscriptionAutomation(actionEl);

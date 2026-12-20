@@ -176,6 +176,10 @@ class TransferServiceTests(unittest.TestCase):
             initial["notify"]["events"],
             ["new_resources", "new_subscription", "manual_transfer", "long_not_found"],
         )
+        self.assertEqual(
+            initial["transfer"],
+            {"auto_transfer": False, "auto_unlock": False, "max_unlock_points": 0},
+        )
         updated = self.service.update_subscription_automation_settings(
             {
                 "check": {
@@ -193,6 +197,11 @@ class TransferServiceTests(unittest.TestCase):
                     "exclude_words": "CAM",
                 },
                 "notify": {"events": ["new_resources", "new_resources", "long_not_found"]},
+                "transfer": {
+                    "auto_transfer": True,
+                    "auto_unlock": True,
+                    "max_unlock_points": 8,
+                },
             }
         )
         self.assertTrue(updated["check"]["enabled"])
@@ -206,6 +215,10 @@ class TransferServiceTests(unittest.TestCase):
         self.assertEqual(updated["filters"]["max_size_gb"], 50)
         self.assertEqual(updated["filters"]["priority"], "basic")
         self.assertEqual(updated["notify"]["events"], ["new_resources", "long_not_found"])
+        self.assertEqual(
+            updated["transfer"],
+            {"auto_transfer": True, "auto_unlock": True, "max_unlock_points": 8},
+        )
         self.assertEqual(updated["upgrade"]["upgrade_days"], 30)
         with self.assertRaises(ServiceError):
             self.service.update_subscription_automation_settings(
@@ -222,6 +235,14 @@ class TransferServiceTests(unittest.TestCase):
         with self.assertRaises(ServiceError):
             self.service.update_subscription_automation_settings(
                 {"notify": {"events": ["bogus_event"]}}
+            )
+        with self.assertRaises(ServiceError):
+            self.service.update_subscription_automation_settings(
+                {"transfer": {"max_unlock_points": -1}}
+            )
+        with self.assertRaises(ServiceError):
+            self.service.update_subscription_automation_settings(
+                {"transfer": {"auto_transfer": "yes"}}
             )
         current = self.service.get_subscription_automation_settings()
         self.assertTrue(current["check"]["enabled"])
