@@ -1393,6 +1393,9 @@ def _wash_priority_rank(wash: dict, metadata: dict) -> int:
     if not levels:
         return 0
     values = _rename_values(metadata)
+    raw_en_title = str(metadata.get("en_title") or "").strip()
+    if raw_en_title:
+        values["en_title"] = raw_en_title
     for key in WASH_PRIORITY_META_FIELDS:
         value = metadata.get(key)
         if value not in (None, "", []):

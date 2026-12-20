@@ -225,6 +225,57 @@ class SubscriptionRulesTests(unittest.TestCase):
         )
         self.assertEqual([item["url"] for item in result], ["1080", "2160"])
 
+    def test_wash_en_title_matches_when_equal_to_localized_title(self) -> None:
+        from app import organizer
+
+        strategy = organizer.parse_wash_yaml(
+            "剧集洗版:\n"
+            "  media_type: tv\n"
+            "  priority_level:\n"
+            "    - en_title: Show Name\n"
+            "      resource_pix: 720p\n"
+            "    - en_title: Show Name\n"
+            "      resource_pix: 1080p\n"
+        )[0]
+        items = [
+            {
+                "title": "Show Name 1080p",
+                "url": "1080",
+                "source": "s",
+                "type": "115",
+                "size": "",
+            },
+            {
+                "title": "Show Name 720p",
+                "url": "720",
+                "source": "s",
+                "type": "115",
+                "size": "",
+            },
+        ]
+        filters = {
+            "priority": "wash",
+            "min_size_gb": 0,
+            "max_size_gb": 0,
+            "chinese_subs": False,
+            "exclude_words": "",
+            "top_n": 0,
+            "custom_priority": "",
+        }
+        result = subscription_rules.filter_and_rank(
+            items,
+            filters,
+            wash_strategy=strategy,
+            subscription={
+                "title": "Show Name",
+                "original_title": "Show Name",
+                "year": "2026",
+                "tmdb_id": "1",
+                "media_type": "tv",
+            },
+        )
+        self.assertEqual([item["url"] for item in result], ["720", "1080"])
+
     def test_custom_priority_keywords_and_exclude_words(self) -> None:
         items = [
             {
