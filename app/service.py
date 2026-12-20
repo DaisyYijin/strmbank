@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import functools
 import hmac
 import http.cookiejar
 import io
@@ -229,6 +230,15 @@ def _brief_error(exc: Exception) -> str:
     return message[:240] or exc.__class__.__name__
 
 
+def _subscription_settings_locked(method):
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with self._subscription_settings_lock:
+            return method(self, *args, **kwargs)
+
+    return wrapper
+
+
 def _empty_sync_state() -> dict:
     return {
         "id": 1,
@@ -305,6 +315,7 @@ class AppService:
         }
         self._source_health_lock = threading.Lock()
         self._source_health_state_lock = threading.Lock()
+        self._subscription_settings_lock = threading.RLock()
         self._source_health_attempts: dict[str, float] = {}
         self.active_library_id: int | None = None
         self.active_run_id: int | None = None
@@ -2998,7 +3009,6 @@ class AppService:
                 raise ServiceError("启用来源自检时 Cron 不能为空", 400, "invalid_source_health_cron")
             if changed:
                 state["last_run_at"] = utc_now()
-                state["failure_notified"] = False
             self._save_source_health(data)
         return self.get_source_health()
 
@@ -3033,6 +3043,8 @@ class AppService:
             "token",
             "授权",
             "滑块",
+            "401",
+            "403",
         )
         return "warning" if any(marker in low for marker in markers) else "error"
 
@@ -3240,19 +3252,18 @@ class AppService:
             if not due:
                 self._source_health_lock.release()
                 return
+            name = due[0]
             started_at = utc_now()
             attempt_at = time.time()
             with self._source_health_state_lock:
                 data = self._load_source_health()
-                for name in due:
-                    data[name]["last_run_at"] = started_at
-                    data[name]["last_attempt_at"] = attempt_at
+                data[name]["last_run_at"] = started_at
+                data[name]["last_attempt_at"] = attempt_at
                 self._save_source_health(data)
 
-            def worker(names: list[str] = due) -> None:
+            def worker(source_name: str = name) -> None:
                 try:
-                    for source_name in names:
-                        self._run_source_health_check(source_name)
+                    self._run_source_health_check(source_name)
                 finally:
                     self._source_health_lock.release()
 
@@ -3671,6 +3682,7 @@ class AppService:
             )
         return {"providers": providers, "browser": config["browser"]}
 
+    @_subscription_settings_locked
     def update_subscription_settings(self, payload: object) -> dict:
         if not isinstance(payload, dict):
             raise ServiceError("订阅设置格式有误", 400, "invalid_subscription_settings")
@@ -3815,6 +3827,7 @@ class AppService:
     def start_subscription_browser_download(self) -> dict:
         return self.browser_runtime.start_download()
 
+    @_subscription_settings_locked
     def _save_builtin_browser_path(self, executable_path: str) -> None:
         if not executable_path:
             return
@@ -4191,6 +4204,7 @@ class AppService:
             browser_config["proxy"] = proxy
         return browser_config
 
+    @_subscription_settings_locked
     def _save_guanying_browser_session(self, base: str, username: str, state: object) -> None:
         if not isinstance(state, dict) or not state.get("cookies"):
             return
@@ -4235,6 +4249,7 @@ class AppService:
         state = payload.get("storage_state")
         return state if isinstance(state, dict) and state.get("cookies") else {}
 
+    @_subscription_settings_locked
     def _save_named_browser_session(self, key: str, state: object, base: str = "") -> None:
         if not isinstance(state, dict) or not state.get("cookies"):
             return
@@ -4401,6 +4416,7 @@ class AppService:
             "message": str(result.get("message") or "请完成观影验证码"),
         }
 
+    @_subscription_settings_locked
     def _save_mukaku_token(self, base: str, username: str, token: str) -> None:
         if not token:
             return
@@ -4419,6 +4435,7 @@ class AppService:
                 json.dumps(config, ensure_ascii=False),
             )
 
+    @_subscription_settings_locked
     def _mark_provider_logged_in(self, name: str) -> None:
         try:
             with self.db() as conn:
@@ -4438,6 +4455,7 @@ class AppService:
         except Exception:  # noqa: BLE001
             logger.debug("记录来源登录状态失败：%s", name, exc_info=True)
 
+    @_subscription_settings_locked
     def _save_provider_credentials(self, name: str, values: dict) -> None:
         definitions = self._subscription_provider_definitions()
         if name not in definitions:
@@ -4548,7 +4566,18 @@ class AppService:
             "message": "请输入观影验证码",
         }
 
+    def _captcha_source_name(self, payload: object) -> str:
+        captcha_id = str(payload.get("captcha_id") or "") if isinstance(payload, dict) else ""
+        with self._subscription_captcha_lock:
+            session = self._subscription_captcha_sessions.get(captcha_id)
+        return "不太灵影视" if session and session.get("mode") == "mukaku" else "观影"
+
     def start_guanying_captcha(self, payload: object) -> dict:
+        source = self._captcha_source_name(payload)
+        with self._source_operation_locks[source]:
+            return self._start_guanying_captcha_logged(payload, source)
+
+    def _start_guanying_captcha_logged(self, payload: object, source: str) -> dict:
         try:
             result = self._start_guanying_captcha_impl(payload)
         except Exception as exc:
@@ -4558,6 +4587,7 @@ class AppService:
             self.add_log("已刷新登录验证码，等待手动完成验证", "info", "subscription")
         elif result.get("ok"):
             self.add_log(f"登录成功：{result.get('message') or '验证通过'}", "success", "subscription")
+            self._note_source_health_manual_success(source)
         else:
             self.add_log(f"刷新登录验证码失败：{result.get('message') or '未知原因'}", "warning", "subscription")
         return result
@@ -4636,6 +4666,10 @@ class AppService:
             if session and session.get("mode") == "mukaku"
             else "观影"
         )
+        with self._source_operation_locks[label]:
+            return self._verify_guanying_captcha_logged(payload, label)
+
+    def _verify_guanying_captcha_logged(self, payload: object, label: str) -> dict:
         self.add_log(f"正在验证 {label} 登录验证码", "info", "subscription")
         try:
             result = self._verify_guanying_captcha_impl(payload)
@@ -4925,8 +4959,8 @@ class AppService:
         label = "RE0" if source == "re0" else "癫影"
         lock = self._checkin_locks[source]
         if not lock.acquire(blocking=False):
-            self.add_log(f"{label} 签到正在进行中，跳过本次请求", "warning", "checkin")
-            return {"ok": False, "message": "该来源正在签到，请稍候"}
+            self.add_log(f"{label} 正在执行登录/自检/查询，跳过本次手动签到", "warning", "checkin")
+            return {"ok": False, "message": "该来源正在执行登录/自检/查询，请稍后再试"}
         try:
             return self._execute_checkin_locked(source, scheduled=False)
         finally:
@@ -5226,6 +5260,12 @@ class AppService:
     def _unlock_item_from_source(self, source: str, payload: dict) -> dict:
         if source not in {"RE0", "颠影"}:
             raise ServiceError("只支持解锁 RE0 或 颠影 的锁定资源", 400, "invalid_unlock_source")
+        with self._source_operation_locks[source]:
+            return self._unlock_item_from_source_impl(source, payload)
+
+    def _unlock_item_from_source_impl(self, source: str, payload: dict) -> dict:
+        if source not in {"RE0", "颠影"}:
+            raise ServiceError("只支持解锁 RE0 或 颠影 的锁定资源", 400, "invalid_unlock_source")
         with self.db() as conn:
             config = self._load_subscription_settings(
                 _meta(conn).get("subscription_provider_settings", "")
@@ -5274,8 +5314,7 @@ class AppService:
         title = str(payload.get("title") or "").strip()
         clean_title = re.sub(r"\s*·\s*待解锁.*$", "", title).strip() or title or "资源"
         subscription_id = str(payload.get("subscription_id") or "").strip()
-        with self._source_operation_locks[source]:
-            result = self._unlock_item_from_source(source, payload)
+        result = self._unlock_item_from_source(source, payload)
         if not result.get("ok"):
             raise ServiceError(
                 str(result.get("message") or f"{source} 解锁失败"), 400, "source_unlock_failed"

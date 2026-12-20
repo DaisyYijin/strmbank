@@ -55,7 +55,7 @@
 ### Task 2: 按来源互斥与手动测试同步
 
 **Files:**
-- Modify: `app/service.py`（初始化锁、`test_subscription_provider`、`_guanying_provider_search`、`_mukaku_provider_search`、`get_subscription_detail` 的 RE0/颠影分支、`unlock_subscription_resource`、初始化 `_checkin_locks`）
+- Modify: `app/service.py`（初始化来源锁与订阅源设置锁、`test_subscription_provider`、`_guanying_provider_search`、`_mukaku_provider_search`、`get_subscription_detail` 的 RE0/颠影分支、`unlock_subscription_resource`/`_unlock_item_from_source`、`start_guanying_captcha`、`verify_guanying_captcha`、订阅源设置写入函数、初始化 `_checkin_locks`）
 - Test: `tests/test_source_health.py`
 
 **Interfaces:**
@@ -66,8 +66,8 @@
 
 - [ ] **Step 1: 写失败测试**：锁对象共享；手动来源测试成功写自检正常状态；手动测试失败保持原自检状态；`_note_source_health_manual_success` 不清除 Cron/开关。
 - [ ] **Step 2: 运行测试确认失败**。
-- [ ] **Step 3: 实现锁**：`__init__` 创建来源 RLock；`_checkin_locks` 复用 RE0/颠影 RLock；手动来源测试包锁；观影/不太灵查询方法包锁；RE0/颠影详情查询分支包锁；解锁来源操作包锁。
-- [ ] **Step 4: 实现手动测试成功同步自检**：在 `test_subscription_provider` 返回成功前调用；失败/需验证码不调用。
+- [ ] **Step 3: 实现锁**：`__init__` 创建来源 RLock；`_checkin_locks` 复用 RE0/颠影 RLock；手动来源测试包锁；观影/不太灵查询方法包锁；RE0/颠影详情查询分支包锁；解锁来源操作（含自动解锁）包锁；验证码启动/校验包锁；订阅源设置读改写使用独立锁。
+- [ ] **Step 4: 实现手动测试成功同步自检**：在 `test_subscription_provider` 与验证码登录/刷新成功的公开方法返回成功前调用；失败/需验证码不调用。前端刷新设置时同时刷新 health。
 - [ ] **Step 5: 运行 Task 2 测试并提交**。
 
 ### Task 3: 自检探测、调度与通知
@@ -84,12 +84,12 @@
 - `AppService._source_health_due(now: datetime | None = None) -> list[str]`
 - `AppService._source_health_tick(now: datetime | None = None) -> None`
 - `AppService._run_source_health_check(name: str) -> None`
-- `AppService._source_health_notify(name, state, status, message, ok)` 只在新失败或变化时通知一次。
+- 通知/日志在 `_run_source_health_check` 中处理：只在新失败时 `notify_event` 一次，成功后清除 `failure_notified`。
 
 - [ ] **Step 1: 写失败测试**：各来源探测映射（patch `_test_subscription_provider_impl`、`guanying_browser_lookup`、`search_source`）；调度在到期、未到期、首次启用、停机补跑、来源禁用、自检关闭、全局忙碌时的行为；失败通知一次、持续失败不重复、成功后重新计数；自检不调用签到/解锁/转存。
 - [ ] **Step 2: 运行测试确认失败**。
 - [ ] **Step 3: 实现探测**：按设计分支；所有操作在来源锁内；异常转成 error；不修改订阅状态。
-- [ ] **Step 4: 实现调度**：从 `last_run_at` 用 5 段 Cron 计算下一次；到点触发一次；全局 `_source_health_lock` 保证同一时间只跑一个自检；到点前写入 `last_run_at`/`last_attempt_at`；顺序执行到期来源；接通 `_scheduler_loop`。
+- [ ] **Step 4: 实现调度**：从 `last_run_at` 用 5 段 Cron 计算下一次；到点触发一次；全局 `_source_health_lock` 保证同一时间只跑一个自检；每次 tick 只标记并启动一个到期来源，其余到期来源后续 tick 继续，避免重启时把未执行来源标成已运行；接通 `_scheduler_loop`。
 - [ ] **Step 5: 实现状态/通知/日志**：保存 `last_ok/last_status/last_message/last_run_at`；失败首次 log+notify；成功恢复 log；通知用 `notify_event`。
 - [ ] **Step 6: 运行 Task 3 测试并提交**。
 

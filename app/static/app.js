@@ -1414,7 +1414,9 @@
       last_message: "",
       last_run_at: "",
     };
-    const next = Array.isArray(h.cron_next_runs) && h.cron_next_runs.length ? h.cron_next_runs[0] : "";
+    const next = h.enabled && sourceEnabled !== false && Array.isArray(h.cron_next_runs) && h.cron_next_runs.length
+      ? h.cron_next_runs[0]
+      : "";
     let statusText = "等待首次自检";
     let statusTone = "muted";
     if (sourceEnabled === false) {
@@ -2183,7 +2185,12 @@
 
   async function refreshSubscriptionSettingsState() {
     try {
-      state.subscriptionSettings = await api("/api/subscriptions/settings");
+      const [settings, health] = await Promise.all([
+        api("/api/subscriptions/settings"),
+        api("/api/subscriptions/health"),
+      ]);
+      state.subscriptionSettings = settings;
+      state.sourceHealth = health;
     } catch (error) {
       if (error.status !== 401) showToast(error.message || "刷新订阅登录状态失败", "error");
     }
@@ -2306,11 +2313,6 @@
       if (data.ok) {
         state.loginDirtyProviders.delete(name);
         await refreshSubscriptionSettingsState();
-        try {
-          state.sourceHealth = await api("/api/subscriptions/health");
-        } catch (error) {
-          if (error.status !== 401) showToast(error.message || "刷新来源自检状态失败", "error");
-        }
       }
       showToast(data.message || (data.ok ? "登录成功" : "登录失败"), data.ok ? "success" : "error");
       render();

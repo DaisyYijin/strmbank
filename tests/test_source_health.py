@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from app.config import load_config
+from app import service as service_module
 from app.service import AppService, ServiceError
 
 
@@ -76,7 +77,7 @@ class SourceHealthConfigTests(unittest.TestCase):
         state = result["sources"]["RE0"]
         self.assertNotEqual(state["last_run_at"], "2020-01-01T00:00:00+00:00")
         stored_after = self.service._load_source_health()["RE0"]
-        self.assertFalse(stored_after["failure_notified"])
+        self.assertTrue(stored_after["failure_notified"])
 
     def test_invalid_source_or_cron_is_rejected(self) -> None:
         with self.assertRaises(ServiceError):
@@ -468,3 +469,183 @@ class SourceHealthConfigTests(unittest.TestCase):
         state = self.service.get_source_health()["sources"]["不太灵影视"]
         self.assertTrue(state["last_ok"])
         self.assertEqual(state["last_status"], "ok")
+
+    def test_captcha_start_success_clears_health_failure(self) -> None:
+        self._enable_health("观影")
+        stored = self.service._load_source_health()
+        stored["观影"].update(
+            {
+                "last_ok": False,
+                "last_status": "warning",
+                "last_message": "需要登录",
+                "failure_notified": True,
+            }
+        )
+        self.service._save_source_health(stored)
+        with patch.object(
+            self.service,
+            "_start_guanying_captcha_impl",
+            return_value={"ok": True, "message": "登录通过"},
+        ):
+            result = self.service.start_guanying_captcha({})
+        self.assertTrue(result["ok"])
+        state = self.service.get_source_health()["sources"]["观影"]
+        self.assertTrue(state["last_ok"])
+        self.assertEqual(state["last_status"], "ok")
+
+    def test_subscription_settings_writes_are_serialized(self) -> None:
+        active = 0
+        max_active = 0
+        lock = threading.Lock()
+        original = service_module._set_meta
+
+        def slow_set_meta(conn, key, value):
+            nonlocal active, max_active
+            if key == "subscription_provider_settings":
+                with lock:
+                    active += 1
+                    max_active = max(max_active, active)
+                time.sleep(0.05)
+                original(conn, key, value)
+                with lock:
+                    active -= 1
+            else:
+                original(conn, key, value)
+
+        threads = [
+            threading.Thread(
+                target=self.service._mark_provider_logged_in, args=("RE0",)
+            )
+            for _ in range(2)
+        ]
+        with patch.object(service_module, "_set_meta", side_effect=slow_set_meta):
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+        self.assertEqual(max_active, 1)
+
+    def test_auto_unlock_path_uses_source_lock(self) -> None:
+        self.service.update_subscription_settings(
+            {
+                "providers": {
+                    "RE0": {
+                        "enabled": True,
+                        "base_url": "https://re0.example",
+                        "username": "u",
+                        "password": "p",
+                    }
+                }
+            }
+        )
+        active = 0
+        max_active = 0
+        lock = threading.Lock()
+
+        def slow_unlock(*args, **kwargs):
+            nonlocal active, max_active
+            with lock:
+                active += 1
+                max_active = max(max_active, active)
+            time.sleep(0.05)
+            with lock:
+                active -= 1
+            return {"ok": True, "url": "https://example.com"}
+
+        with (
+            patch.object(
+                self.service,
+                "_guanying_browser_config",
+                return_value={"executable_path": "/opt/chrome"},
+            ),
+            patch("app.service.re0_browser_unlock", side_effect=slow_unlock),
+        ):
+            threads = [
+                threading.Thread(
+                    target=self.service._unlock_item_from_source,
+                    args=("RE0", {"url": "https://example.com"}),
+                )
+                for _ in range(2)
+            ]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+        self.assertEqual(max_active, 1)
+
+    def test_captcha_start_serializes_same_source(self) -> None:
+        active = 0
+        max_active = 0
+        lock = threading.Lock()
+
+        def slow_start(payload):
+            nonlocal active, max_active
+            with lock:
+                active += 1
+                max_active = max(max_active, active)
+            time.sleep(0.05)
+            with lock:
+                active -= 1
+            return {"ok": False, "need_captcha": True}
+
+        threads = [
+            threading.Thread(
+                target=self.service.start_guanying_captcha, args=({},)
+            )
+            for _ in range(2)
+        ]
+        with patch.object(
+            self.service, "_start_guanying_captcha_impl", side_effect=slow_start
+        ):
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+        self.assertEqual(max_active, 1)
+
+    def test_probe_treats_http_401_and_403_as_warning(self) -> None:
+        for code in ("401", "403"):
+            with patch(
+                "app.service.search_source",
+                return_value={
+                    "status": "error",
+                    "message": f"不太灵影视搜索返回 HTTP {code}",
+                },
+            ):
+                result = self.service._probe_source_health(
+                    "不太灵影视", {"enabled": True, "token": "tok"}
+                )
+            self.assertEqual(result["status"], "warning")
+
+    def test_source_health_tick_runs_one_source_per_tick(self) -> None:
+        class ImmediateThread:
+            def __init__(self, target=None, **kwargs):
+                self.target = target
+
+            def start(self):
+                self.target()
+
+        self._enable_health("RE0")
+        self._enable_health("颠影")
+        stored = self.service._load_source_health()
+        stored["RE0"]["last_run_at"] = ""
+        stored["颠影"]["last_run_at"] = ""
+        self.service._save_source_health(stored)
+        with (
+            patch.object(
+                self.service,
+                "_source_health_due",
+                return_value=["RE0", "颠影"],
+            ),
+            patch(
+                "app.service.threading.Thread", side_effect=ImmediateThread
+            ),
+            patch.object(
+                self.service, "_run_source_health_check"
+            ) as run,
+        ):
+            self.service._source_health_tick()
+        run.assert_called_once_with("RE0")
+        stored = self.service._load_source_health()
+        self.assertTrue(stored["RE0"]["last_run_at"])
+        self.assertEqual(stored["颠影"]["last_run_at"], "")
