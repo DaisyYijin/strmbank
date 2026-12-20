@@ -2178,6 +2178,38 @@ class OrganizerServiceTests(unittest.TestCase):
         self.assertIsNone(result["account"]["capacity"])
         self.assertIn("容量", result["message"])
 
+    def test_aliyun_api_json_falls_back_on_unexpected_payload(self) -> None:
+        class FakeResponse:
+            def __init__(self, body):
+                self.body = body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return self.body
+
+        with patch(
+            "app.service.urllib.request.urlopen",
+            side_effect=[
+                FakeResponse(b'{"message":"misconfigured"}'),
+                FakeResponse(b'{"user_id":"u","nick_name":"n"}'),
+            ],
+        ) as urlopen:
+            result = self.service._aliyun_api_json(
+                "access-token",
+                "/v2/user/get",
+                required=("user_id", "nick_name"),
+            )
+        self.assertEqual(result["user_id"], "u")
+        self.assertEqual(urlopen.call_count, 2)
+        urls = [call.args[0].full_url for call in urlopen.call_args_list]
+        self.assertTrue(urls[0].startswith("https://api.aliyundrive.com"))
+        self.assertTrue(urls[1].startswith("https://api.alipan.com"))
+
 
 class FakeP115OrganizerBackend:
     def __init__(self, roots: list[str], files: list[dict]):

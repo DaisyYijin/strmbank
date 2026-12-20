@@ -5488,8 +5488,9 @@ adult:
     const account = accountData?.account || {};
     const name = account.nick_name || account.user_name || "阿里云盘用户";
     const initial = Array.from(name)[0] || "阿";
-    const avatar = account.avatar
-      ? `<img src="${esc(account.avatar)}" alt="" referrerpolicy="no-referrer">`
+    const avatarUrl = String(account.avatar || "");
+    const avatar = avatarUrl.startsWith("https://")
+      ? `<img src="${esc(avatarUrl)}" alt="" referrerpolicy="no-referrer">`
       : `<span>${esc(initial)}</span>`;
     const capacity = account.capacity;
     const capacityHtml = capacity && Number(capacity.total) > 0
@@ -5537,14 +5538,25 @@ adult:
     const accountData = state.aliyunAccount;
     const account = accountData?.logged_in ? accountData.account : null;
     const qrActive = qr && ["waiting", "scanned"].includes(qr.status);
-    const showProfile = Boolean(account && !qr);
+    const showProfile = Boolean(account && !qrActive);
+    const profileData = account
+      ? {
+          ...accountData,
+          message: [
+            accountData?.message,
+            qr && !qrActive ? qr.message : "",
+          ]
+            .filter(Boolean)
+            .join("；"),
+        }
+      : accountData;
     const qrImage = qr
       ? qr.qr_image ||
         (qr.qr_link
           ? `<img src="https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(qr.qr_link)}" alt="阿里云盘登录二维码">`
           : "")
       : "";
-    const errorMessage = qr?.message || accountData?.message || "";
+    const errorMessage = accountData?.message || qr?.message || "";
     let qrBody = "";
     if (qrActive) {
       qrBody = `<div class="p115-qr-image aliyun-qr-image">${qrImage}</div>
@@ -5554,7 +5566,7 @@ adult:
           <button class="btn btn-ghost btn-sm" type="button" data-action="cancel-aliyun-qr">取消</button>
         </div>`;
     } else if (showProfile) {
-      qrBody = aliyunAccountBodyHtml(accountData);
+      qrBody = aliyunAccountBodyHtml(profileData);
     } else {
       qrBody = `<div class="aliyun-qr-placeholder">${icon("qrCode", 56)}</div>
         ${errorMessage ? `<p class="form-error aliyun-qr-error">${esc(errorMessage)}</p>` : ""}
@@ -5860,17 +5872,31 @@ adult:
     state.aliyunQrTimer = window.setTimeout(pollAliyunQr, delay);
   }
 
-  async function refreshAliyunAccount() {
+  let aliyunAccountRequest = 0;
+
+  async function refreshAliyunAccount(options = {}) {
+    const requestId = ++aliyunAccountRequest;
+    let result;
     try {
-      state.aliyunAccount = await api("/api/aliyun/account");
+      result = await api("/api/aliyun/account");
     } catch (error) {
-      state.aliyunAccount = {
+      result = {
         logged_in: false,
         account: null,
         message: error.message || "读取阿里云盘账号资料失败",
       };
     }
-    return state.aliyunAccount;
+    if (requestId !== aliyunAccountRequest) return null;
+    state.aliyunAccount = result;
+    if (
+      options.render &&
+      state.view === "p115" &&
+      state.accountTab === "aliyun" &&
+      state.user
+    ) {
+      render();
+    }
+    return result;
   }
 
   async function pollAliyunQr() {
@@ -5893,9 +5919,10 @@ adult:
         stopAliyunPolling();
         state.aliyunQr = null;
         state.aliyun = result.config || state.aliyun;
-        await refreshAliyunAccount();
+        state.aliyunAccount = null;
         showToast(result.message || "阿里云盘登录成功", "success");
         render();
+        refreshAliyunAccount({ render: true });
         return;
       }
       const nextStatus = result.status || "error";
@@ -6010,13 +6037,16 @@ adult:
         },
       });
       state.aliyun = data;
-      if (data?.config?.refresh_token_set) {
-        await refreshAliyunAccount();
-      } else {
+      const hasAliyunToken = Boolean(data?.config?.refresh_token_set);
+      if (!hasAliyunToken) {
+        aliyunAccountRequest += 1;
         state.aliyunAccount = null;
       }
       showToast("阿里云盘转存配置已保存", "success");
       render();
+      if (hasAliyunToken) {
+        refreshAliyunAccount({ render: true });
+      }
     } catch (error) {
       if (error.status === 401) return;
       const message = error.message || "阿里云盘转存配置保存失败";
@@ -6052,8 +6082,9 @@ adult:
       state.aliyun = aliyunData;
       state.p115Checkin = checkinData;
       if (aliyunData?.config?.refresh_token_set) {
-        await refreshAliyunAccount();
+        refreshAliyunAccount({ render: true });
       } else {
+        aliyunAccountRequest += 1;
         state.aliyunAccount = null;
       }
       state.p115LoggedIn = Boolean(data.account?.logged_in);

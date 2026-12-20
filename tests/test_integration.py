@@ -573,6 +573,16 @@ class IntegrationTests(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertFalse(payload["p115_logged_in"])
 
+    def test_aliyun_account_api_initial_state(self) -> None:
+        with running_server() as server:
+            client = ApiClient(server.base_url)
+            status, _ = client.login("admin", TEST_PASSWORD)
+            self.assertEqual(status, 200)
+            status, payload, _, _ = client.call("GET", "/api/aliyun/account")
+            self.assertEqual(status, 200)
+            self.assertFalse(payload["logged_in"])
+            self.assertIsNone(payload["account"])
+
 
 if __name__ == "__main__":
     unittest.main()

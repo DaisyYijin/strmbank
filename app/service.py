@@ -5652,7 +5652,10 @@ class AppService:
 
     @staticmethod
     def _aliyun_api_json(
-        access_token: str, path: str, label: str = "账号资料"
+        access_token: str,
+        path: str,
+        label: str = "账号资料",
+        required: tuple[str, ...] = (),
     ) -> dict:
         body = json.dumps({}).encode("utf-8")
         headers = {
@@ -5678,9 +5681,18 @@ class AppService:
             except Exception as exc:  # noqa: BLE001
                 last_error = str(exc)
                 continue
-            if isinstance(payload, dict):
+            if isinstance(payload, dict) and (
+                not required or any(key in payload for key in required)
+            ):
                 return payload
-            last_error = "阿里云盘接口响应格式有误"
+            if isinstance(payload, dict):
+                last_error = str(
+                    payload.get("message")
+                    or payload.get("error")
+                    or "阿里云盘接口响应缺少必要字段"
+                )
+            else:
+                last_error = "阿里云盘接口响应格式有误"
         raise ServiceError(
             f"读取阿里云盘{label}失败：{last_error or '网络请求失败'}",
             502,
@@ -5732,7 +5744,11 @@ class AppService:
                 "message": str(exc.message or exc),
             }
         try:
-            profile = self._aliyun_api_json(access_token, "/v2/user/get")
+            profile = self._aliyun_api_json(
+                access_token,
+                "/v2/user/get",
+                required=("user_id", "nick_name", "user_name"),
+            )
         except ServiceError as exc:
             return {
                 "logged_in": False,
@@ -5746,6 +5762,7 @@ class AppService:
                 access_token,
                 "/adrive/v1/user/driveCapacityDetails",
                 label="容量",
+                required=("drive_total_size", "drive_used_size"),
             )
         except ServiceError as exc:
             message = str(exc.message or exc)
