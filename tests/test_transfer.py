@@ -592,6 +592,51 @@ class TransferServiceTests(unittest.TestCase):
         self.assertEqual(dian_run.call_args.args[:2], ("dian@example.com", "dian-pass"))
         self.assertTrue(self.service.get_source_checkins()["dian"]["done_today"])
 
+    def test_subscription_login_and_checkin_write_logs(self) -> None:
+        self.service.update_subscription_settings(
+            {
+                "providers": {
+                    "RE0": {
+                        "base_url": "https://re0.example.com",
+                        "username": "re0-user",
+                        "password": "re0-pass",
+                    }
+                },
+                "browser": {"executable_path": "/opt/chrome"},
+            }
+        )
+        with patch(
+            "app.service.re0_browser_operation",
+            return_value={"ok": True, "message": "RE0 登录状态正常"},
+        ):
+            result = self.service.test_subscription_provider(
+                {
+                    "name": "RE0",
+                    "fields": {
+                        "base_url": "https://re0.example.com",
+                        "username": "re0-user",
+                        "password": "re0-pass",
+                    },
+                }
+            )
+        self.assertTrue(result["ok"])
+        with patch(
+            "app.service.re0_browser_checkin",
+            return_value={"ok": True, "message": "签到成功，获得 5 积分"},
+        ):
+            checkin = self.service.run_source_checkin({"source": "re0"})
+        self.assertTrue(checkin["ok"])
+        skip = self.service.run_source_checkin({"source": "re0"})
+        self.assertTrue(skip["ok"])
+        messages = [log["message"] for log in self.service.get_logs(50)["logs"]]
+        self.assertTrue(any("正在登录资源来源：RE0" in message for message in messages))
+        self.assertTrue(any("RE0 登录成功" in message for message in messages))
+        self.assertTrue(any("RE0 开始签到" in message for message in messages))
+        self.assertTrue(
+            any("RE0签到" in message and "签到成功" in message for message in messages)
+        )
+        self.assertTrue(any("今日已签到，跳过" in message for message in messages))
+
     def test_guanying_saved_session_marks_provider_logged_in(self) -> None:
         self.service.update_subscription_settings(
             {

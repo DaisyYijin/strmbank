@@ -3501,6 +3501,14 @@ class AppService:
 
     def _execute_checkin_locked(self, source: str, *, scheduled: bool = False) -> dict:
         checkin_config = self._load_checkin_config(source)
+        label = "RE0" if source == "re0" else "癫影"
+        mode_label = "（赌狗）" if source == "re0" and checkin_config.get("mode") == "gamble" else ""
+        action = "赌狗签到" if source == "re0" and checkin_config.get("mode") == "gamble" else "签到"
+        self.add_log(
+            f"{label} 开始{action}（{'定时' if scheduled else '手动'}）",
+            "info",
+            "checkin",
+        )
         try:
             blocked = self._checkin_blocked(source)
             if blocked:
@@ -3540,8 +3548,6 @@ class AppService:
             ok = bool(result.get("ok"))
             message = str(result.get("message") or ("签到成功" if ok else "签到失败"))
             self._save_checkin_result(source, result=message, ok=ok)
-            label = "RE0" if source == "re0" else "癫影"
-            mode_label = "（赌狗）" if source == "re0" and checkin_config.get("mode") == "gamble" else ""
             self.add_log(f"{label}签到{mode_label}：{message}", "success" if ok else "error", "checkin")
             if scheduled:
                 self.notify_event(f"{label}签到{mode_label}{'成功' if ok else '失败'}", message)
@@ -3556,10 +3562,13 @@ class AppService:
         if source not in {"re0", "dian"}:
             raise ServiceError("未知的签到来源", 400, "invalid_checkin_source")
         config = self._load_checkin_config(source)
+        label = "RE0" if source == "re0" else "癫影"
         if config.get("last_done") == datetime.now().strftime("%Y-%m-%d"):
+            self.add_log(f"{label} 今日已签到，跳过", "info", "checkin")
             return {"ok": True, "message": "今日已签到"}
         lock = self._checkin_locks[source]
         if not lock.acquire(blocking=False):
+            self.add_log(f"{label} 签到正在进行中，跳过本次请求", "warning", "checkin")
             return {"ok": False, "message": "该来源正在签到，请稍候"}
         try:
             return self._execute_checkin_locked(source, scheduled=False)
