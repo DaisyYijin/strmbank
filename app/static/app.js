@@ -1457,7 +1457,7 @@
                 const checkin = state.sourceCheckins?.[sourceKey];
                 if (!sourceKey || !checkin) return "";
                 const label = sourceKey === "re0" ? "RE0" : "颠影";
-                const timeValue = checkin.time || "08:00";
+                const cronValue = checkin.cron || "0 8 * * *";
                 return `<section class="subscription-checkin-card ${checkin.enabled ? "is-enabled" : ""}" data-checkin-source="${sourceKey}">
                   <div class="subscription-checkin-head">
                     <div class="subscription-checkin-title">
@@ -1473,10 +1473,15 @@
                       <span class="switch" aria-hidden="true"></span>
                     </label>
                   </div>
-                  <p class="subscription-checkin-desc">设置时间后每天自动签到，失败一小时重试，也可以手动执行。</p>
+                  <p class="subscription-checkin-desc">按 Cron 表达式自动签到，失败后每小时重试，也可以手动执行。</p>
                   <div class="subscription-checkin-time-row">
-                    <span class="subscription-checkin-time-copy"><strong>签到时间</strong><small>每天到点自动执行</small></span>
-                    <input id="source-checkin-time" data-source="${sourceKey}" type="time" value="${esc(timeValue)}" aria-label="签到时间">
+                    <span class="subscription-checkin-time-copy"><strong>Cron 表达式</strong><small>5 段：分 时 日 月 周</small></span>
+                    <input id="source-checkin-cron" class="subscription-checkin-cron-input" data-source="${sourceKey}" type="text" value="${esc(cronValue)}" placeholder="0 8 * * *" spellcheck="false" autocomplete="off" aria-label="签到 Cron 表达式">
+                  </div>
+                  <div class="cron-preview">
+                    <div class="cron-preview-head">${icon("clock", 15)}<span>未来 5 次运行时间</span><small>浏览器本地时区</small></div>
+                    <div class="form-error" id="source-checkin-cron-error" role="alert" hidden></div>
+                    <ol class="cron-next-list" id="source-checkin-cron-next-list">${cronNextRunsHtml(checkin.cron_next_runs || [])}</ol>
                   </div>
                   ${sourceKey === "re0" ? `<div class="subscription-checkin-mode-row">
                     <span class="subscription-checkin-mode-label">签到方式</span>
@@ -1798,18 +1803,18 @@
     }
   }
 
-  async function saveSourceCheckinTime(source, time, input) {
-    if (!source || !time) return;
+  async function saveSourceCheckinCron(source, cron, input) {
+    if (!source || !cron) return;
     if (input) input.disabled = true;
     try {
       state.sourceCheckins = await api("/api/subscriptions/checkin/config", {
         method: "POST",
-        body: { source, time },
+        body: { source, cron },
       });
-      showToast("签到时间已保存", "success");
+      showToast("签到 Cron 已保存", "success");
       render();
     } catch (error) {
-      if (error.status !== 401) showToast(error.message || "保存签到时间失败", "error");
+      if (error.status !== 401) showToast(error.message || "保存签到 Cron 失败", "error");
       if (input && document.body.contains(input)) input.disabled = false;
     }
   }
@@ -2732,6 +2737,7 @@
   }
 
 let cronPreviewTimer = null;
+let sourceCronPreviewTimer = null;
 const yamlAnalysisTimers = {};
 
   function cronNextRunsHtml(runs) {
@@ -2770,6 +2776,38 @@ const yamlAnalysisTimers = {};
       list.innerHTML = cronNextRunsHtml(data.next_runs || []);
     } catch (error) {
       const current = document.getElementById("sync-cron");
+      if (!current || current.value.trim() !== expression) return;
+      list.innerHTML = cronNextRunsHtml([]);
+      if (errorEl) {
+        errorEl.textContent = error.message || "Cron 表达式格式有误";
+        errorEl.hidden = false;
+      }
+    }
+  }
+
+  async function refreshSourceCronPreview() {
+    const input = document.getElementById("source-checkin-cron");
+    const list = document.getElementById("source-checkin-cron-next-list");
+    const errorEl = document.getElementById("source-checkin-cron-error");
+    if (!input || !list) return;
+    const expression = input.value.trim();
+    if (errorEl) {
+      errorEl.textContent = "";
+      errorEl.hidden = true;
+    }
+    if (!expression) {
+      list.innerHTML = cronNextRunsHtml([]);
+      return;
+    }
+    try {
+      const data = await api(
+        `/api/sync/cron/preview?expression=${encodeURIComponent(expression)}`
+      );
+      const current = document.getElementById("source-checkin-cron");
+      if (!current || current.value.trim() !== expression) return;
+      list.innerHTML = cronNextRunsHtml(data.next_runs || []);
+    } catch (error) {
+      const current = document.getElementById("source-checkin-cron");
       if (!current || current.value.trim() !== expression) return;
       list.innerHTML = cronNextRunsHtml([]);
       if (errorEl) {
@@ -7204,6 +7242,11 @@ adult:
       cronPreviewTimer = window.setTimeout(() => refreshCronPreview(), 350);
       return;
     }
+    if (target instanceof HTMLInputElement && target.id === "source-checkin-cron") {
+      window.clearTimeout(sourceCronPreviewTimer);
+      sourceCronPreviewTimer = window.setTimeout(() => refreshSourceCronPreview(), 350);
+      return;
+    }
     if (target instanceof HTMLInputElement && target.id === "strm-direct-domain") {
       updateStrmExample();
       return;
@@ -7256,8 +7299,8 @@ adult:
       await saveSourceCheckin(target.dataset.source || "", target.checked, target);
       return;
     }
-    if (target instanceof HTMLInputElement && target.id === "source-checkin-time") {
-      await saveSourceCheckinTime(target.dataset.source || "", target.value, target);
+    if (target instanceof HTMLInputElement && target.id === "source-checkin-cron") {
+      await saveSourceCheckinCron(target.dataset.source || "", target.value.trim(), target);
       return;
     }
     if (target instanceof HTMLInputElement && target.id === "scraper-enabled-toggle") {
