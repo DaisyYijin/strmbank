@@ -156,7 +156,27 @@ class WebHandler(BaseHTTPRequestHandler):
         raw = self.rfile.read(length)
         if len(raw) != length:
             raise ServiceError("请求内容不完整")
+        self._request_body_read = getattr(self, "_request_body_read", 0) + len(raw)
         return raw
+
+    def _discard_unread_body(self) -> None:
+        # Handlers that ignore a request body must not leave it for the next keep-alive request.
+        remaining = getattr(self, "_request_body_length", 0) - getattr(
+            self, "_request_body_read", 0
+        )
+        if remaining <= 0:
+            return
+        if remaining > DEFAULT_BODY_LIMIT:
+            self.close_connection = True
+            return
+        try:
+            while remaining > 0:
+                chunk = self.rfile.read(remaining)
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+        except (OSError, ValueError):
+            self.close_connection = True
 
     def _read_json(self, limit: int = DEFAULT_BODY_LIMIT) -> dict:
         raw = self._read_body(limit)
@@ -246,6 +266,14 @@ class WebHandler(BaseHTTPRequestHandler):
         self._send_json(405, {"error": "请求方法未启用", "code": "method_not_allowed"})
 
     def _dispatch(self, method: str) -> None:
+        self._request_body_length = 0
+        self._request_body_read = 0
+        raw_length = self.headers.get("Content-Length")
+        if raw_length:
+            try:
+                self._request_body_length = max(0, int(raw_length))
+            except ValueError:
+                pass
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path
         if method == "POST":
@@ -335,6 +363,8 @@ class WebHandler(BaseHTTPRequestHandler):
                 self._error(500, "服务内部异常，请稍后重试", "internal_error")
             except (BrokenPipeError, ConnectionResetError):
                 pass
+        finally:
+            self._discard_unread_body()
 
     # ------------------------------------------------------------------ public pages / files
     def _handle_health(self) -> None:
