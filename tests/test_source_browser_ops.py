@@ -178,5 +178,88 @@ class Re0LoginTests(unittest.TestCase):
         self.assertTrue(ops._re0_on_login_page(fake))
 
 
+class _Re0CheckinBrowser:
+    """Fake CDPBrowser for re0_browser_checkin: menu starts closed; toast appears after click."""
+
+    MENU = {"x": 900.0, "y": 40.0, "label": "打开用户菜单"}
+    BUTTON = {"x": 700.0, "y": 120.0, "text": "每日签到"}
+
+    def __init__(self, clock: _Clock, *, drop_on_menu: bool = False) -> None:
+        self.clock = clock
+        self.drop_on_menu = drop_on_menu
+        self.path = "/"
+        self.menu_open = False
+        self.menu_clicked = False
+        self.toasts: list[dict] = []
+
+    def evaluate(self, expression: str, *, await_promise: bool = True):
+        if "MutationObserver" in expression:
+            return None
+        if "__s115Toasts" in expression:
+            return list(self.toasts)
+        if "location.pathname" in expression:
+            return self.path
+        if "每日签到" in expression and "赌狗签到" in expression:
+            return self.BUTTON if self.menu_open else None
+        if "打开用户菜单" in expression:
+            return self.MENU if self.path != "/login" else None
+        if "input[name='password']" in expression:
+            return self.path == "/login"
+        if "document.title" in expression:
+            return "RE0"
+        return None
+
+    def send(self, method: str, params: dict | None = None, *, session: bool = True):
+        params = params or {}
+        if method == "Input.dispatchMouseEvent" and params.get("type") == "mousePressed":
+            point = (params.get("x"), params.get("y"))
+            if point == (self.MENU["x"], self.MENU["y"]):
+                self.menu_clicked = True
+                if self.drop_on_menu:
+                    self.path = "/login"
+                else:
+                    self.menu_open = True
+            elif point == (self.BUTTON["x"], self.BUTTON["y"]):
+                self.toasts = [{"text": "签到成功", "status": "success"}]
+        return {}
+
+    def close(self) -> None:
+        pass
+
+    def storage_snapshot(self, base: str) -> dict:
+        return {"cookies": []}
+
+
+class Re0CheckinTests(unittest.TestCase):
+    config = {"executable_path": "/opt/chrome", "headless": True, "timeout": 60}
+
+    def test_re0_checkin_opens_user_menu_and_succeeds(self) -> None:
+        clock = _Clock()
+        fake = _Re0CheckinBrowser(clock)
+        with patch.object(ops, "time", clock), patch.object(
+            ops, "_re0_login", return_value=(fake, "RE0 登录状态正常")
+        ):
+            result = ops.re0_browser_checkin(
+                "https://re0.me", "user", "pass", self.config, None, mode="normal"
+            )
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["message"], "签到成功")
+        self.assertTrue(fake.menu_clicked)
+        self.assertLess(clock.now - 1000.0, 8.0)
+
+    def test_re0_checkin_stops_when_site_returns_to_login(self) -> None:
+        clock = _Clock()
+        fake = _Re0CheckinBrowser(clock, drop_on_menu=True)
+        with patch.object(ops, "time", clock), patch.object(
+            ops, "_re0_login", return_value=(fake, "RE0 登录状态正常")
+        ):
+            result = ops.re0_browser_checkin(
+                "https://re0.me", "user", "pass", self.config, None, mode="normal"
+            )
+        self.assertFalse(result["ok"])
+        self.assertIn("登录", result["message"])
+        self.assertLess(clock.now - 1000.0, 5.0)
+
+
 if __name__ == "__main__":
     unittest.main()

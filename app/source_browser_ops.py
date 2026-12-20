@@ -1074,8 +1074,7 @@ def re0_browser_checkin(
         if browser is None:
             return {"ok": False, "message": message}
         time.sleep(0.7)
-        current_path = str(browser.evaluate("location.pathname", await_promise=False) or "")
-        if current_path.rstrip("/") == "/login" or _re0_visible_selector(browser, "input[name='password'], input[type='password']"):
+        if _re0_on_login_page(browser):
             return {
                 "ok": False,
                 "message": "RE0 登录状态未生效，页面仍停留在登录页；请检查账号密码或站点人机验证",
@@ -1171,35 +1170,21 @@ def re0_browser_checkin(
         clicked = False
         menu_opened = False
         target_rect = None
-        deadline_boot = time.time() + 12
-        while time.time() < deadline_boot and target_rect is None:
+        last_menu_click = 0.0
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            if _re0_on_login_page(browser):
+                return {"ok": False, "message": "RE0 登录状态已失效，请重新测试连接"}
             close_dialogs()
             target_rect = checkin_rect()
-            if target_rect is None:
-                time.sleep(0.35)
-        if target_rect is None:
-            for attempt in range(3):
-                close_dialogs()
-                time.sleep(0.25)
-                target_rect = checkin_rect()
-                if target_rect is not None:
-                    break
-                menu = menu_rect()
-                if menu is None:
-                    menu_deadline = time.time() + 8
-                    while time.time() < menu_deadline and menu is None:
-                        time.sleep(0.4)
-                        menu = menu_rect()
-                if menu is None:
-                    continue
+            if target_rect is not None:
+                break
+            menu = menu_rect()
+            if menu is not None and time.time() - last_menu_click >= 1.0:
                 if real_click(menu):
                     menu_opened = True
-                wait_deadline = time.time() + 10
-                while time.time() < wait_deadline and target_rect is None:
-                    time.sleep(0.35)
-                    target_rect = checkin_rect()
-                if target_rect is not None:
-                    break
+                    last_menu_click = time.time()
+            time.sleep(0.35)
         if target_rect is not None:
             clicked = real_click(target_rect)
         if not clicked:
@@ -1222,8 +1207,10 @@ def re0_browser_checkin(
                 + detail,
             }
         time.sleep(0.4)
-        deadline = time.time() + 60
+        deadline = time.time() + 25
         while time.time() < deadline:
+            if _re0_on_login_page(browser):
+                return {"ok": False, "message": "RE0 签到后页面回到登录页，请重新登录"}
             try:
                 toasts = browser.evaluate("() => window.__s115Toasts || []", await_promise=False) or []
             except Exception:  # noqa: BLE001
