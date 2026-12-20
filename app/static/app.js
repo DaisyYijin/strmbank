@@ -637,8 +637,25 @@
         : state.modal.type === "organizer-rules" || state.modal.type === "subscription-detail"
           ? "modal-backdrop rules-backdrop"
           : "modal-backdrop";
+    const previousDetailBody = root.querySelector(
+      ".subscription-detail-modal .modal-body"
+    );
+    const previousDetailScrollTop = previousDetailBody
+      ? previousDetailBody.scrollTop
+      : 0;
     root.innerHTML = `<div class="${backdropClass}" data-action="backdrop-close">${inner}</div>`;
     document.body.classList.add("modal-open");
+    const nextDetailBody = root.querySelector(
+      ".subscription-detail-modal .modal-body"
+    );
+    if (nextDetailBody) {
+      if (state.modal?.resetModalScroll) {
+        nextDetailBody.scrollTop = 0;
+        state.modal.resetModalScroll = false;
+      } else if (previousDetailBody) {
+        nextDetailBody.scrollTop = previousDetailScrollTop;
+      }
+    }
     const target =
       root.querySelector("[data-autofocus]") ||
       root.querySelector(".modal input:not([type=hidden]):not([type=radio]):not([type=checkbox]), .modal select, .modal textarea") ||
@@ -1136,6 +1153,21 @@
     if (activeSource) {
       const items = Array.isArray(activeSource.items) ? activeSource.items : [];
       const groups = subscriptionDetailGroups(items, activeSource.name || "");
+      const selectedQuality = String(modal.qualityFilter || "");
+      const activeQuality = groups.some(
+        ([label]) => label === selectedQuality
+      )
+        ? selectedQuality
+        : "";
+      const visibleGroups = activeQuality
+        ? groups.filter(([label]) => label === activeQuality)
+        : groups;
+      const qualityTabs = groups.length > 1
+        ? `<div class="subscription-detail-quality-tabs" role="group" aria-label="画质分类">
+          <button class="subscription-detail-quality-tab ${activeQuality ? "" : "active"}" type="button" aria-pressed="${!activeQuality}" data-action="select-detail-quality" data-quality="">全部 <span>${items.length}</span></button>
+          ${groups.map(([label, rows]) => `<button class="subscription-detail-quality-tab ${activeQuality === label ? "active" : ""}" type="button" aria-pressed="${activeQuality === label}" data-action="select-detail-quality" data-quality="${esc(label)}">${esc(label)} <span>${rows.length}</span></button>`).join("")}
+        </div>`
+        : "";
       if (activeSource.status === "loading") {
         activeHtml = `<div class="loading-panel compact subscription-detail-source-loading"><span class="spinner"></span><p>正在查询 ${esc(subscriptionSourceLabel(activeSource.name || ""))} 的资源…</p></div>`;
       } else {
@@ -1145,7 +1177,8 @@
           <span>${items.length} 条资源</span>
         </div>
         ${activeSource.message ? `<p class="subscription-detail-active-message">${esc(activeSource.message)}</p>` : ""}
-        ${items.length ? groups.map(([label, rows]) => `<section class="subscription-detail-group">
+        ${qualityTabs}
+        ${items.length ? visibleGroups.map(([label, rows]) => `<section class="subscription-detail-group">
           <div class="subscription-detail-group-head"><h4>${esc(label)}</h4><span>${rows.length} 条</span></div>
           <div class="subscription-detail-resources">${rows.map(itemHtml).join("")}</div>
         </section>`).join("") : `<div class="empty-state compact"><span class="empty-icon">${icon("film", 22)}</span><h3>该来源暂无可用资源</h3><p>可以切换其他来源查看。</p></div>`}
@@ -1198,6 +1231,8 @@
       data: { subscription: base, query: base.title, total: 0, sources: [] },
       error: null,
       activeSource: "",
+      qualityFilter: "",
+      resetModalScroll: true,
     };
     renderModal();
     const isCurrent = () => Boolean(state.modal && state.modal.type === "subscription-detail" && state.modal.id === id);
@@ -7468,6 +7503,14 @@ adult:
       case "select-detail-source":
         if (state.modal?.type === "subscription-detail") {
           state.modal.activeSource = actionEl.dataset.source || "";
+          state.modal.qualityFilter = "";
+          state.modal.resetModalScroll = true;
+          renderModal();
+        }
+        break;
+      case "select-detail-quality":
+        if (state.modal?.type === "subscription-detail") {
+          state.modal.qualityFilter = actionEl.dataset.quality || "";
           renderModal();
         }
         break;
