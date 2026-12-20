@@ -21,7 +21,7 @@ import urllib.parse
 import urllib.request
 import uuid
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -297,6 +297,7 @@ class AppService:
         self._p115_checkin_lock = threading.Lock()
         self._subscription_captcha_lock = threading.Lock()
         self._subscription_captcha_sessions: dict[str, dict] = {}
+        self._subscription_check_lock = threading.Lock()
         self.active_library_id: int | None = None
         self.active_run_id: int | None = None
         self.stop_event = threading.Event()
@@ -2666,6 +2667,338 @@ class AppService:
             )
         return normalized
 
+    @staticmethod
+    def _automation_date(value: object):
+        if not isinstance(value, str) or len(value) < 10:
+            return None
+        try:
+            return date.fromisoformat(value[:10])
+        except ValueError:
+            return None
+
+    @classmethod
+    def _subscription_release_date(cls, detail: dict, mode: str):
+        primary = cls._automation_date(detail.get("release_date"))
+        theatrical: list = []
+        digital: list = []
+        release_dates = detail.get("release_dates") or {}
+        results = release_dates.get("results") if isinstance(release_dates, dict) else []
+        for country in results if isinstance(results, list) else []:
+            if not isinstance(country, dict):
+                continue
+            for entry in country.get("release_dates") or []:
+                if not isinstance(entry, dict):
+                    continue
+                day = cls._automation_date(entry.get("release_date"))
+                if day is None:
+                    continue
+                try:
+                    kind = int(entry.get("type"))
+                except (TypeError, ValueError):
+                    continue
+                if kind == 3:
+                    theatrical.append(day)
+                elif kind in (4, 5):
+                    digital.append(day)
+        if mode == "theater45":
+            return min(theatrical) if theatrical else primary
+        if mode == "digital":
+            return min(digital) if digital else primary
+        return primary
+
+    @classmethod
+    def _subscription_tv_last_air_date(cls, detail: dict):
+        last = detail.get("last_episode_to_air")
+        if not isinstance(last, dict):
+            return None
+        return cls._automation_date(last.get("air_date"))
+
+    def _subscription_tmdb_detail(self, subscription: dict, automation: dict | None = None) -> dict:
+        settings = self.get_settings()
+        if not str(settings.get("tmdb_api_key") or "").strip():
+            return {}
+        tmdb_id = str(subscription.get("tmdb_id") or "").strip()
+        if not tmdb_id.isdigit():
+            return {}
+        language = str(settings.get("tmdb_language") or "zh-CN")
+        proxy = str(settings.get("project_proxy") or "")
+        media_type = str(subscription.get("media_type") or "movie")
+        try:
+            if media_type == "tv":
+                detail = organizer._tmdb_request(
+                    f"/tv/{tmdb_id}", {"language": language}, settings, proxy
+                )
+            else:
+                detail = organizer._tmdb_request(
+                    f"/movie/{tmdb_id}",
+                    {"language": language, "append_to_response": "release_dates"},
+                    settings,
+                    proxy,
+                )
+        except Exception as exc:  # noqa: BLE001 - keep automatic checks alive
+            logger.warning("订阅 TMDB 详情获取失败：%s (%s)", subscription.get("title"), exc)
+            return {}
+        return detail if isinstance(detail, dict) else {}
+
+    def _subscription_start_gate(
+        self, subscription: dict, detail: dict, automation: dict, now: datetime
+    ):
+        detail = detail if isinstance(detail, dict) else {}
+        check = (automation or {}).get("check") or {}
+        local_now = now.astimezone()
+        if str(subscription.get("media_type") or "movie") == "tv":
+            air_date = self._subscription_tv_last_air_date(detail)
+            hours = int(check.get("after_air_hours") or 0)
+            if air_date == local_now.date() and hours > 0:
+                gate = datetime.combine(
+                    air_date, datetime.min.time(), tzinfo=local_now.tzinfo
+                ) + timedelta(hours=hours)
+                return gate.astimezone(timezone.utc)
+            return None
+        mode = str(check.get("movie_start") or "digital")
+        if mode == "now":
+            return None
+        released = self._subscription_release_date(detail, mode)
+        if released is None:
+            return None
+        gate = datetime.combine(
+            released, datetime.min.time(), tzinfo=local_now.tzinfo
+        )
+        if mode == "theater45":
+            gate += timedelta(days=45)
+        return gate.astimezone(timezone.utc)
+
+    def _subscription_interval_minutes(
+        self, subscription: dict, detail: dict, automation: dict, now: datetime
+    ) -> int:
+        detail = detail if isinstance(detail, dict) else {}
+        check = (automation or {}).get("check") or {}
+        cadence = str(check.get("cadence") or "standard")
+        if cadence == "custom":
+            new_minutes = int(check.get("new_interval_minutes") or 60)
+            old_minutes = int(check.get("old_interval_minutes") or 720)
+        else:
+            new_minutes, old_minutes = SUBSCRIPTION_CADENCE_PRESETS.get(
+                cadence, SUBSCRIPTION_CADENCE_PRESETS["standard"]
+            )
+        today = now.astimezone().date()
+        recent = False
+        if str(subscription.get("media_type") or "movie") == "tv":
+            aired = self._subscription_tv_last_air_date(detail)
+            recent = (
+                aired is not None and today - timedelta(days=7) <= aired <= today
+            )
+        else:
+            mode = str(check.get("movie_start") or "digital")
+            released = self._subscription_release_date(detail, mode)
+            recent = (
+                released is not None
+                and today - timedelta(days=30) <= released <= today
+            )
+        return new_minutes if recent else old_minutes
+
+    def _notify_subscription(
+        self, automation: dict, event: str, title: str, content: str
+    ) -> None:
+        events = ((automation or {}).get("notify") or {}).get("events") or []
+        if event in events:
+            self.notify_event(title, content)
+
+    def _load_subscription_states(self) -> dict:
+        with self.db() as conn:
+            raw = _meta(conn).get("subscription_check_states", "")
+        try:
+            stored = json.loads(raw) if raw else {}
+        except (TypeError, json.JSONDecodeError):
+            return {}
+        return stored if isinstance(stored, dict) else {}
+
+    def _save_subscription_state(self, subscription_id: str, state: dict) -> None:
+        with self.db() as conn:
+            raw = _meta(conn).get("subscription_check_states", "")
+            try:
+                stored = json.loads(raw) if raw else {}
+            except (TypeError, json.JSONDecodeError):
+                stored = {}
+            if not isinstance(stored, dict):
+                stored = {}
+            stored[subscription_id] = state
+            _set_meta(
+                conn,
+                "subscription_check_states",
+                json.dumps(stored, ensure_ascii=False),
+            )
+
+    def _check_subscription_once(
+        self,
+        subscription: dict,
+        state: dict,
+        automation: dict,
+        now: datetime,
+        limit_resources: int,
+    ) -> tuple[dict, int]:
+        state = dict(state or {})
+        title = str(subscription.get("title") or "订阅")
+        detail = self._subscription_tmdb_detail(subscription, automation)
+        gate = self._subscription_start_gate(subscription, detail, automation, now)
+        now_iso = now.isoformat()
+        if gate is not None and gate > now:
+            state.update(
+                {
+                    "last_check_at": now_iso,
+                    "last_result": "waiting",
+                    "last_message": "等待播出/发行",
+                    "next_check_at": gate.isoformat(),
+                }
+            )
+            return state, 0
+        data = self.get_subscription_detail({"id": str(subscription.get("id") or "")})
+        sources = data.get("sources") if isinstance(data, dict) else []
+        raw_items: list[dict] = []
+        for source in sources if isinstance(sources, list) else []:
+            if not isinstance(source, dict):
+                continue
+            for item in source.get("items") or []:
+                if isinstance(item, dict):
+                    raw_items.append(item)
+        filtered = subscription_rules.filter_and_rank(
+            raw_items, automation.get("filters") or {}
+        )
+        limit = int(limit_resources or 0)
+        if limit > 0:
+            filtered = filtered[:limit]
+        seen = [url for url in state.get("seen_urls") or [] if isinstance(url, str)]
+        new_items: list[dict] = []
+        for item in filtered:
+            url = str(item.get("url") or "")
+            if url and url not in seen:
+                new_items.append(item)
+                seen.append(url)
+        state["seen_urls"] = seen[-200:]
+        state["last_check_at"] = now_iso
+        if filtered:
+            state["last_result"] = "ok"
+            state["last_message"] = f"找到 {len(filtered)} 条资源"
+            state["missing_since"] = ""
+            state["notified_missing"] = False
+            if new_items:
+                top = "\n".join(
+                    f"- {str(item.get('title') or '')[:80]}" for item in new_items[:5]
+                )
+                self.add_log(
+                    f"订阅检查：{title}",
+                    "info",
+                    "subscription",
+                    f"发现 {len(new_items)} 条新资源",
+                )
+                self._notify_subscription(
+                    automation,
+                    "new_resources",
+                    f"订阅有新资源：{title}",
+                    f"找到 {len(new_items)} 条新资源：\n{top}",
+                )
+        else:
+            state["last_result"] = "empty"
+            state["last_message"] = "没有找到资源"
+            missing_since = parse_utc(state.get("missing_since"))
+            if missing_since is None:
+                state["missing_since"] = now_iso
+                missing_since = now
+            if (
+                now - missing_since >= timedelta(days=7)
+                and not state.get("notified_missing")
+            ):
+                state["notified_missing"] = True
+                self.add_log(
+                    f"订阅检查：{title}",
+                    "warning",
+                    "subscription",
+                    "已经连续 7 天没有找到资源",
+                )
+                self._notify_subscription(
+                    automation,
+                    "long_not_found",
+                    f"长期找不到：{title}",
+                    "已经连续 7 天没有找到匹配资源。",
+                )
+        minutes = self._subscription_interval_minutes(
+            subscription, detail, automation, now
+        )
+        state["next_check_at"] = (now + timedelta(minutes=minutes)).isoformat()
+        return state, len(filtered)
+
+    def _subscription_check_round(self, automation: dict) -> None:
+        if not self._subscription_check_lock.acquire(blocking=False):
+            return
+        try:
+            now = datetime.now(timezone.utc)
+            subscriptions = self.get_subscriptions().get("items") or []
+            states = self._load_subscription_states()
+            due: list[tuple[datetime, dict]] = []
+            for subscription in subscriptions:
+                subscription_id = str(subscription.get("id") or "")
+                state = states.get(subscription_id) or {}
+                next_check = parse_utc(state.get("next_check_at"))
+                if next_check is not None and next_check > now:
+                    continue
+                due.append(
+                    (
+                        next_check or datetime.min.replace(tzinfo=timezone.utc),
+                        subscription,
+                    )
+                )
+            due.sort(key=lambda pair: pair[0])
+            limits = (automation.get("limits") or {})
+            max_subscriptions = int(limits.get("max_subscriptions") or 10)
+            budget = int(limits.get("max_resources") or 50)
+            delay = int(limits.get("resource_delay_seconds") or 0)
+            batch = due[:max_subscriptions]
+            for index, (_, subscription) in enumerate(batch):
+                if budget <= 0:
+                    break
+                subscription_id = str(subscription.get("id") or "")
+                try:
+                    state, used = self._check_subscription_once(
+                        subscription,
+                        states.get(subscription_id) or {},
+                        automation,
+                        now,
+                        budget,
+                    )
+                    budget -= used
+                except Exception as exc:  # noqa: BLE001 - one failure must not stop the round
+                    logger.exception("订阅自动检查失败：%s", subscription.get("title"))
+                    state = dict(states.get(subscription_id) or {})
+                    state.update(
+                        {
+                            "last_check_at": now.isoformat(),
+                            "last_result": "error",
+                            "last_message": str(exc)[:200],
+                            "next_check_at": (
+                                now + timedelta(minutes=60)
+                            ).isoformat(),
+                        }
+                    )
+                states[subscription_id] = state
+                self._save_subscription_state(subscription_id, state)
+                if delay > 0 and index < len(batch) - 1:
+                    time.sleep(delay)
+        finally:
+            self._subscription_check_lock.release()
+
+    def _subscription_check_tick(self) -> None:
+        automation = self.get_subscription_automation_settings()
+        if not (automation.get("check") or {}).get("enabled"):
+            return
+        if self._subscription_check_lock.locked():
+            return
+        threading.Thread(
+            target=self._subscription_check_round,
+            args=(automation,),
+            name="strmbank-subscription-check",
+            daemon=True,
+        ).start()
+
     def get_subscription_settings(self) -> dict:
         with self.db() as conn:
             raw = _meta(conn).get("subscription_provider_settings", "")
@@ -4368,6 +4701,7 @@ class AppService:
             stored = json.loads(raw)
         except (TypeError, json.JSONDecodeError):
             stored = []
+        states = self._load_subscription_states()
         items: list[dict] = []
         if isinstance(stored, list):
             for item in stored:
@@ -4389,6 +4723,18 @@ class AppService:
                         "overview": str(item.get("overview") or "").strip(),
                         "poster_url": str(item.get("poster_url") or "").strip(),
                         "subscribed_at": str(item.get("subscribed_at") or "").strip(),
+                        "last_check_at": str(
+                            (states.get(f"{media_type}-{tmdb_id}") or {}).get("last_check_at")
+                            or ""
+                        ),
+                        "last_check_result": str(
+                            (states.get(f"{media_type}-{tmdb_id}") or {}).get("last_result")
+                            or ""
+                        ),
+                        "last_check_message": str(
+                            (states.get(f"{media_type}-{tmdb_id}") or {}).get("last_message")
+                            or ""
+                        ),
                     }
                 )
         settings = self.get_settings()
@@ -4481,6 +4827,22 @@ class AppService:
                 "media_subscriptions",
                 json.dumps(kept, ensure_ascii=False),
             )
+            try:
+                states = json.loads(meta.get("subscription_check_states", "")) or {}
+            except (TypeError, json.JSONDecodeError):
+                states = {}
+            if isinstance(states, dict):
+                kept_ids = {str(item.get("id") or "") for item in kept if isinstance(item, dict)}
+                for item in items:
+                    if isinstance(item, dict):
+                        item_id = str(item.get("id") or "")
+                        if item_id and item_id not in kept_ids:
+                            states.pop(item_id, None)
+                _set_meta(
+                    conn,
+                    "subscription_check_states",
+                    json.dumps(states, ensure_ascii=False),
+                )
         return self.get_subscriptions()
 
     @staticmethod
@@ -7660,5 +8022,9 @@ class AppService:
                     self._scheduled_checkins_tick()
                 except Exception:  # noqa: BLE001 - keep the scheduler alive
                     logger.exception("定时 RE0 / 颠影签到检查异常")
+                try:
+                    self._subscription_check_tick()
+                except Exception:  # noqa: BLE001 - keep the scheduler alive
+                    logger.exception("订阅自动检查异常")
             except Exception:  # noqa: BLE001 - keep the scheduler alive
                 logger.exception("定时调度检查异常")
