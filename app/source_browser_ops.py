@@ -703,14 +703,26 @@ def _re0_visible_selector(browser: CDPBrowser, selector: str) -> bool:
         return False
 
 
+def _re0_on_login_page(browser: CDPBrowser) -> bool:
+    """True when the site has sent the page back to its login screen."""
+    try:
+        path = str(browser.evaluate("location.pathname", await_promise=False) or "")
+        if path.rstrip("/") == "/login":
+            return True
+        return _re0_visible_selector(browser, "input[name='password'], input[type='password']")
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _re0_login(base: str, username: str, password: str, browser_config: dict, storage_state: dict | None = None) -> tuple[CDPBrowser | None, str]:
     browser = None
     try:
-        browser = _browser(base, browser_config, storage_state)
+        # RE0 把会话绑定在浏览器 IndexedDB（hdh-secure-bind），换浏览器恢复后会被踢回登录页，所以总是重新登录。
+        browser = _browser(base, browser_config)
         user_sel = "input[name='username'], input[name='email'], input[type='email'], input[autocomplete='username'], input[placeholder*='邮箱'], input[placeholder*='email'], input[placeholder*='用户名']"
         pass_sel = "input[name='password'], input[type='password']"
         menu_sel = "button[aria-label='打开用户菜单'], button[aria-label='Open user menu']"
-        deadline = time.time() + 20
+        deadline = time.time() + 15
         need_login = False
         confirmed = False
         while time.time() < deadline:
@@ -794,21 +806,20 @@ def _re0_login(base: str, username: str, password: str, browser_config: dict, st
                     })()""",
                     await_promise=False,
                 )
-            deadline = time.time() + 30
+            deadline = time.time() + 20
             hint = ""
             while time.time() < deadline:
                 path = str(browser.evaluate("location.pathname", await_promise=False) or "")
                 if path.rstrip("/") != "/login":
-                    confirm_deadline = time.time() + 8
+                    confirm_deadline = time.time() + 2
                     while time.time() < confirm_deadline:
-                        current_path = str(browser.evaluate("location.pathname", await_promise=False) or "")
-                        if current_path.rstrip("/") == "/login" or _re0_visible_selector(browser, pass_sel):
+                        if _re0_on_login_page(browser):
                             raise RuntimeError("RE0 登录后仍被跳回登录页，请检查账号密码或站点验证")
                         if _re0_visible_selector(browser, menu_sel):
                             return browser, "RE0 登录状态正常"
                         time.sleep(0.3)
                     current_path = str(browser.evaluate("location.pathname", await_promise=False) or "")
-                    if current_path.rstrip("/") != "/login" and not _re0_visible_selector(browser, pass_sel):
+                    if current_path.rstrip("/") != "/login" and not _re0_on_login_page(browser):
                         return browser, "RE0 登录状态正常"
                     raise RuntimeError("RE0 登录后页面没有保持登录状态，请检查账号密码或站点验证")
                 hint = str(browser.evaluate(

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import unittest
+from unittest.mock import patch
 
 from app import source_browser_ops as ops
 from app import subscription_sources as sources
@@ -80,6 +81,101 @@ class SourceBrowserOperationTests(unittest.TestCase):
         self.assertTrue(key)
         self.assertNotIn("=", key)
         self.assertRegex(key, r"^[A-Za-z0-9_-]+$")
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def time(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += max(0.0, float(seconds))
+
+
+class _Re0LoginBrowser:
+    """Fake CDPBrowser for _re0_login: starts on /login, submits, never shows the menu."""
+
+    login_delay = 0.5
+
+    def __init__(self, clock: _Clock) -> None:
+        self.clock = clock
+        self.submitted_at: float | None = None
+
+    @property
+    def path(self) -> str:
+        if self.submitted_at is not None and self.clock.now - self.submitted_at >= self.login_delay:
+            return "/"
+        return "/login"
+
+    def evaluate(self, expression: str, *, await_promise: bool = True):
+        if "setValue" in expression:
+            return {"user": True, "pass": True}
+        if "String(user.value" in expression:
+            return {"user": "user", "pass": "pass"}
+        if "getBoundingClientRect" in expression:
+            return {"x": 10, "y": 20}
+        if "location.pathname" in expression:
+            return self.path
+        if "input[name='password']" in expression:
+            return self.path == "/login"
+        if "打开用户菜单" in expression:
+            return False
+        if "role=alert" in expression or "[data-slot=toast]" in expression:
+            return ""
+        return None
+
+    def send(self, method: str, params: dict | None = None, *, session: bool = True):
+        params = params or {}
+        if method == "Input.dispatchMouseEvent" and params.get("type") == "mousePressed":
+            if self.submitted_at is None:
+                self.submitted_at = self.clock.now
+        return {}
+
+    def close(self) -> None:
+        pass
+
+    def storage_snapshot(self, base: str) -> dict:
+        return {"cookies": []}
+
+
+class Re0LoginTests(unittest.TestCase):
+    config = {"executable_path": "/opt/chrome", "headless": True, "timeout": 60}
+
+    def test_re0_login_ignores_saved_session(self) -> None:
+        opened: list = []
+
+        def fake_browser(*args, **kwargs):
+            opened.append((args, kwargs))
+            raise RuntimeError("stop after open")
+
+        with patch.object(ops, "_browser", side_effect=fake_browser):
+            browser, message = ops._re0_login(
+                "https://re0.me", "user", "pass", self.config,
+                {"cookies": [{"name": "token", "value": "x"}]},
+            )
+        self.assertIsNone(browser)
+        self.assertEqual(len(opened), 1)
+        self.assertEqual(len(opened[0][0]), 2)
+        self.assertIn("stop after open", message)
+
+    def test_re0_login_does_not_wait_for_user_menu(self) -> None:
+        clock = _Clock()
+        fake = _Re0LoginBrowser(clock)
+        with patch.object(ops, "time", clock), patch.object(ops, "_browser", return_value=fake):
+            browser, message = ops._re0_login("https://re0.me", "user", "pass", self.config)
+        try:
+            self.assertIsNotNone(browser)
+            self.assertEqual(message, "RE0 登录状态正常")
+            self.assertLess(clock.now - 1000.0, 5.0)
+        finally:
+            if browser is not None:
+                browser.close()
+
+    def test_re0_on_login_page_detects_redirect(self) -> None:
+        fake = type("B", (), {"evaluate": lambda self, *a, **k: "/login"})()
+        self.assertTrue(ops._re0_on_login_page(fake))
 
 
 if __name__ == "__main__":
