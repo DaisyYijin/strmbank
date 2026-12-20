@@ -123,6 +123,83 @@ class SubscriptionAutomationTests(unittest.TestCase):
         self.assertTrue(saved["check"]["enabled"])
         self.assertEqual(saved["check"]["cron"], "0 * * * *")
 
+    def test_cron_claim_runs_once_per_minute(self) -> None:
+        self._automation(check={"enabled": True, "cron": "* * * * *"})
+        now = datetime.now().astimezone().replace(second=10, microsecond=0)
+        self.assertTrue(self.service._claim_subscription_check_cron(now))
+        self.assertFalse(self.service._claim_subscription_check_cron(now))
+        self.assertTrue(
+            self.service._claim_subscription_check_cron(now + timedelta(minutes=1))
+        )
+
+    def test_cron_claim_requires_enabled_matching_minute(self) -> None:
+        self._automation(check={"enabled": False, "cron": "* * * * *"})
+        now = datetime.now().astimezone()
+        self.assertFalse(self.service._claim_subscription_check_cron(now))
+        self._automation(check={"enabled": True, "cron": "0 0 1 1 *"})
+        self.assertFalse(self.service._claim_subscription_check_cron(now))
+
+    def test_round_checks_oldest_and_ignores_next_check_at(self) -> None:
+        first = self._add("movie", "701", "最新检查")
+        second = self._add("movie", "702", "两小时前")
+        third = self._add("movie", "703", "三小时前")
+        automation = self._automation(
+            limits={"max_subscriptions": 2, "resource_delay_seconds": 0}
+        )
+        now = datetime.now(timezone.utc)
+        self.service._save_subscription_state(
+            first["id"], {"last_check_at": now.isoformat()}
+        )
+        self.service._save_subscription_state(
+            second["id"],
+            {"last_check_at": (now - timedelta(hours=2)).isoformat()},
+        )
+        self.service._save_subscription_state(
+            third["id"],
+            {
+                "last_check_at": (now - timedelta(hours=3)).isoformat(),
+                "next_check_at": (now + timedelta(days=10)).isoformat(),
+            },
+        )
+        checked = []
+
+        def fake_check(subscription, state, *_args):
+            checked.append(subscription["id"])
+            return {**state, "last_check_at": now.isoformat()}, 0
+
+        with patch.object(
+            self.service, "_check_subscription_once", side_effect=fake_check
+        ):
+            self.service._subscription_check_round(automation)
+        self.assertEqual(checked, [third["id"], second["id"]])
+
+    def test_check_once_does_not_wait_for_air_or_release(self) -> None:
+        subscription = self._add("tv", "711", "测试追更")
+        automation = self._automation(
+            check={"enabled": True, "cron": "* * * * *"},
+            limits={"resource_delay_seconds": 0},
+        )
+        with patch.object(
+            self.service,
+            "get_subscription_detail",
+            return_value={
+                "sources": [
+                    {
+                        "name": "盘搜",
+                        "enabled": True,
+                        "status": "empty",
+                        "items": [],
+                    }
+                ]
+            },
+        ) as detail:
+            state, _ = self.service._check_subscription_once(
+                subscription, {}, automation, datetime.now(timezone.utc), 10
+            )
+        detail.assert_called_once()
+        self.assertEqual(state["last_result"], "empty")
+        self.assertNotIn("next_check_at", state)
+
     def test_round_limits_due_subscriptions_and_stores_state(self) -> None:
         first = self._add("movie", "101", "第一部")
         self._add("movie", "102", "第二部")
@@ -130,9 +207,7 @@ class SubscriptionAutomationTests(unittest.TestCase):
             check={"enabled": True},
             limits={"max_subscriptions": 1, "resource_delay_seconds": 0},
         )
-        now = datetime.now(timezone.utc)
         with (
-            patch.object(self.service, "_subscription_tmdb_detail", return_value={}),
             patch.object(
                 self.service,
                 "get_subscription_detail",
@@ -158,10 +233,6 @@ class SubscriptionAutomationTests(unittest.TestCase):
         self.assertTrue(checked[0]["last_check_at"])
         states = self.service._load_subscription_states()
         self.assertIn(first["id"], states)
-        self.assertTrue(states[first["id"]]["next_check_at"])
-        self.assertGreaterEqual(
-            datetime.fromisoformat(states[first["id"]]["next_check_at"]), now
-        )
 
     def test_new_resources_notify_once(self) -> None:
         subscription = self._add("movie", "201", "测试电影")
@@ -196,7 +267,6 @@ class SubscriptionAutomationTests(unittest.TestCase):
         ]
         now = datetime.now(timezone.utc)
         with (
-            patch.object(self.service, "_subscription_tmdb_detail", return_value={}),
             patch.object(
                 self.service,
                 "get_subscription_detail",
@@ -228,7 +298,6 @@ class SubscriptionAutomationTests(unittest.TestCase):
         now = datetime.now(timezone.utc)
         state = {"missing_since": (now - timedelta(days=8)).isoformat()}
         with (
-            patch.object(self.service, "_subscription_tmdb_detail", return_value={}),
             patch.object(
                 self.service,
                 "get_subscription_detail",
@@ -252,22 +321,6 @@ class SubscriptionAutomationTests(unittest.TestCase):
                 subscription, updated, automation, now + timedelta(hours=1), 10
             )
             self.assertEqual(notify.call_count, 1)
-
-    def test_round_skips_subscription_not_due(self) -> None:
-        subscription = self._add("movie", "631", "未到期电影")
-        automation = self._automation(
-            check={"enabled": True}, limits={"resource_delay_seconds": 0}
-        )
-        self.service._save_subscription_state(
-            subscription["id"],
-            {"next_check_at": (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()},
-        )
-        with (
-            patch.object(self.service, "_subscription_tmdb_detail", return_value={}),
-            patch.object(self.service, "get_subscription_detail") as detail,
-        ):
-            self.service._subscription_check_round(automation)
-        detail.assert_not_called()
 
     def test_round_ignores_seen_resources_for_budget(self) -> None:
         first = self._add("movie", "611", "已见电影")
@@ -300,7 +353,6 @@ class SubscriptionAutomationTests(unittest.TestCase):
             return {"sources": [{"name": "盘搜", "status": "ok", "items": [item]}]}
 
         with (
-            patch.object(self.service, "_subscription_tmdb_detail", return_value={}),
             patch.object(
                 self.service, "get_subscription_detail", side_effect=fake_detail
             ) as detail,
@@ -339,7 +391,6 @@ class SubscriptionAutomationTests(unittest.TestCase):
         ]
         now = datetime.now(timezone.utc)
         with (
-            patch.object(self.service, "_subscription_tmdb_detail", return_value={}),
             patch.object(
                 self.service,
                 "get_subscription_detail",
@@ -359,14 +410,12 @@ class SubscriptionAutomationTests(unittest.TestCase):
             self.assertEqual(set(state["seen_urls"]), {"u1", "u2", "u3"})
             self.assertEqual(notify.call_count, 2)
 
-    def test_round_records_error_and_retries_later(self) -> None:
+    def test_round_records_error(self) -> None:
         subscription = self._add("movie", "651", "出错电影")
         automation = self._automation(
             check={"enabled": True}, limits={"resource_delay_seconds": 0}
         )
-        now = datetime.now(timezone.utc)
         with (
-            patch.object(self.service, "_subscription_tmdb_detail", return_value={}),
             patch.object(
                 self.service,
                 "get_subscription_detail",
@@ -377,8 +426,7 @@ class SubscriptionAutomationTests(unittest.TestCase):
         state = self.service._load_subscription_states()[subscription["id"]]
         self.assertEqual(state["last_result"], "error")
         self.assertIn("来源异常", state["last_message"])
-        next_check = datetime.fromisoformat(state["next_check_at"])
-        self.assertGreaterEqual(next_check, now + timedelta(minutes=59))
+        self.assertNotIn("next_check_at", state)
 
     def test_round_does_not_overlap(self) -> None:
         self._add("movie", "641", "重叠电影")
@@ -401,7 +449,6 @@ class SubscriptionAutomationTests(unittest.TestCase):
         )
         empty = [{"name": "盘搜", "status": "empty", "items": []}]
         with (
-            patch.object(self.service, "_subscription_tmdb_detail", return_value={}),
             patch.object(
                 self.service,
                 "get_subscription_detail",
@@ -435,7 +482,6 @@ class SubscriptionAutomationTests(unittest.TestCase):
             }
         ]
         with (
-            patch.object(self.service, "_subscription_tmdb_detail", return_value={}),
             patch.object(
                 self.service,
                 "get_subscription_detail",
@@ -463,8 +509,7 @@ class SubscriptionAutomationTests(unittest.TestCase):
         for status in ("disabled", "error"):
             state = {"missing_since": original_missing}
             with (
-                patch.object(self.service, "_subscription_tmdb_detail", return_value={}),
-                patch.object(
+                    patch.object(
                     self.service,
                     "get_subscription_detail",
                     return_value={
@@ -486,7 +531,7 @@ class SubscriptionAutomationTests(unittest.TestCase):
         with patch("app.service.threading.Thread") as thread:
             self.service._subscription_check_tick()
         thread.assert_not_called()
-        self._automation(check={"enabled": True})
+        self._automation(check={"enabled": True, "cron": "* * * * *"})
         with patch("app.service.threading.Thread") as thread:
             self.service._subscription_check_tick()
         thread.assert_called_once()
@@ -729,7 +774,6 @@ class SubscriptionAutomationTests(unittest.TestCase):
             }
         )
         with (
-            patch.object(self.service, "_subscription_tmdb_detail", return_value={}),
             patch.object(
                 self.service,
                 "get_subscription_detail",
@@ -761,7 +805,6 @@ class SubscriptionAutomationTests(unittest.TestCase):
             }
         )
         with (
-            patch.object(self.service, "_subscription_tmdb_detail", return_value={}),
             patch.object(
                 self.service,
                 "get_subscription_detail",
@@ -801,7 +844,6 @@ class SubscriptionAutomationTests(unittest.TestCase):
             "unlock_key": "demo",
         }
         with (
-            patch.object(self.service, "_subscription_tmdb_detail", return_value={}),
             patch.object(
                 self.service,
                 "get_subscription_detail",
@@ -838,7 +880,6 @@ class SubscriptionAutomationTests(unittest.TestCase):
             "unlock_key": "demo",
         }
         with (
-            patch.object(self.service, "_subscription_tmdb_detail", return_value={}),
             patch.object(
                 self.service,
                 "get_subscription_detail",
@@ -875,7 +916,6 @@ class SubscriptionAutomationTests(unittest.TestCase):
             "unlock_key": "demo",
         }
         with (
-            patch.object(self.service, "_subscription_tmdb_detail", return_value={}),
             patch.object(
                 self.service,
                 "get_subscription_detail",
@@ -922,7 +962,6 @@ class SubscriptionAutomationTests(unittest.TestCase):
             "unlock_key": "demo",
         }
         with (
-            patch.object(self.service, "_subscription_tmdb_detail", return_value={}),
             patch.object(
                 self.service,
                 "get_subscription_detail",
@@ -963,7 +1002,6 @@ class SubscriptionAutomationTests(unittest.TestCase):
             "unlock_key": "demo",
         }
         with (
-            patch.object(self.service, "_subscription_tmdb_detail", return_value={}),
             patch.object(
                 self.service,
                 "get_subscription_detail",
@@ -1009,7 +1047,6 @@ class SubscriptionAutomationTests(unittest.TestCase):
             "unlock_key": "demo",
         }
         with (
-            patch.object(self.service, "_subscription_tmdb_detail", return_value={}),
             patch.object(
                 self.service,
                 "get_subscription_detail",
@@ -1052,7 +1089,6 @@ class SubscriptionAutomationTests(unittest.TestCase):
         }
         now = datetime.now(timezone.utc)
         with (
-            patch.object(self.service, "_subscription_tmdb_detail", return_value={}),
             patch.object(
                 self.service,
                 "get_subscription_detail",
