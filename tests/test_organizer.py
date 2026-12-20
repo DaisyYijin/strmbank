@@ -4,6 +4,8 @@ import tempfile
 import unittest
 import posixpath
 import json
+import io
+import urllib.error
 from pathlib import Path
 from unittest.mock import patch
 
@@ -2087,8 +2089,10 @@ class OrganizerServiceTests(unittest.TestCase):
             "avatar": "https://example.com/avatar.png",
         }
         capacity = {
-            "drive_used_size": 100,
-            "drive_total_size": 400,
+            "personal_space_info": {
+                "used_size": 100,
+                "total_size": 400,
+            },
         }
         with (
             patch.object(
@@ -2114,7 +2118,7 @@ class OrganizerServiceTests(unittest.TestCase):
         self.assertEqual(account["capacity"]["used_percent"], 25.0)
         self.assertEqual(
             [call.args[1] for call in request.call_args_list],
-            ["/v2/user/get", "/adrive/v1/user/driveCapacityDetails"],
+            ["/v2/user/get", "/adrive/v1.0/user/getSpaceInfo"],
         )
 
     def test_aliyun_account_handles_expired_credentials(self) -> None:
@@ -2169,6 +2173,9 @@ class OrganizerServiceTests(unittest.TestCase):
                     ServiceError(
                         "读取阿里云盘容量失败：HTTP 500", 502, "aliyun_account_failed"
                     ),
+                    ServiceError(
+                        "读取阿里云盘容量失败：HTTP 500", 502, "aliyun_account_failed"
+                    ),
                 ],
             ),
         ):
@@ -2207,8 +2214,8 @@ class OrganizerServiceTests(unittest.TestCase):
         self.assertEqual(result["user_id"], "u")
         self.assertEqual(urlopen.call_count, 2)
         urls = [call.args[0].full_url for call in urlopen.call_args_list]
-        self.assertTrue(urls[0].startswith("https://api.aliyundrive.com"))
-        self.assertTrue(urls[1].startswith("https://api.alipan.com"))
+        self.assertTrue(urls[0].startswith("https://openapi.alipan.com"))
+        self.assertTrue(urls[1].startswith("https://openapi.aliyundrive.com"))
 
     def test_incremental_organizer_skips_during_shutdown(self) -> None:
         self.service.stop_event.set()
@@ -2256,6 +2263,72 @@ class OrganizerServiceTests(unittest.TestCase):
             urlopen.call_args.args[0].full_url.startswith(
                 "https://auth.alipan.com"
             )
+        )
+
+    def test_aliyun_refresh_falls_back_to_oplist(self) -> None:
+        self.service.update_aliyun_config({"refresh_token": "refresh-token"})
+        calls = []
+
+        class FakeResponse:
+            def __init__(self, body):
+                self.body = body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return self.body
+
+        def fake_urlopen(request, timeout=15):
+            url = request.full_url
+            calls.append(url)
+            if "/v2/account/token" in url:
+                raise urllib.error.HTTPError(
+                    url,
+                    400,
+                    "Bad Request",
+                    {},
+                    io.BytesIO(b'{"message":"invalid refresh token"}'),
+                )
+            if "/alicloud/renewapi" in url:
+                return FakeResponse(
+                    json.dumps(
+                        {
+                            "access_token": "open-access",
+                            "refresh_token": "new-refresh",
+                        }
+                    ).encode("utf-8")
+                )
+            if "/adrive/v1.0/user/getDriveInfo" in url:
+                return FakeResponse(
+                    json.dumps({"default_drive_id": "drive"}).encode("utf-8")
+                )
+            if "/v2/user/get" in url:
+                return FakeResponse(
+                    json.dumps(
+                        {
+                            "user_id": "u",
+                            "nick_name": "n",
+                            "default_drive_id": "drive",
+                        }
+                    ).encode("utf-8")
+                )
+            raise AssertionError(url)
+
+        with patch(
+            "app.service.urllib.request.urlopen", side_effect=fake_urlopen
+        ):
+            token, drive_id = self.service._aliyun_access_context()
+        self.assertEqual(token, "open-access")
+        self.assertEqual(drive_id, "drive")
+        self.assertTrue(
+            any("/alicloud/renewapi" in url for url in calls)
+        )
+        self.assertTrue(
+            any("driver_txt=alicloud_qr" in url for url in calls)
         )
 
 

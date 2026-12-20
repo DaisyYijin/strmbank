@@ -299,6 +299,7 @@ class AppService:
         self._p115_qr_lock = threading.Lock()
         self._p115_qr_sessions: dict[str, dict] = {}
         self._aliyun_qr_lock = threading.Lock()
+        self._aliyun_token_lock = threading.Lock()
         self._aliyun_qr_sessions: dict[str, dict] = {}
         self._link_tasks_lock = threading.Lock()
         self._link_tasks: dict[str, dict] = {}
@@ -5667,6 +5668,8 @@ class AppService:
         }
         last_error = ""
         for base in (
+            "https://openapi.alipan.com",
+            "https://openapi.aliyundrive.com",
             "https://api.aliyundrive.com",
             "https://api.alipan.com",
         ):
@@ -5741,10 +5744,16 @@ class AppService:
         try:
             access_token, _drive_id = self._aliyun_access_context()
         except ServiceError as exc:
+            message = str(exc.message or exc)
+            self.add_log(
+                f"读取阿里云盘账号资料失败：{message}",
+                "error",
+                "aliyun",
+            )
             return {
                 "logged_in": False,
                 "account": None,
-                "message": str(exc.message or exc),
+                "message": message,
             }
         try:
             profile = self._aliyun_api_json(
@@ -5753,22 +5762,51 @@ class AppService:
                 required=("user_id", "nick_name", "user_name"),
             )
         except ServiceError as exc:
+            message = str(exc.message or exc)
+            self.add_log(
+                f"读取阿里云盘账号资料失败：{message}",
+                "error",
+                "aliyun",
+            )
             return {
                 "logged_in": False,
                 "account": None,
-                "message": str(exc.message or exc),
+                "message": message,
             }
         message = ""
         capacity_payload: dict | None = None
         try:
-            capacity_payload = self._aliyun_api_json(
+            space_payload = self._aliyun_api_json(
                 access_token,
-                "/adrive/v1/user/driveCapacityDetails",
+                "/adrive/v1.0/user/getSpaceInfo",
                 label="容量",
-                required=("drive_total_size", "drive_used_size"),
+                required=("personal_space_info",),
             )
-        except ServiceError as exc:
-            message = str(exc.message or exc)
+            space = space_payload.get("personal_space_info")
+            if isinstance(space, dict):
+                capacity_payload = {
+                    "drive_total_size": space.get("total_size"),
+                    "drive_used_size": space.get("used_size"),
+                }
+            else:
+                raise ServiceError(
+                    "阿里云盘容量响应格式有误", 502, "aliyun_account_failed"
+                )
+        except ServiceError:
+            try:
+                capacity_payload = self._aliyun_api_json(
+                    access_token,
+                    "/adrive/v1/user/driveCapacityDetails",
+                    label="容量",
+                    required=("drive_total_size", "drive_used_size"),
+                )
+            except ServiceError as exc:
+                message = str(exc.message or exc)
+                self.add_log(
+                    message,
+                    "warning",
+                    "aliyun",
+                )
 
         def size(value: object) -> int:
             try:
@@ -5854,7 +5892,74 @@ class AppService:
             )
         return self.get_aliyun_config()
 
+    def _aliyun_refresh_via_oplist(
+        self, refresh_token: str
+    ) -> tuple[str, str]:
+        query = urllib.parse.urlencode(
+            {
+                "refresh_ui": refresh_token,
+                "server_use": "true",
+                "driver_txt": "alicloud_qr",
+            }
+        )
+        headers = {
+            "Accept": "application/json",
+            "User-Agent": "Mozilla/5.0 Strmbank",
+            "Cookie": "driver_txt=alicloud_qr; server_use=true",
+        }
+        last_error = ""
+        for base in ("https://api.oplist.org", "https://api.oplist.org.cn"):
+            try:
+                request = urllib.request.Request(
+                    f"{base}/alicloud/renewapi?{query}",
+                    headers=headers,
+                    method="GET",
+                )
+                with urllib.request.urlopen(request, timeout=20) as response:
+                    payload = json.loads(
+                        response.read().decode("utf-8", errors="replace")
+                    )
+            except urllib.error.HTTPError as exc:
+                detail = ""
+                try:
+                    error_payload = json.loads(
+                        exc.read().decode("utf-8", errors="replace")
+                    )
+                    detail = str(
+                        error_payload.get("text")
+                        or error_payload.get("message")
+                        or error_payload.get("error")
+                        or ""
+                    ).strip()
+                except Exception:  # noqa: BLE001
+                    detail = ""
+                last_error = f"HTTP {exc.code}" + (f"：{detail}" if detail else "")
+                continue
+            except Exception as exc:  # noqa: BLE001
+                last_error = str(exc)
+                continue
+            access_token = str(payload.get("access_token") or "").strip()
+            new_refresh = str(
+                payload.get("refresh_token") or refresh_token
+            ).strip()
+            if access_token:
+                return access_token, new_refresh
+            last_error = str(
+                payload.get("text")
+                or payload.get("message")
+                or "OpenList 响应缺少 access_token"
+            )
+        raise ServiceError(
+            f"通过 OpenList 刷新阿里云盘令牌失败：{last_error or '网络请求失败'}",
+            502,
+            "aliyun_token_failed",
+        )
+
     def _aliyun_access_context(self) -> tuple[str, str]:
+        with self._aliyun_token_lock:
+            return self._aliyun_access_context_locked()
+
+    def _aliyun_access_context_locked(self) -> tuple[str, str]:
         with self.db() as conn:
             raw = _meta(conn).get("aliyun_transfer_config", "")
         try:
@@ -5932,11 +6037,49 @@ class AppService:
             if new_refresh and new_refresh != refresh_token:
                 self.update_aliyun_config({"refresh_token": new_refresh})
             return access_token, drive_id
-        raise ServiceError(
-            f"读取阿里云盘登录状态失败：{last_error or '网络请求失败'}",
-            502,
-            "aliyun_token_failed",
-        )
+        try:
+            access_token, new_refresh = self._aliyun_refresh_via_oplist(
+                refresh_token
+            )
+        except ServiceError as exc:
+            detail = str(exc.message or exc)
+            combined = f"{last_error}；{detail}" if last_error else detail
+            raise ServiceError(
+                f"读取阿里云盘登录状态失败：{combined or '网络请求失败'}",
+                502,
+                "aliyun_token_failed",
+            ) from exc
+        if new_refresh and new_refresh != refresh_token:
+            self.update_aliyun_config({"refresh_token": new_refresh})
+        drive_id = ""
+        try:
+            drive_payload = self._aliyun_api_json(
+                access_token,
+                "/adrive/v1.0/user/getDriveInfo",
+            )
+            drive_id = str(
+                drive_payload.get("default_drive_id")
+                or drive_payload.get("resource_drive_id")
+                or ""
+            ).strip()
+        except ServiceError:
+            drive_id = ""
+        if not drive_id:
+            try:
+                profile = self._aliyun_api_json(
+                    access_token,
+                    "/v2/user/get",
+                    required=("user_id", "nick_name", "user_name"),
+                )
+                drive_id = str(
+                    profile.get("default_drive_id")
+                    or profile.get("drive_id")
+                    or ""
+                ).strip()
+            except ServiceError:
+                drive_id = ""
+        self.add_log("阿里云盘登录令牌已通过 OpenList 刷新", "info", "aliyun")
+        return access_token, drive_id
 
     @staticmethod
     def _aliyun_folder_items(access_token: str, drive_id: str, parent_id: str) -> list[dict]:
@@ -5958,10 +6101,15 @@ class AppService:
             "User-Agent": "Mozilla/5.0 Strmbank",
         }
         last_error = ""
-        for base in ("https://api.aliyundrive.com", "https://api.alipan.com"):
+        for base, path in (
+            ("https://api.aliyundrive.com", "/adrive/v3/file/list"),
+            ("https://api.alipan.com", "/adrive/v3/file/list"),
+            ("https://openapi.alipan.com", "/adrive/v1.0/openFile/list"),
+            ("https://openapi.aliyundrive.com", "/adrive/v1.0/openFile/list"),
+        ):
             try:
                 request = urllib.request.Request(
-                    f"{base}/adrive/v3/file/list",
+                    f"{base}{path}",
                     data=body,
                     headers=headers,
                     method="POST",
@@ -6160,6 +6308,7 @@ class AppService:
                 "data": {"sid": sid, "qr_url": qr_url, "base": base},
                 "created_at": now,
             }
+        self.add_log("已生成阿里云盘登录二维码", "info", "aliyun")
         return {
             "session_id": session_id,
             "qr_link": qr_url,
@@ -6271,6 +6420,7 @@ class AppService:
             except Exception as exc:  # noqa: BLE001
                 last_error = str(exc)
         if not status_payload:
+            self.add_log("阿里云盘登录状态查询失败", "error", "aliyun")
             raise ServiceError("阿里云盘登录状态查询失败，请稍后重试", 502, "aliyun_qr_status_failed")
         status_code = str(status_payload.get("status") or "WaitLogin")
         lowered = status_code.lower()
@@ -6285,14 +6435,32 @@ class AppService:
                 marker in lowered
                 for marker in ("expired", "cancel", "timeout", "fail")
             )
+            self.add_log(
+                "阿里云盘登录二维码已过期或取消"
+                if expired
+                else f"阿里云盘登录未完成：{status_code}",
+                "warning",
+                "aliyun",
+            )
             return {
                 "status": "expired" if expired else "error",
                 "message": "二维码已过期或取消，请重新生成" if expired else f"阿里云盘登录未完成：{status_code}",
             }
         auth_code = str(status_payload.get("authCode") or "").strip()
         if not auth_code:
+            self.add_log("阿里云盘登录已确认，但未取得授权码", "error", "aliyun")
             raise ServiceError("阿里云盘登录已确认，但未取得授权码", 502, "aliyun_qr_no_auth_code")
-        token_data = self._aliyun_exchange_auth_code(session, sid)
+        self.add_log("阿里云盘扫码已确认，正在换取登录凭据", "info", "aliyun")
+        try:
+            token_data = self._aliyun_exchange_auth_code(session, sid)
+        except Exception as exc:  # noqa: BLE001
+            message = getattr(exc, "message", None) or str(exc)
+            self.add_log(
+                f"阿里云盘登录换取令牌失败：{message}",
+                "error",
+                "aliyun",
+            )
+            raise
         refresh_token = str(
             token_data.get("refresh_token") or token_data.get("refreshToken") or ""
         ).strip()
@@ -6302,6 +6470,11 @@ class AppService:
                 or token_data.get("message")
                 or token_data.get("text")
                 or "授权响应中缺少 Refresh Token"
+            )
+            self.add_log(
+                f"阿里云盘登录换取 Refresh Token 失败：{message}",
+                "error",
+                "aliyun",
             )
             raise ServiceError(
                 f"阿里云盘登录已确认，但换取 Refresh Token 失败：{message}",
@@ -6313,6 +6486,7 @@ class AppService:
         config = self.update_aliyun_config(
             {"refresh_token": refresh_token, "enabled": True}
         )
+        self.add_log("阿里云盘登录成功，已保存 Refresh Token", "success", "aliyun")
         return {
             "status": "logged_in",
             "message": "阿里云盘登录成功，已保存 Refresh Token",

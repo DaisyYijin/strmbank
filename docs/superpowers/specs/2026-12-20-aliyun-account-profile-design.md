@@ -31,9 +31,19 @@
 ## 数据来源
 
 - 复用现有 Refresh Token；通过 `_aliyun_access_context` 换取 Access Token，并沿用现有刷新令牌回写逻辑。
+- 扫码登录得到的是 OpenList 发放的阿里云盘 Open 令牌：先尝试官方个人令牌刷新地址，失败后通过 `https://api.oplist.org/alicloud/renewapi`（`alicloud_qr`）刷新，并回写轮换后的 Refresh Token。
 - 用户资料：`POST /v2/user/get`，读取 `nick_name`、`user_name`、`user_id`、`avatar`。
-- 容量：`POST /adrive/v1/user/driveCapacityDetails`，读取 `drive_used_size`、`drive_total_size`。
-- 两个请求都使用现有阿里云 API 域名回退方式；不新增依赖。
+- 容量：优先 `POST /adrive/v1.0/user/getSpaceInfo`（`personal_space_info.total_size`、`used_size`），失败时回退个人接口 `POST /adrive/v1/user/driveCapacityDetails`。
+- 两个请求都按 Open 域名、个人域名顺序回退；不新增依赖。
+- 并发刷新使用服务内锁串行化，避免多个请求同时使用同一个轮换 Refresh Token。
+
+## 日志
+
+项目日志记录（不记录 Token、授权码或手机号）：
+- 生成登录二维码。
+- 扫码确认、换取令牌失败、登录成功。
+- 官方刷新失败后改用 OpenList 刷新。
+- 账号资料、容量读取失败的原因。
 
 ## 接口
 
