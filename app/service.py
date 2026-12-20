@@ -8652,10 +8652,15 @@ class AppService:
                 if status == "partial"
                 else "媒体同步失败"
             )
-            self.notify_event(
-                title,
-                f"{'全量' if full else '增量'}同步：{message}",
+            incremental_changed = any(
+                int(result.get(key) or 0) > 0
+                for key in ("created", "updated", "deleted")
             )
+            if full or status != "success" or incremental_changed:
+                self.notify_event(
+                    title,
+                    f"{'全量' if full else '增量'}同步：{message}",
+                )
             self.add_log(
                 f"{title}：{message}",
                 "error"

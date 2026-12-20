@@ -153,7 +153,10 @@ class P115ServiceSyncTests(unittest.TestCase):
                 }
             ]
         )
-        with patch("app.p115_sync.open_source", return_value=incremental_source):
+        with (
+            patch("app.p115_sync.open_source", return_value=incremental_source),
+            patch.object(self.service, "notify_event") as notify,
+        ):
             run_id = self.service.start_sync("incremental")
             run = self.wait_run(run_id)
         self.assertEqual(run["status"], "success", run["message"])
@@ -165,6 +168,33 @@ class P115ServiceSyncTests(unittest.TestCase):
         self.assertGreater(overview["state"]["last_event_time"], full_checkpoint)
         self.assertEqual(overview["state"]["entries"]["video"], 0)
         self.assertEqual(overview["state"]["entries"]["total"], 1)
+        self.assertEqual(notify.call_count, 1)
+        self.assertIn("增量同步", notify.call_args.args[1])
+
+    def test_incremental_no_change_does_not_notify(self) -> None:
+        with (
+            patch(
+                "app.p115_sync.open_source",
+                return_value=FakeLifeSource([], downloads={}),
+            ),
+            patch("app.service.list_p115_entries_webapi", return_value=[]),
+        ):
+            run_id = self.service.start_sync("full")
+            run = self.wait_run(run_id)
+        self.assertEqual(run["status"], "success", run["message"])
+
+        with (
+            patch(
+                "app.p115_sync.open_source",
+                return_value=FakeLifeSource([]),
+            ),
+            patch.object(self.service, "notify_event") as notify,
+            patch.object(self.service, "_organize_after_incremental_sync"),
+        ):
+            run_id = self.service.start_sync("incremental")
+            run = self.wait_run(run_id)
+        self.assertEqual(run["status"], "success", run["message"])
+        notify.assert_not_called()
 
     def test_incremental_sync_checks_waiting_organizer_directory(self) -> None:
         self.service.update_organizer(
