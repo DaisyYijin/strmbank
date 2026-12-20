@@ -2127,6 +2127,8 @@ class AppService:
                 output_root,
                 entries,
                 video_extensions,
+                season_number=event.get("season_number"),
+                item_name=str(event.get("item_name") or ""),
             )
             if plan is None or not plan.entries:
                 self.add_log(

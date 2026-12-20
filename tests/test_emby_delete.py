@@ -35,6 +35,9 @@ class EmbyDeletePlanTests(unittest.TestCase):
         item_type: str,
         item_path: Path | str,
         entries: list[dict],
+        *,
+        season_number: int | None = None,
+        item_name: str = "",
     ):
         return plan_emby_delete(
             item_type,
@@ -42,6 +45,8 @@ class EmbyDeletePlanTests(unittest.TestCase):
             self.root,
             entries,
             {"mp4", "mkv"},
+            season_number=season_number,
+            item_name=item_name,
         )
 
     def test_movie_folder_plan_purges_directory_and_sidecar_rows(self) -> None:
@@ -105,12 +110,26 @@ class EmbyDeletePlanTests(unittest.TestCase):
             self.entry("e01", "show/Season 1/Show S01E01.strm"),
             self.entry("e02", "show/Season 1/Show S01E02.strm"),
         ]
-        season = self.plan("Season", self.root / "show/Season 1", entries)
+        season = self.plan(
+            "Season",
+            self.root / "show/Season 1",
+            entries,
+            season_number=1,
+            item_name="Season 1",
+        )
         self.assertIsNotNone(season)
         assert season is not None
         self.assertEqual(season.remove_dir, self.root / "show/Season 1")
         self.assertEqual({row["file_id"] for row in season.entries}, {"e01", "e02"})
-        self.assertIsNone(self.plan("Season", self.root / "show", entries))
+        self.assertIsNone(
+            self.plan(
+                "Season",
+                self.root / "show",
+                entries,
+                season_number=1,
+                item_name="Season 1",
+            )
+        )
 
     def test_series_plan_removes_whole_folder(self) -> None:
         self.write("show/Season 1/Show S01E01.strm")
@@ -119,7 +138,9 @@ class EmbyDeletePlanTests(unittest.TestCase):
             self.entry("e01", "show/Season 1/Show S01E01.strm"),
             self.entry("e02", "show/Season 1/Show S01E02.strm"),
         ]
-        plan = self.plan("Series", self.root / "show", entries)
+        plan = self.plan(
+            "Series", self.root / "show", entries, item_name="Show"
+        )
         self.assertIsNotNone(plan)
         assert plan is not None
         self.assertEqual({row["file_id"] for row in plan.entries}, {"e01", "e02"})
@@ -152,6 +173,78 @@ class EmbyDeletePlanTests(unittest.TestCase):
         self.assertIsNone(self.plan("Movie", "", entries))
         self.assertIsNone(self.plan("Unknown", self.root / "movie/A.strm", entries))
         self.assertIsNone(self.plan("Movie", link, entries))
+
+    def test_sibling_with_common_prefix_is_not_deleted(self) -> None:
+        video = self.write("movies/Spider.strm")
+        self.write("movies/Spider-Man.strm")
+        self.write("movies/Spider-Man.nfo")
+        entries = [
+            self.entry("spider", "movies/Spider.strm"),
+            self.entry("spider-man", "movies/Spider-Man.strm"),
+            self.entry("spider-man-nfo", "movies/Spider-Man.nfo", "data"),
+        ]
+        plan = self.plan("Movie", video, entries)
+        self.assertIsNotNone(plan)
+        assert plan is not None
+        self.assertEqual({row["file_id"] for row in plan.entries}, {"spider"})
+        self.assertEqual(set(plan.files), {video})
+
+    def test_episode_sibling_with_common_prefix_is_not_deleted(self) -> None:
+        video = self.write("show/Season 1/Show S01E01.strm")
+        self.write("show/Season 1/Show S01E01-Extended.strm")
+        entries = [
+            self.entry("e01", "show/Season 1/Show S01E01.strm"),
+            self.entry("e01-ext", "show/Season 1/Show S01E01-Extended.strm"),
+        ]
+        plan = self.plan("Episode", video, entries)
+        self.assertIsNotNone(plan)
+        assert plan is not None
+        self.assertEqual({row["file_id"] for row in plan.entries}, {"e01"})
+
+    def test_flat_season_event_does_not_delete_other_seasons(self) -> None:
+        self.write("show/Show S01E01.strm")
+        self.write("show/Show S02E01.strm")
+        entries = [
+            self.entry("s01", "show/Show S01E01.strm"),
+            self.entry("s02", "show/Show S02E01.strm"),
+        ]
+        self.assertIsNone(
+            self.plan(
+                "Season",
+                self.root / "show",
+                entries,
+                season_number=1,
+                item_name="Season 1",
+            )
+        )
+
+    def test_series_event_rejects_shared_parent(self) -> None:
+        self.write("tv/ShowA/A.strm")
+        self.write("tv/ShowB/B.strm")
+        entries = [
+            self.entry("a", "tv/ShowA/A.strm"),
+            self.entry("b", "tv/ShowB/B.strm"),
+        ]
+        self.assertIsNone(
+            self.plan(
+                "Series",
+                self.root / "tv",
+                entries,
+                item_name="ShowA",
+            )
+        )
+
+    def test_deleted_movie_folder_is_not_misread_as_parent_directory(self) -> None:
+        self.write("movies/IDPC-018/IDPC-018.strm")
+        entries = [self.entry("video", "movies/IDPC-018/IDPC-018.strm")]
+        movie = self.root / "movies/IDPC-018"
+        (movie / "IDPC-018.strm").unlink()
+        movie.rmdir()
+        plan = self.plan("Movie", movie, entries)
+        self.assertIsNotNone(plan)
+        assert plan is not None
+        self.assertEqual(plan.remove_dir, movie)
+        self.assertEqual({row["file_id"] for row in plan.entries}, {"video"})
 
 
 class EmbyDeleteServiceTests(unittest.TestCase):
@@ -331,3 +424,56 @@ class EmbyDeleteServiceTests(unittest.TestCase):
                 {"item_type": "Movie", "path": "/media/movie.strm"}
             )
             self.assertTrue(done.wait(2))
+
+    def test_process_series_delete_removes_folder_and_rows(self) -> None:
+        self.write("show/Season 1/Show S01E01.strm")
+        self.write("show/Season 1/Show S01E02.strm")
+        self.add_entry("e01", "show/Season 1/Show S01E01.strm")
+        self.add_entry("e02", "show/Season 1/Show S01E02.strm")
+        cloud_delete = self.process(
+            {
+                "item_type": "Series",
+                "path": str(self.output / "show"),
+                "item_name": "show",
+            }
+        )
+        self.assertFalse((self.output / "show").exists())
+        self.assertEqual(self.cloud_file_ids(cloud_delete), {"e01", "e02"})
+        self.assertEqual(self.entry_count(), 0)
+
+    def test_process_flat_season_event_skips_other_seasons(self) -> None:
+        first = self.write("show/Show S01E01.strm")
+        second = self.write("show/Show S02E01.strm")
+        self.add_entry("s01", "show/Show S01E01.strm")
+        self.add_entry("s02", "show/Show S02E01.strm")
+        with (
+            patch.object(self.service, "p115_cookies", return_value="cookies"),
+            patch("app.service.cloud.delete_p115_files") as cloud_delete,
+        ):
+            self.service._process_emby_delete_event(
+                {
+                    "item_type": "Season",
+                    "path": str(self.output / "show"),
+                    "item_name": "Season 1",
+                    "season_number": 1,
+                }
+            )
+        cloud_delete.assert_not_called()
+        self.assertTrue(first.exists())
+        self.assertTrue(second.exists())
+        self.assertEqual(self.entry_count(), 2)
+
+    def test_process_event_outside_output_is_skipped(self) -> None:
+        self.add_entry("video", "movie/IDPC-018.strm")
+        with (
+            patch.object(self.service, "p115_cookies", return_value="cookies"),
+            patch("app.service.cloud.delete_p115_files") as cloud_delete,
+        ):
+            self.service._process_emby_delete_event(
+                {
+                    "item_type": "Movie",
+                    "path": str(self.config.media_root / "outside.strm"),
+                }
+            )
+        cloud_delete.assert_not_called()
+        self.assertEqual(self.entry_count(), 1)

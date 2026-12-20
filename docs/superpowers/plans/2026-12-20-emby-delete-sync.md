@@ -39,7 +39,7 @@
 **Interfaces:**
 - Produces: `notifications.DEFAULT_NOTIFICATIONS["emby"]["delete_files"]`，默认 `False`。
 - Produces: `notifications.merge_notification_config` 接受 Emby 的 `delete_files` 布尔值；仅开启删除联动时也生成 Webhook Token。
-- Produces: `notifications.parse_emby_event` 返回额外字段 `item_type: str`、`path: str`。
+- Produces: `notifications.parse_emby_event` 返回额外字段 `item_type: str`、`path: str`、`item_name: str`、`season_number: int | None`。
 
 - [ ] **Step 1: 写失败测试**
 
@@ -125,6 +125,9 @@ def plan_emby_delete(
     output_root: Path,
     entries: list[dict],
     video_extensions: set[str],
+    *,
+    season_number: int | None = None,
+    item_name: str = "",
 ) -> EmbyDeletePlan | None:
 ```
 
@@ -161,7 +164,9 @@ def test_rejects_root_outside_path_unknown_type_and_symlink(self):
     # 输出根目录、目录外路径、空路径、Unknown 类型、符号链接都返回 None
 ```
 
-每个测试同时断言 `plan.entries` 的 `file_id` 集合和 `plan.files` 的路径集合；`plan.files` 只包含 `Path` 对象。
+    每个测试同时断言 `plan.entries` 的 `file_id` 集合和 `plan.files` 的路径集合；`plan.files` 只包含 `Path` 对象。
+
+额外回归测试：`Spider` 与 `Spider-Man` 这类共享前缀的兄弟影视不能被当成附属文件；扁平剧集的 Season 事件带季号时必须限制到该季，Series 事件目录名必须与条目名匹配；已删除的电影目录不能误判为父目录。
 
 - [ ] **Step 2: 运行测试确认失败**
 
@@ -247,7 +252,7 @@ git commit -m "feat: delete 115 source files for Emby events"
 - Modify: `tests/test_emby_delete.py`（在 Task 2 基础上增加服务集成测试）
 
 **Interfaces:**
-- Consumes: `notifications.parse_emby_event` 的 `item_type`/`path`，`emby_delete.plan_emby_delete`，`cloud.delete_p115_files`。
+- Consumes: `notifications.parse_emby_event` 的 `item_type`/`path`/`item_name`/`season_number`，`emby_delete.plan_emby_delete`，`cloud.delete_p115_files`。
 - Produces:
   - `AppService._enqueue_emby_delete(event: dict) -> None`
   - `AppService._process_emby_delete_event(event: dict) -> None`

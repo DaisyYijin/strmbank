@@ -213,6 +213,21 @@ class NotificationModuleTests(unittest.TestCase):
         self.assertEqual(event["item_type"], "Episode")
         self.assertEqual(event["path"], "/media/测试剧/S01E01.strm")
 
+    def test_emby_season_event_exposes_name_and_season_number(self) -> None:
+        event = notifications.parse_emby_event(
+            {
+                "Event": "library.deleted",
+                "Item": {
+                    "Name": "Season 1",
+                    "Type": "Season",
+                    "IndexNumber": 1,
+                    "Path": "/media/show/Season 1",
+                },
+            }
+        )
+        self.assertEqual(event["item_name"], "Season 1")
+        self.assertEqual(event["season_number"], 1)
+
     def test_onebot_message_parsing(self) -> None:
         message = notifications.parse_onebot_message(
             {

@@ -465,9 +465,9 @@ def parse_emby_event(payload: object) -> dict | None:
     if not isinstance(item, dict):
         item = {}
     item_type = str(item.get("Type") or item.get("type") or "")
+    item_name = str(item.get("Name") or item.get("name") or "").strip()
     name = str(
-        item.get("Name")
-        or item.get("name")
+        item_name
         or item.get("Path")
         or "未知媒体"
     ).strip()
@@ -497,6 +497,18 @@ def parse_emby_event(payload: object) -> dict | None:
             "title": "Emby 通知测试",
             "content": "Emby → Strmbank 通知链路正常",
         }
+    season_number = None
+    if item_type.lower() in {"season", "episode"}:
+        raw_season = (
+            item.get("IndexNumber")
+            if item_type.lower() == "season"
+            else item.get("ParentIndexNumber") or item.get("SeasonNumber")
+        )
+        try:
+            if raw_season is not None and str(raw_season).strip().isdigit():
+                season_number = int(str(raw_season).strip())
+        except (TypeError, ValueError):
+            season_number = None
     labels = {
         "added": "Emby 入库",
         "play": "Emby 播放",
@@ -522,6 +534,8 @@ def parse_emby_event(payload: object) -> dict | None:
         "content": "\n".join(lines),
         "item_type": item_type,
         "path": path,
+        "item_name": item_name,
+        "season_number": season_number,
     }
 
 

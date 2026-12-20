@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -57,12 +58,66 @@ def _folder_is_safe(
     return True
 
 
-def _belongs_to_stem(path: Path, stem: str) -> bool:
-    return (
-        path.stem == stem
-        or path.name.startswith(stem + ".")
-        or path.name.startswith(stem + "-")
-    )
+SIDECAR_TAGS = {
+    "thumb",
+    "poster",
+    "fanart",
+    "backdrop",
+    "banner",
+    "landscape",
+    "logo",
+    "clearlogo",
+    "clearart",
+    "disc",
+    "season",
+    "cover",
+    "theme",
+    "zh",
+    "chs",
+    "cht",
+    "en",
+    "eng",
+    "jpn",
+    "jp",
+    "sc",
+    "tc",
+    "sub",
+    "srt",
+}
+
+
+def _is_sidecar_name(path: Path, stem: str) -> bool:
+    if path.stem == stem:
+        return True
+    for separator in (".", "-"):
+        prefix = stem + separator
+        if path.name.startswith(prefix):
+            token = path.name[len(prefix):].split(".", 1)[0].lower()
+            return token in SIDECAR_TAGS
+    return False
+
+
+def _season_number_from_name(name: str) -> int | None:
+    for pattern in (
+        r"(?i)(?:^|[^a-z0-9])s0*(\d{1,2})(?:e\d+)?(?![0-9])",
+        r"(?i)(?:^|[^a-z0-9])season\s*0*(\d{1,2})(?![0-9])",
+        r"第\s*0*(\d{1,2})\s*季",
+    ):
+        match = re.search(pattern, str(name or ""))
+        if match:
+            try:
+                return int(match.group(1))
+            except (TypeError, ValueError):
+                return None
+    return None
+
+
+def _folder_matches_item_name(folder: Path, item_name: str) -> bool:
+    expected = str(item_name or "").strip()
+    if not expected:
+        return False
+    actual = re.sub(r"\s*\(\d{4}\)\s*$", "", folder.name).strip()
+    return actual.casefold() == expected.casefold()
 
 
 def _sidecar_files(
@@ -76,7 +131,7 @@ def _sidecar_files(
     for path in folder.iterdir():
         if path.is_symlink() or not path.is_file():
             continue
-        if not _belongs_to_stem(path, stem):
+        if not _is_sidecar_name(path, stem):
             continue
         suffix = path.suffix.lower()
         if suffix == ".strm" or suffix.lstrip(".") in video_extensions:
@@ -91,6 +146,9 @@ def plan_emby_delete(
     output_root: Path,
     entries: list[dict],
     video_extensions: set[str],
+    *,
+    season_number: int | None = None,
+    item_name: str = "",
 ) -> EmbyDeletePlan | None:
     kind = str(item_type or "").strip().lower()
     if kind not in {"movie", "episode", "season", "series"}:
@@ -115,7 +173,10 @@ def plan_emby_delete(
         if (item := _entry_path(root, row)) is not None
     ]
     exact = [row for row, path in indexed if path == target]
-    folder = target if target.is_dir() or kind in {"season", "series"} else target.parent
+    if target.is_dir() or kind in {"season", "series", "movie"} and not exact:
+        folder = target
+    else:
+        folder = target.parent
 
     def under_folder(row_path: Path) -> bool:
         return row_path != folder and folder in row_path.parents
@@ -132,11 +193,15 @@ def plan_emby_delete(
         if not exact:
             return None
         stem = target.stem
-        selected = [
-            row
-            for row, path in indexed
-            if path.parent == target.parent and _belongs_to_stem(path, stem)
-        ]
+        selected = []
+        for row, path in indexed:
+            if path.parent != target.parent:
+                continue
+            if str(row.get("kind") or "") == "video":
+                if path.stem == stem:
+                    selected.append(row)
+            elif _is_sidecar_name(path, stem):
+                selected.append(row)
         files = {
             path
             for row, path in indexed
@@ -167,11 +232,15 @@ def plan_emby_delete(
         if not exact:
             return None
         stem = target.stem
-        selected = [
-            row
-            for row, path in indexed
-            if path.parent == target.parent and _belongs_to_stem(path, stem)
-        ]
+        selected = []
+        for row, path in indexed:
+            if path.parent != target.parent:
+                continue
+            if str(row.get("kind") or "") == "video":
+                if path.stem == stem:
+                    selected.append(row)
+            elif _is_sidecar_name(path, stem):
+                selected.append(row)
         files = {path for row, path in indexed if row in selected}
         files.update(_sidecar_files(target.parent, stem, video_extensions))
         return EmbyDeletePlan(
@@ -189,8 +258,26 @@ def plan_emby_delete(
             for row, path in indexed
             if path.parent == folder and str(row.get("kind") or "") == "video"
         ]
-        if not direct_video:
+        direct_video_paths = {
+            path
+            for row, path in indexed
+            if path.parent == folder
+            and str(row.get("kind") or "") == "video"
+        }
+        if not direct_video or season_number is None:
             return None
+        detected = {
+            number
+            for path in direct_video_paths
+            if (number := _season_number_from_name(path.name)) is not None
+        }
+        folder_season = _season_number_from_name(folder.name) == season_number
+        if detected and detected != {season_number}:
+            return None
+        if not folder_season and detected != {season_number}:
+            return None
+    if kind == "series" and not _folder_matches_item_name(folder, item_name):
+        return None
     if _folder_is_safe(folder, root, allowed, video_extensions):
         return EmbyDeletePlan(
             entries=tuple(folder_rows),
