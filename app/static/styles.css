@@ -6648,6 +6648,9 @@ html[data-theme="dark"] .subscription-detail-active.status-error .subscription-d
 .log-console-warning .log-console-message { color: #f2cc60; }
 .log-console-detail { padding-left: 2ch; color: #8b949e; }
 .log-console-detail-line { white-space: pre-wrap; overflow-wrap: anywhere; }
+.logs-page .log-text.log-timeline .log-empty { color: #8b949e; }
+.logs-page .log-text.log-timeline .log-empty strong { color: #c9d1d9; }
+.logs-page .log-text.log-timeline .log-empty-icon { color: #8b949e; }
 .log-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0 10px; }
 .log-search-box { flex: 1 1 260px; display: flex; align-items: center; gap: 7px; min-height: 36px; padding: 0 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); color: var(--muted); }
 .log-search-box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(255, 122, 69, .08); }
