@@ -48,6 +48,81 @@ class SubscriptionAutomationTests(unittest.TestCase):
             timezone.utc
         )
 
+    def test_removed_settings_are_not_returned(self) -> None:
+        saved = self._automation(
+            check={
+                "enabled": True,
+                "cron": "*/30 * * * *",
+                "cadence": "custom",
+                "after_air_hours": 9,
+                "movie_start": "now",
+            },
+            upgrade={"default_upgrade": False, "upgrade_days": 3},
+            limits={
+                "max_subscriptions": 3,
+                "max_resources": 8,
+                "resource_delay_seconds": 0,
+                "max_episodes": 9,
+                "max_dirs": 9,
+                "preview_files": 9,
+            },
+        )
+        self.assertEqual(
+            saved["check"], {"enabled": True, "cron": "*/30 * * * *"}
+        )
+        self.assertNotIn("upgrade", saved)
+        self.assertEqual(
+            saved["limits"],
+            {
+                "max_subscriptions": 3,
+                "max_resources": 8,
+                "resource_delay_seconds": 0,
+            },
+        )
+
+    def test_cron_is_required_when_enabled_and_validated(self) -> None:
+        self.assertEqual(
+            self.service.get_subscription_automation_settings()["check"]["cron"],
+            "0 * * * *",
+        )
+        with self.assertRaises(ServiceError):
+            self._automation(check={"enabled": True, "cron": ""})
+        with self.assertRaises(ServiceError):
+            self._automation(check={"enabled": True, "cron": "99 25 * * *"})
+        saved = self._automation(check={"enabled": False, "cron": ""})
+        self.assertFalse(saved["check"]["enabled"])
+        self.assertEqual(saved["check"]["cron"], "")
+
+    def test_removed_notify_events_are_not_part_of_defaults(self) -> None:
+        events = self.service.get_subscription_automation_settings()["notify"][
+            "events"
+        ]
+        self.assertEqual(
+            events,
+            [
+                "new_resources",
+                "new_subscription",
+                "manual_transfer",
+                "long_not_found",
+            ],
+        )
+
+    def test_legacy_enabled_check_gets_default_cron(self) -> None:
+        import json
+
+        with self.service.db() as conn:
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (
+                    "subscription_automation_settings",
+                    json.dumps({"check": {"enabled": True}}),
+                ),
+            )
+        saved = self.service.get_subscription_automation_settings()
+        self.assertTrue(saved["check"]["enabled"])
+        self.assertEqual(saved["check"]["cron"], "0 * * * *")
+
     def test_round_limits_due_subscriptions_and_stores_state(self) -> None:
         first = self._add("movie", "101", "第一部")
         self._add("movie", "102", "第二部")
@@ -86,69 +161,6 @@ class SubscriptionAutomationTests(unittest.TestCase):
         self.assertTrue(states[first["id"]]["next_check_at"])
         self.assertGreaterEqual(
             datetime.fromisoformat(states[first["id"]]["next_check_at"]), now
-        )
-
-    def test_tv_after_air_gate_waits_three_hours(self) -> None:
-        local_now = datetime.now().astimezone().replace(
-            hour=1, minute=0, second=0, microsecond=0
-        )
-        now = local_now.astimezone(timezone.utc)
-        detail = {"last_episode_to_air": {"air_date": local_now.date().isoformat()}}
-        automation = self._automation(check={"after_air_hours": 3})
-        gate = self.service._subscription_start_gate(
-            {"media_type": "tv"}, detail, automation, now
-        )
-        expected = self._local_midnight(local_now.date()) + timedelta(hours=3)
-        self.assertEqual(gate, expected)
-        subscription = {
-            "id": "tv-1",
-            "media_type": "tv",
-            "tmdb_id": "1",
-            "title": "测试剧",
-        }
-        with (
-            patch.object(self.service, "_subscription_tmdb_detail", return_value=detail),
-            patch.object(self.service, "get_subscription_detail") as source_search,
-        ):
-            state, used = self.service._check_subscription_once(
-                subscription, {}, automation, now, 10
-            )
-        self.assertEqual(used, 0)
-        self.assertEqual(state["last_result"], "waiting")
-        self.assertEqual(state["next_check_at"], expected.isoformat())
-        source_search.assert_not_called()
-
-    def test_movie_start_modes(self) -> None:
-        digital = self.today + timedelta(days=5)
-        theatrical = self.today - timedelta(days=10)
-        detail = {
-            "release_date": theatrical.isoformat(),
-            "release_dates": {
-                "results": [
-                    {
-                        "release_dates": [
-                            {"type": 3, "release_date": theatrical.isoformat()},
-                            {"type": 4, "release_date": digital.isoformat() + "T00:00:00.000Z"},
-                        ]
-                    }
-                ]
-            },
-        }
-        now = datetime.now(timezone.utc)
-        for mode, expected_day in (
-            ("digital", digital),
-            ("theater45", theatrical + timedelta(days=45)),
-        ):
-            automation = self._automation(check={"movie_start": mode})
-            gate = self.service._subscription_start_gate(
-                {"media_type": "movie"}, detail, automation, now
-            )
-            self.assertEqual(gate, self._local_midnight(expected_day))
-        automation = self._automation(check={"movie_start": "now"})
-        self.assertIsNone(
-            self.service._subscription_start_gate(
-                {"media_type": "movie"}, detail, automation, now
-            )
         )
 
     def test_new_resources_notify_once(self) -> None:
@@ -240,65 +252,6 @@ class SubscriptionAutomationTests(unittest.TestCase):
                 subscription, updated, automation, now + timedelta(hours=1), 10
             )
             self.assertEqual(notify.call_count, 1)
-
-    def test_new_old_intervals_and_custom(self) -> None:
-        now = datetime.now(timezone.utc)
-        subscription = {"media_type": "tv", "tmdb_id": "1"}
-        recent = {"last_episode_to_air": {"air_date": self.today.isoformat()}}
-        older = {
-            "last_episode_to_air": {
-                "air_date": (self.today - timedelta(days=10)).isoformat()
-            }
-        }
-        automation = self._automation()
-        self.assertEqual(
-            self.service._subscription_interval_minutes(
-                subscription, recent, automation, now
-            ),
-            60,
-        )
-        self.assertEqual(
-            self.service._subscription_interval_minutes(
-                subscription, older, automation, now
-            ),
-            720,
-        )
-        custom = self._automation(
-            check={
-                "cadence": "custom",
-                "new_interval_minutes": 15,
-                "old_interval_minutes": 120,
-            }
-        )
-        self.assertEqual(
-            self.service._subscription_interval_minutes(
-                subscription, recent, custom, now
-            ),
-            15,
-        )
-        self.assertEqual(
-            self.service._subscription_interval_minutes(
-                subscription, older, custom, now
-            ),
-            120,
-        )
-        movie = {"media_type": "movie", "tmdb_id": "1"}
-        movie_recent = {"release_date": self.today.isoformat()}
-        self.assertEqual(
-            self.service._subscription_interval_minutes(
-                movie, movie_recent, automation, now
-            ),
-            60,
-        )
-        movie_old = {
-            "release_date": (self.today - timedelta(days=60)).isoformat()
-        }
-        self.assertEqual(
-            self.service._subscription_interval_minutes(
-                movie, movie_old, automation, now
-            ),
-            720,
-        )
 
     def test_round_skips_subscription_not_due(self) -> None:
         subscription = self._add("movie", "631", "未到期电影")
@@ -528,40 +481,6 @@ class SubscriptionAutomationTests(unittest.TestCase):
             self.assertEqual(updated["missing_since"], original_missing)
             self.assertFalse(updated.get("notified_missing"))
             notify.assert_not_called()
-
-    def test_theater45_movie_uses_new_interval(self) -> None:
-        now = datetime.now(timezone.utc)
-        subscription = {"media_type": "movie", "tmdb_id": "1"}
-        automation = self._automation(check={"movie_start": "theater45"})
-        detail = {"release_date": (self.today - timedelta(days=45)).isoformat()}
-        self.assertEqual(
-            self.service._subscription_interval_minutes(
-                subscription, detail, automation, now
-            ),
-            60,
-        )
-        automation = self._automation(check={"movie_start": "now"})
-        detail = {
-            "release_date": (self.today - timedelta(days=60)).isoformat(),
-            "release_dates": {
-                "results": [
-                    {
-                        "release_dates": [
-                            {
-                                "type": 4,
-                                "release_date": (self.today - timedelta(days=5)).isoformat(),
-                            }
-                        ]
-                    }
-                ]
-            },
-        }
-        self.assertEqual(
-            self.service._subscription_interval_minutes(
-                subscription, detail, automation, now
-            ),
-            60,
-        )
 
     def test_tick_does_nothing_when_disabled(self) -> None:
         with patch("app.service.threading.Thread") as thread:

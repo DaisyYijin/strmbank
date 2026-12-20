@@ -123,8 +123,6 @@ SUBSCRIPTION_NOTIFY_EVENTS = (
     "new_subscription",
     "manual_transfer",
     "long_not_found",
-    "missing_episodes",
-    "completed",
 )
 
 
@@ -2623,11 +2621,7 @@ class AppService:
         return {
             "check": {
                 "enabled": False,
-                "cadence": "standard",
-                "new_interval_minutes": 60,
-                "old_interval_minutes": 720,
-                "after_air_hours": 3,
-                "movie_start": "digital",
+                "cron": "0 * * * *",
             },
             "filters": {
                 "priority": "basic",
@@ -2638,7 +2632,6 @@ class AppService:
                 "exclude_words": "CAM,TS,TC,HDTC,枪版,抢先版",
                 "custom_priority": "",
             },
-            "upgrade": {"default_upgrade": True, "upgrade_days": 30},
             "notify": {
                 "events": ["new_resources", "new_subscription", "manual_transfer", "long_not_found"]
             },
@@ -2649,11 +2642,8 @@ class AppService:
             },
             "limits": {
                 "max_subscriptions": 10,
-                "max_episodes": 50,
                 "max_resources": 50,
                 "resource_delay_seconds": 5,
-                "max_dirs": 30,
-                "preview_files": 8,
             },
         }
 
@@ -2685,13 +2675,11 @@ class AppService:
 
         check = section("check")
         filters = section("filters")
-        upgrade = section("upgrade")
         notify = section("notify")
         transfer = section("transfer")
         limits = section("limits")
         d_check = defaults["check"]
         d_filters = defaults["filters"]
-        d_upgrade = defaults["upgrade"]
         d_notify = defaults["notify"]
         d_transfer = defaults["transfer"]
         d_limits = defaults["limits"]
@@ -2734,52 +2722,34 @@ class AppService:
             if event not in events:
                 events.append(event)
 
+        try:
+            cron_expression = normalize_cron_expression(
+                check.get("cron", d_check["cron"])
+            )
+        except CronError as exc:
+            if strict:
+                raise ServiceError(
+                    str(exc), 400, "invalid_subscription_automation"
+                ) from exc
+            cron_expression = d_check["cron"]
+        check_enabled = _automation_bool(
+            check.get("enabled", d_check["enabled"]),
+            d_check["enabled"],
+            "定时检查开关",
+            strict,
+        )
+        if check_enabled and not cron_expression:
+            if strict:
+                raise ServiceError(
+                    "开启定时检查时需要填写 Cron 表达式",
+                    400,
+                    "invalid_subscription_automation",
+                )
+
         return {
             "check": {
-                "enabled": _automation_bool(
-                    check.get("enabled", d_check["enabled"]),
-                    d_check["enabled"],
-                    "定时检查开关",
-                    strict,
-                ),
-                "cadence": _automation_choice(
-                    check.get("cadence", d_check["cadence"]),
-                    d_check["cadence"],
-                    ("active", "standard", "saver", "custom"),
-                    "检查节奏",
-                    strict,
-                ),
-                "new_interval_minutes": _automation_int(
-                    check.get("new_interval_minutes", d_check["new_interval_minutes"]),
-                    d_check["new_interval_minutes"],
-                    5,
-                    10080,
-                    "新集检查间隔",
-                    strict,
-                ),
-                "old_interval_minutes": _automation_int(
-                    check.get("old_interval_minutes", d_check["old_interval_minutes"]),
-                    d_check["old_interval_minutes"],
-                    5,
-                    10080,
-                    "老集检查间隔",
-                    strict,
-                ),
-                "after_air_hours": _automation_int(
-                    check.get("after_air_hours", d_check["after_air_hours"]),
-                    d_check["after_air_hours"],
-                    0,
-                    72,
-                    "播出后开始找",
-                    strict,
-                ),
-                "movie_start": _automation_choice(
-                    check.get("movie_start", d_check["movie_start"]),
-                    d_check["movie_start"],
-                    ("digital", "theater45", "now"),
-                    "电影开始找",
-                    strict,
-                ),
+                "enabled": check_enabled,
+                "cron": cron_expression,
             },
             "filters": {
                 "priority": _automation_choice(
@@ -2820,22 +2790,6 @@ class AppService:
                     strict,
                 ),
             },
-            "upgrade": {
-                "default_upgrade": _automation_bool(
-                    upgrade.get("default_upgrade", d_upgrade["default_upgrade"]),
-                    d_upgrade["default_upgrade"],
-                    "新订阅默认洗版",
-                    strict,
-                ),
-                "upgrade_days": _automation_int(
-                    upgrade.get("upgrade_days", d_upgrade["upgrade_days"]),
-                    d_upgrade["upgrade_days"],
-                    0,
-                    365,
-                    "补齐后再洗天数",
-                    strict,
-                ),
-            },
             "notify": {"events": events},
             "transfer": {
                 "auto_transfer": _automation_bool(
@@ -2868,14 +2822,6 @@ class AppService:
                     "一轮最多检查订阅数",
                     strict,
                 ),
-                "max_episodes": _automation_int(
-                    limits.get("max_episodes", d_limits["max_episodes"]),
-                    d_limits["max_episodes"],
-                    0,
-                    1000,
-                    "一轮最多检查集数",
-                    strict,
-                ),
                 "max_resources": _automation_int(
                     limits.get("max_resources", d_limits["max_resources"]),
                     d_limits["max_resources"],
@@ -2890,22 +2836,6 @@ class AppService:
                     0,
                     60,
                     "资源之间歇",
-                    strict,
-                ),
-                "max_dirs": _automation_int(
-                    limits.get("max_dirs", d_limits["max_dirs"]),
-                    d_limits["max_dirs"],
-                    0,
-                    200,
-                    "列分享最多目录数",
-                    strict,
-                ),
-                "preview_files": _automation_int(
-                    limits.get("preview_files", d_limits["preview_files"]),
-                    d_limits["preview_files"],
-                    0,
-                    50,
-                    "先看分享文件数",
                     strict,
                 ),
             },
