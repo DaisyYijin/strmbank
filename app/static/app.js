@@ -1446,7 +1446,6 @@
                     <span class="switch" aria-hidden="true"></span>
                   </label>
                 </div>
-                ${selected.description ? `<p class="subscription-provider-description">${esc(selected.description)}</p>` : ""}
                 <div class="subscription-provider-fields">${fieldsHtml}</div>
               </section>` : `<div class="subscription-source-empty">暂无可配置的资源来源</div>`}
               ${(() => {
