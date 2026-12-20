@@ -2118,7 +2118,10 @@ class OrganizerServiceTests(unittest.TestCase):
         self.assertEqual(account["capacity"]["used_percent"], 25.0)
         self.assertEqual(
             [call.args[1] for call in request.call_args_list],
-            ["/v2/user/get", "/adrive/v1.0/user/getSpaceInfo"],
+            [
+                "/adrive/v1.0/user/getDriveInfo",
+                "/adrive/v1.0/user/getSpaceInfo",
+            ],
         )
 
     def test_aliyun_account_handles_expired_credentials(self) -> None:
@@ -2146,9 +2149,18 @@ class OrganizerServiceTests(unittest.TestCase):
             patch.object(
                 self.service,
                 "_aliyun_api_json",
-                side_effect=ServiceError(
-                    "读取阿里云盘资料失败：HTTP 500", 502, "aliyun_account_failed"
-                ),
+                side_effect=[
+                    ServiceError(
+                        "读取阿里云盘账号资料失败：HTTP 500",
+                        502,
+                        "aliyun_account_failed",
+                    ),
+                    ServiceError(
+                        "读取阿里云盘账号资料失败：HTTP 500",
+                        502,
+                        "aliyun_account_failed",
+                    ),
+                ],
             ),
         ):
             result = self.service.get_aliyun_account()

@@ -5684,6 +5684,25 @@ class AppService:
                     payload = json.loads(
                         response.read().decode("utf-8", errors="replace")
                     )
+            except urllib.error.HTTPError as exc:
+                detail = ""
+                try:
+                    error_payload = json.loads(
+                        exc.read().decode("utf-8", errors="replace")
+                    )
+                    detail = str(
+                        error_payload.get("message")
+                        or error_payload.get("code")
+                        or error_payload.get("error")
+                        or ""
+                    ).strip()
+                except Exception:  # noqa: BLE001
+                    detail = ""
+                last_error = (
+                    f"{base}{path}：HTTP {exc.code}"
+                    + (f"：{detail}" if detail else "")
+                )
+                continue
             except Exception as exc:  # noqa: BLE001
                 last_error = str(exc)
                 continue
@@ -5758,21 +5777,24 @@ class AppService:
         try:
             profile = self._aliyun_api_json(
                 access_token,
-                "/v2/user/get",
-                required=("user_id", "nick_name", "user_name"),
+                "/adrive/v1.0/user/getDriveInfo",
+                required=("user_id",),
             )
-        except ServiceError as exc:
-            message = str(exc.message or exc)
-            self.add_log(
-                f"读取阿里云盘账号资料失败：{message}",
-                "error",
-                "aliyun",
-            )
-            return {
-                "logged_in": False,
-                "account": None,
-                "message": message,
-            }
+        except ServiceError:
+            try:
+                profile = self._aliyun_api_json(
+                    access_token,
+                    "/v2/user/get",
+                    required=("user_id", "nick_name", "user_name"),
+                )
+            except ServiceError as exc:
+                message = str(exc.message or exc)
+                self.add_log(message, "error", "aliyun")
+                return {
+                    "logged_in": False,
+                    "account": None,
+                    "message": message,
+                }
         message = ""
         capacity_payload: dict | None = None
         try:
