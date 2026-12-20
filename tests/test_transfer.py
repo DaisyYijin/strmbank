@@ -586,11 +586,19 @@ class TransferServiceTests(unittest.TestCase):
         after = self.service.get_source_checkins()
         self.assertTrue(after["re0"]["done_today"])
         self.assertEqual(after["re0"]["last_result"], "签到成功，获得 5 积分")
-        with patch("app.service.re0_browser_checkin") as duplicate_run:
+        with patch(
+            "app.service.re0_browser_checkin",
+            return_value={"ok": True, "message": "今日已签到，当前积分 2210"},
+        ) as duplicate_run:
             duplicate = self.service.run_source_checkin({"source": "re0"})
         self.assertTrue(duplicate["ok"])
         self.assertIn("今日已签到", duplicate["message"])
-        duplicate_run.assert_not_called()
+        self.assertIn("当前积分 2210", duplicate["message"])
+        duplicate_run.assert_called_once()
+        self.assertEqual(
+            self.service.get_source_checkins()["re0"]["last_result"],
+            "今日已签到，当前积分 2210",
+        )
         with patch(
             "app.service.dian_browser_checkin",
             return_value={"ok": True, "message": "签到成功，获得 10 积分"},
@@ -742,8 +750,6 @@ class TransferServiceTests(unittest.TestCase):
         ):
             checkin = self.service.run_source_checkin({"source": "re0"})
         self.assertTrue(checkin["ok"])
-        skip = self.service.run_source_checkin({"source": "re0"})
-        self.assertTrue(skip["ok"])
         messages = [log["message"] for log in self.service.get_logs(50)["logs"]]
         self.assertTrue(any("正在登录资源来源：RE0" in message for message in messages))
         self.assertTrue(any("RE0 登录成功" in message for message in messages))
@@ -752,7 +758,6 @@ class TransferServiceTests(unittest.TestCase):
             any("RE0签到" in message and "签到成功" in message for message in messages)
         )
         self.assertEqual(sum("RE0签到" in message for message in messages), 1)
-        self.assertTrue(any("今日已签到，跳过" in message for message in messages))
 
     def test_guanying_saved_session_marks_provider_logged_in(self) -> None:
         self.service.update_subscription_settings(

@@ -3591,11 +3591,7 @@ class AppService:
         source = str(payload.get("source") or "").strip()
         if source not in {"re0", "dian"}:
             raise ServiceError("未知的签到来源", 400, "invalid_checkin_source")
-        config = self._load_checkin_config(source)
         label = "RE0" if source == "re0" else "癫影"
-        if config.get("last_done") == datetime.now().strftime("%Y-%m-%d"):
-            self.add_log(f"{label} 今日已签到，跳过", "info", "checkin")
-            return {"ok": True, "message": "今日已签到"}
         lock = self._checkin_locks[source]
         if not lock.acquire(blocking=False):
             self.add_log(f"{label} 签到正在进行中，跳过本次请求", "warning", "checkin")
