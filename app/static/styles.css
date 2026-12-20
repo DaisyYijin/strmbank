@@ -4962,36 +4962,25 @@ html[data-theme="light"] .toast {
   border-style: dashed !important;
 }
 
-.cron-next-inline {
+.cron-next-lines {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 14px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
   margin-top: 8px;
   color: var(--text-soft);
   font-size: 11.8px;
   line-height: 1.5;
 }
 
-.cron-next-inline-item {
+.cron-next-lines-item {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
-.cron-next-inline-empty {
+.cron-next-lines-empty {
   color: var(--subtle);
   font-size: 11.5px;
-}
-
-.subscription-checkin-cron-preview {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 0 2px;
-}
-
-.subscription-checkin-cron-preview .cron-next-inline {
-  margin-top: 0;
 }
 
 .cron-builder-grid {

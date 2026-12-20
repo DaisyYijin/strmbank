@@ -1478,10 +1478,10 @@
                     <span class="subscription-checkin-time-copy"><strong>Cron 表达式</strong><small>5 段：分 时 日 月 周</small></span>
                     <input id="source-checkin-cron" class="subscription-checkin-cron-input" data-source="${sourceKey}" type="text" value="${esc(cronValue)}" placeholder="0 8 * * *" spellcheck="false" autocomplete="off" aria-label="签到 Cron 表达式">
                   </div>
-                  <div class="subscription-checkin-cron-preview">
+                  <div class="cron-preview">
                     <div class="cron-preview-head">${icon("clock", 15)}<span>未来 5 次运行时间</span><small>浏览器本地时区</small></div>
                     <div class="form-error" id="source-checkin-cron-error" role="alert" hidden></div>
-                    <div class="cron-next-inline" id="source-checkin-cron-next-list">${cronNextRunsInlineHtml(checkin.cron_next_runs || [])}</div>
+                    <div class="cron-next-lines" id="source-checkin-cron-next-list">${cronNextRunsLinesHtml(checkin.cron_next_runs || [])}</div>
                   </div>
                   ${sourceKey === "re0" ? `<div class="subscription-checkin-mode-row">
                     <span class="subscription-checkin-mode-label">签到方式</span>
@@ -2752,15 +2752,15 @@ const yamlAnalysisTimers = {};
       .join("");
   }
 
-  function cronNextRunsInlineHtml(runs) {
+  function cronNextRunsLinesHtml(runs) {
     if (!Array.isArray(runs) || !runs.length) {
-      return '<span class="cron-next-inline-empty">填写 Cron 后显示未来 5 次运行时间</span>';
+      return '<span class="cron-next-lines-empty">填写 Cron 后显示未来 5 次运行时间</span>';
     }
     return runs
       .map((run) => {
         const time = formatDateTime(run);
         if (time === "—") return "";
-        return `<span class="cron-next-inline-item">${esc(time)}</span>`;
+        return `<span class="cron-next-lines-item">${esc(time)}</span>`;
       })
       .join("");
   }
@@ -2777,7 +2777,7 @@ const yamlAnalysisTimers = {};
       errorEl.hidden = true;
     }
     if (!expression) {
-      list.innerHTML = cronNextRunsInlineHtml([]);
+      list.innerHTML = cronNextRunsLinesHtml([]);
       return;
     }
     try {
@@ -2818,11 +2818,11 @@ const yamlAnalysisTimers = {};
       );
       const current = document.getElementById("source-checkin-cron");
       if (!current || current.value.trim() !== expression) return;
-      list.innerHTML = cronNextRunsInlineHtml(data.next_runs || []);
+      list.innerHTML = cronNextRunsLinesHtml(data.next_runs || []);
     } catch (error) {
       const current = document.getElementById("source-checkin-cron");
       if (!current || current.value.trim() !== expression) return;
-      list.innerHTML = cronNextRunsInlineHtml([]);
+      list.innerHTML = cronNextRunsLinesHtml([]);
       if (errorEl) {
         errorEl.textContent = error.message || "Cron 表达式格式有误";
         errorEl.hidden = false;
