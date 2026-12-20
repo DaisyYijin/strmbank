@@ -684,6 +684,8 @@ class WebHandler(BaseHTTPRequestHandler):
                     "POST": WebHandler._api_aliyun_config_update,
                 }
             )
+        if path == "/api/aliyun/account":
+            return allow({"GET": WebHandler._api_aliyun_account})
         if path == "/api/aliyun/qrcode":
             return allow({"POST": WebHandler._api_aliyun_qrcode_create})
         if re.fullmatch(r"/api/aliyun/qrcode/[a-f0-9]{32}", path):
@@ -1174,6 +1176,11 @@ class WebHandler(BaseHTTPRequestHandler):
         self, service, session, token, method, path, query
     ) -> None:
         self._send_json(200, service.get_aliyun_config())
+
+    def _api_aliyun_account(
+        self, service, session, token, method, path, query
+    ) -> None:
+        self._send_json(200, service.get_aliyun_account())
 
     def _api_aliyun_config_update(
         self, service, session, token, method, path, query

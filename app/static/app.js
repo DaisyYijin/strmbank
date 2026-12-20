@@ -141,6 +141,7 @@
     sourceHealth: null,
     loginDirtyProviders: new Set(),
     aliyunQr: null,
+    aliyunAccount: null,
     aliyunQrTimer: null,
     aliyunQrPolling: false,
     modal: null,
@@ -5483,38 +5484,92 @@ adult:
     return `${profile}${capacityCard}`;
   }
 
+  function aliyunAccountBodyHtml(accountData) {
+    const account = accountData?.account || {};
+    const name = account.nick_name || account.user_name || "阿里云盘用户";
+    const initial = Array.from(name)[0] || "阿";
+    const avatar = account.avatar
+      ? `<img src="${esc(account.avatar)}" alt="" referrerpolicy="no-referrer">`
+      : `<span>${esc(initial)}</span>`;
+    const capacity = account.capacity;
+    const capacityHtml = capacity && Number(capacity.total) > 0
+      ? (() => {
+          const percent = Math.max(0, Math.min(100, Number(capacity.used_percent) || 0));
+          return `<div class="aliyun-profile-capacity">
+            <div class="aliyun-profile-capacity-head">
+              <strong>${esc(capacity.used_text || "0 B")}</strong>
+              <span>已用 / 共 ${esc(capacity.total_text || "0 B")}</span>
+            </div>
+            <progress class="p115-progress" max="100" value="${percent}" aria-label="阿里云盘空间使用率">${percent}%</progress>
+            <div class="aliyun-profile-capacity-stats">
+              <span>已用 ${esc(capacity.used_text || "0 B")}</span>
+              <span>剩余 ${esc(capacity.remaining_text || "0 B")}</span>
+            </div>
+          </div>`;
+        })()
+      : `<p class="aliyun-profile-hint">容量信息暂不可用</p>`;
+    const warning = accountData?.message
+      ? `<p class="form-error aliyun-qr-error">${esc(accountData.message)}</p>`
+      : "";
+    return `<div class="aliyun-profile">
+      <div class="aliyun-profile-main">
+        <div class="aliyun-profile-avatar">${avatar}</div>
+        <div class="aliyun-profile-copy">
+          <span class="eyebrow">ALIYUN DRIVE</span>
+          <strong>${esc(name)}</strong>
+          <small>UID ${esc(account.user_id || "—")}</small>
+        </div>
+      </div>
+      ${capacityHtml}
+      ${warning}
+      <div class="aliyun-qr-actions">
+        <button class="btn btn-secondary btn-sm" type="button" data-action="refresh-aliyun-account">${icon("refresh", 15)}刷新资料</button>
+        <button class="btn btn-secondary btn-sm" type="button" data-action="start-aliyun-qr">${icon("qrCode", 15)}重新扫码</button>
+      </div>
+    </div>`;
+  }
+
   function aliyunConfigViewHtml() {
     const data = state.aliyun;
     if (!data) return loadingPanelHtml("正在读取阿里云盘配置…");
     const config = data.config || {};
     const qr = state.aliyunQr;
+    const accountData = state.aliyunAccount;
+    const account = accountData?.logged_in ? accountData.account : null;
     const qrActive = qr && ["waiting", "scanned"].includes(qr.status);
+    const showProfile = Boolean(account && !qr);
     const qrImage = qr
       ? qr.qr_image ||
         (qr.qr_link
           ? `<img src="https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(qr.qr_link)}" alt="阿里云盘登录二维码">`
           : "")
       : "";
-    const qrBody = qrActive
-      ? `<div class="p115-qr-image aliyun-qr-image">${qrImage}</div>
+    const errorMessage = qr?.message || accountData?.message || "";
+    let qrBody = "";
+    if (qrActive) {
+      qrBody = `<div class="p115-qr-image aliyun-qr-image">${qrImage}</div>
         <p class="aliyun-qr-status">${esc(qr.message || "请使用阿里云盘 App 扫码登录")}</p>
         <div class="aliyun-qr-actions">
           <button class="btn btn-secondary btn-sm" type="button" data-action="start-aliyun-qr">重新生成二维码</button>
           <button class="btn btn-ghost btn-sm" type="button" data-action="cancel-aliyun-qr">取消</button>
-        </div>`
-      : `<div class="aliyun-qr-placeholder">${icon("qrCode", 56)}</div>
-        ${qr && qr.message ? `<p class="form-error aliyun-qr-error">${esc(qr.message)}</p>` : ""}
+        </div>`;
+    } else if (showProfile) {
+      qrBody = aliyunAccountBodyHtml(accountData);
+    } else {
+      qrBody = `<div class="aliyun-qr-placeholder">${icon("qrCode", 56)}</div>
+        ${errorMessage ? `<p class="form-error aliyun-qr-error">${esc(errorMessage)}</p>` : ""}
         <p class="aliyun-qr-status">${config.refresh_token_set ? "已保存阿里云盘登录凭据，可重新扫码更换账号。" : "使用阿里云盘 App 扫描二维码登录，登录成功后自动保存 Refresh Token。"}</p>
         <div class="aliyun-qr-actions">
-          <button class="btn btn-primary" type="button" data-action="start-aliyun-qr">${icon("qrCode", 16)}生成登录二维码</button>
+          <button class="btn btn-primary" type="button" data-action="start-aliyun-qr">${icon("qrCode", 16)}${config.refresh_token_set ? "重新扫码" : "生成登录二维码"}</button>
         </div>`;
+    }
     return `<div class="aliyun-account-layout">
       <div class="aliyun-grid">
       <section class="panel settings-card aliyun-qr-card">
         <div class="card-title-row">
           <div class="card-title">
             <span class="card-title-icon">${icon("qrCode", 19)}</span>
-            <div><h2>阿里云盘扫码登录</h2><p>扫码确认后自动获取并保存 Refresh Token</p></div>
+            <div><h2>${showProfile ? "阿里云盘账号" : "阿里云盘扫码登录"}</h2><p>${showProfile ? "当前登录账号与空间使用情况" : "扫码确认后自动获取并保存 Refresh Token"}</p></div>
           </div>
           <span class="badge ${config.refresh_token_set ? "badge-success" : "badge-muted"}">${config.refresh_token_set ? "已配置" : "未配置"}</span>
         </div>
@@ -5805,6 +5860,19 @@ adult:
     state.aliyunQrTimer = window.setTimeout(pollAliyunQr, delay);
   }
 
+  async function refreshAliyunAccount() {
+    try {
+      state.aliyunAccount = await api("/api/aliyun/account");
+    } catch (error) {
+      state.aliyunAccount = {
+        logged_in: false,
+        account: null,
+        message: error.message || "读取阿里云盘账号资料失败",
+      };
+    }
+    return state.aliyunAccount;
+  }
+
   async function pollAliyunQr() {
     state.aliyunQrTimer = null;
     const qr = state.aliyunQr;
@@ -5825,6 +5893,7 @@ adult:
         stopAliyunPolling();
         state.aliyunQr = null;
         state.aliyun = result.config || state.aliyun;
+        await refreshAliyunAccount();
         showToast(result.message || "阿里云盘登录成功", "success");
         render();
         return;
@@ -5941,6 +6010,11 @@ adult:
         },
       });
       state.aliyun = data;
+      if (data?.config?.refresh_token_set) {
+        await refreshAliyunAccount();
+      } else {
+        state.aliyunAccount = null;
+      }
       showToast("阿里云盘转存配置已保存", "success");
       render();
     } catch (error) {
@@ -5977,6 +6051,11 @@ adult:
       state.p115 = data.account;
       state.aliyun = aliyunData;
       state.p115Checkin = checkinData;
+      if (aliyunData?.config?.refresh_token_set) {
+        await refreshAliyunAccount();
+      } else {
+        state.aliyunAccount = null;
+      }
       state.p115LoggedIn = Boolean(data.account?.logged_in);
       if (state.p115LoggedIn) {
         stopP115Polling();
@@ -7416,6 +7495,19 @@ adult:
         break;
       case "start-aliyun-qr":
         await startAliyunQr(actionEl);
+        break;
+      case "refresh-aliyun-account":
+        if (actionEl) setButtonBusy(actionEl, true, "刷新中…");
+        await refreshAliyunAccount();
+        render();
+        if (state.aliyunAccount?.message) {
+          showToast(
+            state.aliyunAccount.message,
+            state.aliyunAccount.logged_in ? "warning" : "error"
+          );
+        } else if (state.aliyunAccount?.logged_in) {
+          showToast("阿里云盘账号资料已刷新", "success");
+        }
         break;
       case "cancel-aliyun-qr":
         stopAliyunPolling();

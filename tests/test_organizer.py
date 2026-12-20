@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from app import organizer
 from app.config import load_config
-from app.service import AppService
+from app.service import AppService, ServiceError
 
 
 def apply_legacy_movie_rename(config: dict) -> None:
@@ -2072,6 +2072,111 @@ class OrganizerServiceTests(unittest.TestCase):
             )
         self.assertEqual(result["refresh_token"], "r")
         self.assertIn("code=test-sid", opener.url)
+
+    def test_aliyun_account_requires_login(self) -> None:
+        result = self.service.get_aliyun_account()
+        self.assertFalse(result["logged_in"])
+        self.assertIsNone(result["account"])
+
+    def test_aliyun_account_returns_profile_and_capacity(self) -> None:
+        self.service.update_aliyun_config({"refresh_token": "refresh-token"})
+        profile = {
+            "user_id": "user-1",
+            "nick_name": "测试账号",
+            "user_name": "fallback-name",
+            "avatar": "https://example.com/avatar.png",
+        }
+        capacity = {
+            "drive_used_size": 100,
+            "drive_total_size": 400,
+        }
+        with (
+            patch.object(
+                self.service,
+                "_aliyun_access_context",
+                return_value=("access-token", "drive-id"),
+            ),
+            patch.object(
+                self.service,
+                "_aliyun_api_json",
+                side_effect=[profile, capacity],
+            ) as request,
+        ):
+            result = self.service.get_aliyun_account()
+        self.assertTrue(result["logged_in"])
+        account = result["account"]
+        self.assertEqual(account["nick_name"], "测试账号")
+        self.assertEqual(account["user_id"], "user-1")
+        self.assertEqual(account["avatar"], "https://example.com/avatar.png")
+        self.assertEqual(account["capacity"]["total"], 400)
+        self.assertEqual(account["capacity"]["used"], 100)
+        self.assertEqual(account["capacity"]["remaining"], 300)
+        self.assertEqual(account["capacity"]["used_percent"], 25.0)
+        self.assertEqual(
+            [call.args[1] for call in request.call_args_list],
+            ["/v2/user/get", "/adrive/v1/user/driveCapacityDetails"],
+        )
+
+    def test_aliyun_account_handles_expired_credentials(self) -> None:
+        self.service.update_aliyun_config({"refresh_token": "refresh-token"})
+        with patch.object(
+            self.service,
+            "_aliyun_access_context",
+            side_effect=ServiceError(
+                "读取阿里云盘登录状态失败：expired", 502, "aliyun_token_failed"
+            ),
+        ):
+            result = self.service.get_aliyun_account()
+        self.assertFalse(result["logged_in"])
+        self.assertIsNone(result["account"])
+        self.assertIn("expired", result["message"])
+
+    def test_aliyun_account_handles_profile_failure(self) -> None:
+        self.service.update_aliyun_config({"refresh_token": "refresh-token"})
+        with (
+            patch.object(
+                self.service,
+                "_aliyun_access_context",
+                return_value=("access-token", "drive-id"),
+            ),
+            patch.object(
+                self.service,
+                "_aliyun_api_json",
+                side_effect=ServiceError(
+                    "读取阿里云盘资料失败：HTTP 500", 502, "aliyun_account_failed"
+                ),
+            ),
+        ):
+            result = self.service.get_aliyun_account()
+        self.assertFalse(result["logged_in"])
+        self.assertIsNone(result["account"])
+        self.assertIn("HTTP 500", result["message"])
+
+    def test_aliyun_account_handles_capacity_failure(self) -> None:
+        self.service.update_aliyun_config({"refresh_token": "refresh-token"})
+        profile = {"nick_name": "测试账号", "user_id": "user-1"}
+        with (
+            patch.object(
+                self.service,
+                "_aliyun_access_context",
+                return_value=("access-token", "drive-id"),
+            ),
+            patch.object(
+                self.service,
+                "_aliyun_api_json",
+                side_effect=[
+                    profile,
+                    ServiceError(
+                        "读取阿里云盘容量失败：HTTP 500", 502, "aliyun_account_failed"
+                    ),
+                ],
+            ),
+        ):
+            result = self.service.get_aliyun_account()
+        self.assertTrue(result["logged_in"])
+        self.assertEqual(result["account"]["nick_name"], "测试账号")
+        self.assertIsNone(result["account"]["capacity"])
+        self.assertIn("容量", result["message"])
 
 
 class FakeP115OrganizerBackend:

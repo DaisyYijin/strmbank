@@ -5650,6 +5650,43 @@ class AppService:
             "auto_transfer": False,
         }
 
+    @staticmethod
+    def _aliyun_api_json(
+        access_token: str, path: str, label: str = "账号资料"
+    ) -> dict:
+        body = json.dumps({}).encode("utf-8")
+        headers = {
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {access_token}",
+            "Referer": "https://www.aliyundrive.com/",
+            "User-Agent": "Mozilla/5.0 Strmbank",
+        }
+        last_error = ""
+        for base in ("https://api.aliyundrive.com", "https://api.alipan.com"):
+            try:
+                request = urllib.request.Request(
+                    f"{base}{path}",
+                    data=body,
+                    headers=headers,
+                    method="POST",
+                )
+                with urllib.request.urlopen(request, timeout=15) as response:
+                    payload = json.loads(
+                        response.read().decode("utf-8", errors="replace")
+                    )
+            except Exception as exc:  # noqa: BLE001
+                last_error = str(exc)
+                continue
+            if isinstance(payload, dict):
+                return payload
+            last_error = "阿里云盘接口响应格式有误"
+        raise ServiceError(
+            f"读取阿里云盘{label}失败：{last_error or '网络请求失败'}",
+            502,
+            "aliyun_account_failed",
+        )
+
     def get_aliyun_config(self) -> dict:
         with self.db() as conn:
             raw = _meta(conn).get("aliyun_transfer_config", "")
@@ -5680,6 +5717,76 @@ class AppService:
                 and config.get("default_folder")
                 and config.get("target_path")
             ),
+        }
+
+    def get_aliyun_account(self) -> dict:
+        config = self.get_aliyun_config()["config"]
+        if not config.get("refresh_token_set"):
+            return {"logged_in": False, "account": None, "message": ""}
+        try:
+            access_token, _drive_id = self._aliyun_access_context()
+        except ServiceError as exc:
+            return {
+                "logged_in": False,
+                "account": None,
+                "message": str(exc.message or exc),
+            }
+        try:
+            profile = self._aliyun_api_json(access_token, "/v2/user/get")
+        except ServiceError as exc:
+            return {
+                "logged_in": False,
+                "account": None,
+                "message": str(exc.message or exc),
+            }
+        message = ""
+        capacity_payload: dict | None = None
+        try:
+            capacity_payload = self._aliyun_api_json(
+                access_token,
+                "/adrive/v1/user/driveCapacityDetails",
+                label="容量",
+            )
+        except ServiceError as exc:
+            message = str(exc.message or exc)
+
+        def size(value: object) -> int:
+            try:
+                return max(0, int(value or 0))
+            except (TypeError, ValueError):
+                return 0
+
+        user_id = str(profile.get("user_id") or "")
+        nick_name = str(
+            profile.get("nick_name") or profile.get("user_name") or "阿里云盘用户"
+        )
+        user_name = str(profile.get("user_name") or nick_name)
+        avatar = str(profile.get("avatar") or "")
+        capacity: dict | None = None
+        if isinstance(capacity_payload, dict):
+            total = size(capacity_payload.get("drive_total_size"))
+            used = size(capacity_payload.get("drive_used_size"))
+            remaining = max(0, total - used)
+            percent = round(used * 100 / total, 1) if total else 0.0
+            capacity = {
+                "total": total,
+                "used": used,
+                "remaining": remaining,
+                "used_percent": min(100.0, percent),
+                "total_text": p115_auth.format_bytes(total),
+                "used_text": p115_auth.format_bytes(used),
+                "remaining_text": p115_auth.format_bytes(remaining),
+            }
+        return {
+            "logged_in": True,
+            "account": {
+                "user_id": user_id,
+                "nick_name": nick_name,
+                "user_name": user_name,
+                "avatar": avatar,
+                "capacity": capacity,
+            },
+            "message": message,
         }
 
     def update_aliyun_config(self, payload: object) -> dict:
