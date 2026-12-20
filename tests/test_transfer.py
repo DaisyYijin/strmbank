@@ -544,6 +544,7 @@ class TransferServiceTests(unittest.TestCase):
                 "https://xn--"
             )
         )
+
         requested_urls = [call.args[0].full_url for call in urlopen.call_args_list]
         self.assertIn("https://t.me/s/demo_channel", requested_urls)
         browser_guanying.assert_called_once()
@@ -561,6 +562,40 @@ class TransferServiceTests(unittest.TestCase):
             )
         self.assertTrue(verified["ok"])
         self.assertEqual(browser_login.call_args.args[0], "https://re0.example.com")
+
+    def test_tg_provider_test_uses_project_proxy(self) -> None:
+        class FakeResponse:
+            status = 200
+            headers = {}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self, *args):
+                return b""
+
+        class FakeOpener:
+            def __init__(self):
+                self.calls = []
+
+            def open(self, request, timeout=0):
+                self.calls.append((request, timeout))
+                return FakeResponse()
+
+        opener = FakeOpener()
+        self.service.update_settings({"project_proxy": "http://127.0.0.1:7890"})
+        with patch(
+            "app.service.urllib.request.build_opener", return_value=opener
+        ) as build:
+            result = self.service.test_subscription_provider(
+                {"name": "TG 频道", "fields": {"channels": "@demo"}}
+            )
+        self.assertTrue(result["ok"])
+        build.assert_called_once()
+        self.assertEqual(len(opener.calls), 1)
 
     def test_mukaku_login_uses_password_and_popup_captcha(self) -> None:
         self.service.update_subscription_settings(

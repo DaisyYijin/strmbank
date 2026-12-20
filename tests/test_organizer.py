@@ -1730,7 +1730,7 @@ class OrganizerServiceTests(unittest.TestCase):
             }
         )
 
-        def fake_search(name, provider, query, browser_ready=False):
+        def fake_search(name, provider, query, browser_ready=False, **kwargs):
             if name == "盘搜":
                 return {
                     "status": "ok",
@@ -1787,6 +1787,26 @@ class OrganizerServiceTests(unittest.TestCase):
         self.assertEqual(detail["total"], 1)
         sources = {item["name"]: item for item in detail["sources"]}
         self.assertEqual(sources["盘搜"]["status"], "ok")
+
+    def test_subscription_detail_passes_project_proxy_to_tg(self) -> None:
+        self.service.update_settings({"project_proxy": "http://127.0.0.1:7890"})
+        self.service.update_subscription_settings(
+            {"providers": {"TG 频道": {"enabled": True, "channels": "@demo"}}}
+        )
+        with patch(
+            "app.service.search_source",
+            return_value={"status": "empty", "message": "没有资源", "items": []},
+        ) as search:
+            self.service.get_subscription_detail(
+                {
+                    "id": "movie-1",
+                    "title": "测试电影",
+                    "media_type": "movie",
+                    "tmdb_id": "1",
+                }
+            )
+        search.assert_called_once()
+        self.assertEqual(search.call_args.kwargs.get("proxy"), "http://127.0.0.1:7890")
 
     def test_scraper_config_persists_and_auto_starts_after_sync(self) -> None:
         initial = self.service.get_scraper()

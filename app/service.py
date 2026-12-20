@@ -2295,10 +2295,10 @@ class AppService:
                 ],
             },
             "TG 频道": {
-                "description": "抓取 Telegram 频道公开网页预览（t.me/s/频道）中的资源链接，无需 Telegram API。",
+                "description": "抓取 Telegram 频道公开网页预览（t.me/s/频道）中的资源链接，无需 Telegram API；请求会走核心设置里的项目代理。",
                 "browser_mode": False,
                 "fields": [
-                    {"key": "channels", "label": "频道列表", "type": "textarea", "default": "", "placeholder": "每行一个频道，例如 @channelname 或 channelname", "help": "每行填写一个公开频道；可以带 @，也可以直接填写频道名。"},
+                    {"key": "channels", "label": "频道列表", "type": "textarea", "default": "", "placeholder": "每行一个频道，例如 @channelname 或 channelname", "help": "每行填写一个公开频道；可以带 @，也可以直接填写频道名。网络无法直连 Telegram 时，请先在核心设置配置项目代理。"},
                 ],
             },
         }
@@ -3521,6 +3521,13 @@ class AppService:
             except (TypeError, ValueError):
                 pass
 
+        proxy = ""
+        if name == "TG 频道":
+            try:
+                proxy = str(self.get_settings().get("project_proxy") or "").strip()
+            except Exception:  # noqa: BLE001
+                proxy = ""
+
         if name == "观影":
             base = self._subscription_test_url(str(current.get("base_url") or ""))
             if not base:
@@ -3698,7 +3705,12 @@ class AppService:
                 },
                 method="GET",
             )
-            with urllib.request.urlopen(request, timeout=8) as response:
+            open_fn = urllib.request.urlopen
+            if name == "TG 频道" and proxy:
+                open_fn = urllib.request.build_opener(
+                    urllib.request.ProxyHandler({"http": proxy, "https": proxy})
+                ).open
+            with open_fn(request, timeout=8) as response:
                 status = int(getattr(response, "status", 200) or 200)
                 response.read(4096)
         except urllib.error.HTTPError as exc:
@@ -3709,7 +3721,12 @@ class AppService:
                 "message": f"{label}站点已响应（HTTP {exc.code}），可继续配置登录信息",
             }
         except Exception as exc:  # noqa: BLE001
-            return {"ok": False, "message": f"{label}连接失败：{exc}"}
+            hint = (
+                "；如当前网络无法直连 Telegram，请先在核心设置配置项目代理"
+                if name == "TG 频道" and not proxy
+                else ""
+            )
+            return {"ok": False, "message": f"{label}连接失败：{exc}{hint}"}
         if name in {"RE0", "颠影"}:
             message = f"{label}可访问，浏览器环境已就绪；登录状态将在浏览器模拟时验证"
         elif name == "TG 频道":
@@ -4620,6 +4637,10 @@ class AppService:
             or browser_config.get("executable_path")
             or self.browser_runtime.installed_path()
         )
+        try:
+            project_proxy = str(self.get_settings().get("project_proxy") or "").strip()
+        except Exception:  # noqa: BLE001
+            project_proxy = ""
 
         def lookup(name: str) -> dict:
             provider = config["providers"].get(name) or {}
@@ -4684,7 +4705,13 @@ class AppService:
                         "items": items,
                     }
             else:
-                result = search_source(name, provider, query, browser_ready=browser_ready)
+                result = search_source(
+                    name,
+                    provider,
+                    query,
+                    browser_ready=browser_ready,
+                    proxy=project_proxy,
+                )
             return {
                 "name": name,
                 "enabled": True,

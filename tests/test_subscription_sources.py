@@ -79,6 +79,80 @@ class SubscriptionSourceTests(unittest.TestCase):
         self.assertEqual(calls["count"], 2)
         self.assertEqual(result["status"], "ok")
 
+    def test_get_uses_configured_proxy(self) -> None:
+        class FakeResponse:
+            status = 200
+            headers = {}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return b"ok"
+
+        class FakeOpener:
+            def __init__(self):
+                self.calls = []
+
+            def open(self, request, timeout=0):
+                self.calls.append((request, timeout))
+                return FakeResponse()
+
+        opener = FakeOpener()
+        with patch.object(
+            subscription_sources.urllib.request,
+            "build_opener",
+            return_value=opener,
+        ) as build:
+            status, raw = subscription_sources._get(
+                "https://t.me/s/demo", proxy="http://127.0.0.1:7890"
+            )
+        self.assertEqual(status, 200)
+        self.assertEqual(raw, b"ok")
+        build.assert_called_once()
+        handler = build.call_args.args[0]
+        self.assertIsInstance(handler, subscription_sources.urllib.request.ProxyHandler)
+        self.assertEqual(
+            handler.proxies,
+            {"http": "http://127.0.0.1:7890", "https": "http://127.0.0.1:7890"},
+        )
+        self.assertEqual(len(opener.calls), 1)
+
+    def test_tg_search_passes_proxy_to_http(self) -> None:
+        page = (
+            '<div class="tgme_widget_message_wrap">'
+            '<a href="https://115.com/s/demo">https://115.com/s/demo</a></div>'
+        )
+        seen: dict = {}
+
+        def fake_get(url, **kwargs):
+            seen.update(kwargs)
+            return 200, page.encode()
+
+        with patch.object(subscription_sources, "_get", side_effect=fake_get):
+            result = subscription_sources.search_tg(
+                "demo", "电影", proxy="http://127.0.0.1:7890"
+            )
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(seen.get("proxy"), "http://127.0.0.1:7890")
+
+    def test_tg_source_forwards_proxy(self) -> None:
+        with patch.object(
+            subscription_sources,
+            "search_tg",
+            return_value={"status": "empty", "message": "没有资源", "items": []},
+        ) as search:
+            subscription_sources.search_source(
+                "TG 频道",
+                {"channels": "@demo"},
+                "电影",
+                proxy="http://127.0.0.1:7890",
+            )
+        search.assert_called_once_with("@demo", "电影", proxy="http://127.0.0.1:7890")
+
     def test_browser_only_sources_report_pending_adapter(self) -> None:
         result = subscription_sources.search_source("RE0", {}, "测试")
         self.assertEqual(result["status"], "unavailable")

@@ -23,13 +23,25 @@ MAGNET_RE = re.compile(r"magnet:\?xt=urn:btih:[^\"'<>\s]+", re.I)
 SHARE_RE = re.compile(r"https?://(?:115\.com|115cdn\.com|anxia\.com)/s/[A-Za-z0-9_-]+(?:\?[^\"'<>\s<>]*)?", re.I)
 
 
-def _get(url: str, *, headers: dict | None = None, opener=None, data: bytes | None = None, timeout: int = 15) -> tuple[int, bytes]:
+def _get(
+    url: str,
+    *,
+    headers: dict | None = None,
+    opener=None,
+    data: bytes | None = None,
+    timeout: int = 15,
+    proxy: str = "",
+) -> tuple[int, bytes]:
     # Keep the request header shape minimal. Guanying binds its anti-bot
     # clearance to the exact header shape; adding Accept there breaks it.
     req_headers = {"User-Agent": USER_AGENT, "Accept-Encoding": "gzip"}
     if headers:
         req_headers.update(headers)
     request = urllib.request.Request(url, data=data, headers=req_headers, method="POST" if data is not None else "GET")
+    if opener is None and proxy:
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({"http": proxy, "https": proxy})
+        )
     open_fn = opener.open if opener is not None else urllib.request.urlopen
     try:
         with open_fn(request, timeout=timeout) as response:
@@ -160,7 +172,7 @@ def _tg_cloud_links(text: str) -> list[str]:
     return list(dict.fromkeys(links))
 
 
-def search_tg(channels: str, query: str) -> dict:
+def search_tg(channels: str, query: str, proxy: str = "") -> dict:
     names = [line.strip().lstrip("@") for line in str(channels or "").splitlines() if line.strip()]
     if not names:
         return {"status": "error", "message": "尚未配置 TG 频道", "items": []}
@@ -170,10 +182,10 @@ def search_tg(channels: str, query: str) -> dict:
         try:
             url = f"https://t.me/s/{urllib.parse.quote(channel)}?q={urllib.parse.quote(query)}"
             try:
-                status, raw = _get(url, timeout=15)
+                status, raw = _get(url, timeout=15, proxy=proxy)
             except Exception:  # noqa: BLE001 - transient TLS/connection resets are common
                 time.sleep(0.6)
-                status, raw = _get(url, timeout=15)
+                status, raw = _get(url, timeout=15, proxy=proxy)
             if status != 200:
                 errors.append(f"@{channel} HTTP {status}")
                 continue
@@ -207,7 +219,8 @@ def search_tg(channels: str, query: str) -> dict:
     if deduped:
         return {"status": "ok", "message": f"找到 {len(deduped)} 条 TG 频道资源", "items": deduped[:40]}
     if errors:
-        return {"status": "error", "message": "TG 频道搜索失败：" + "；".join(errors[:2]), "items": []}
+        hint = "" if proxy else "（当前直连 Telegram 网页；如网络阻断，请先在核心设置配置项目代理）"
+        return {"status": "error", "message": "TG 频道搜索失败：" + "；".join(errors[:2]) + hint, "items": []}
     return {"status": "empty", "message": "TG 频道没有找到匹配资源", "items": []}
 
 
@@ -577,11 +590,17 @@ def search_mukaku(base_url: str, token: str, username: str, password: str, query
         return {"status": "error", "message": f"不太灵影视搜索失败：{exc}", "items": []}
 
 
-def search_source(name: str, provider: dict, query: str, browser_ready: bool = False) -> dict:
+def search_source(
+    name: str,
+    provider: dict,
+    query: str,
+    browser_ready: bool = False,
+    proxy: str = "",
+) -> dict:
     if name == "盘搜":
         return search_pansou(str(provider.get("base_url") or ""), query)
     if name == "TG 频道":
-        return search_tg(str(provider.get("channels") or ""), query)
+        return search_tg(str(provider.get("channels") or ""), query, proxy=proxy)
     if name == "观影":
         return _guanying_search(
             str(provider.get("base_url") or "").rstrip("/"),
