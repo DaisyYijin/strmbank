@@ -1388,14 +1388,12 @@
               return `<label class="subscription-provider-check">
                 <input class="subscription-provider-input" data-key="${esc(key)}" type="checkbox" ${field.value ? "checked" : ""}>
                 <span>${esc(field.label || key)}</span>
-                ${field.help ? `<small>${esc(field.help)}</small>` : ""}
               </label>`;
             }
             if (field.type === "textarea") {
               return `<div class="field">
                 <label>${esc(field.label || key)}</label>
                 <textarea class="subscription-provider-input" data-key="${esc(key)}" rows="5" placeholder="${esc(field.placeholder || "")}" spellcheck="false">${esc(String(field.value ?? "") || remembered)}</textarea>
-                ${field.help ? `<span class="help">${esc(field.help)}</span>` : ""}
               </div>`;
             }
             const isSecret = Boolean(field.secret);
@@ -1405,7 +1403,6 @@
             return `<div class="field">
               <label>${esc(field.label || key)}</label>
               <input class="subscription-provider-input" data-key="${esc(key)}" type="${type}" value="${esc(value)}" placeholder="${esc(placeholder)}" autocomplete="off" spellcheck="false">
-              ${field.help ? `<span class="help">${esc(field.help)}</span>` : ""}
             </div>`;
           })
           .join("")
