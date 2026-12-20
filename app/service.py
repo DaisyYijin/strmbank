@@ -6019,7 +6019,7 @@ class AppService:
             "message": "请使用阿里云盘 App 扫码登录",
         }
 
-    def _aliyun_exchange_auth_code(self, session: dict, auth_code: str) -> dict:
+    def _aliyun_exchange_auth_code(self, session: dict, qr_sid: str) -> dict:
         class NoRedirect(urllib.request.HTTPRedirectHandler):
             def redirect_request(self, req, fp, code, msg, headers, newurl):
                 return None
@@ -6034,7 +6034,10 @@ class AppService:
                 "client_key": "",
                 "driver_txt": "alicloud_qr",
                 "grant_type": "authorization_code",
-                "code": auth_code,
+                # OpenList's alicloud_qr callback expects the QR session ID and
+                # resolves the one-time authCode itself.
+                "code": qr_sid,
+                "sid": qr_sid,
             }
         )
         opener = urllib.request.build_opener(
@@ -6140,7 +6143,7 @@ class AppService:
         auth_code = str(status_payload.get("authCode") or "").strip()
         if not auth_code:
             raise ServiceError("阿里云盘登录已确认，但未取得授权码", 502, "aliyun_qr_no_auth_code")
-        token_data = self._aliyun_exchange_auth_code(session, auth_code)
+        token_data = self._aliyun_exchange_auth_code(session, sid)
         refresh_token = str(
             token_data.get("refresh_token") or token_data.get("refreshToken") or ""
         ).strip()

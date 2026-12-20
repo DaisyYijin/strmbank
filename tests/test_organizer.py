@@ -2033,9 +2033,45 @@ class OrganizerServiceTests(unittest.TestCase):
         ):
             polled = self.service.poll_aliyun_qr_login(qr["session_id"])
         exchange.assert_called_once()
-        self.assertEqual(exchange.call_args.args[1], "auth-code")
+        self.assertEqual(exchange.call_args.args[1], "test-sid")
         self.assertEqual(polled["status"], "logged_in")
         self.assertTrue(polled["config"]["config"]["refresh_token_set"])
+
+    def test_aliyun_qr_exchange_uses_qr_sid_as_code(self) -> None:
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return b'{"access_token":"a","refresh_token":"r"}'
+
+            def geturl(self):
+                return "https://api.oplist.org/alicloud/callback"
+
+        class FakeOpener:
+            def __init__(self):
+                self.url = ""
+
+            def open(self, request, timeout=15):
+                self.url = request.full_url
+                return FakeResponse()
+
+        opener = FakeOpener()
+        session = {
+            "data": {"base": "https://api.oplist.org", "sid": "test-sid"},
+            "jar": None,
+        }
+        with patch(
+            "app.service.urllib.request.build_opener", return_value=opener
+        ):
+            result = self.service._aliyun_exchange_auth_code(
+                session, "test-sid"
+            )
+        self.assertEqual(result["refresh_token"], "r")
+        self.assertIn("code=test-sid", opener.url)
 
 
 class FakeP115OrganizerBackend:
