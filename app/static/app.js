@@ -1162,6 +1162,9 @@
       const visibleGroups = activeQuality
         ? groups.filter(([label]) => label === activeQuality)
         : groups;
+      if (selectedQuality && !activeQuality) {
+        modal.qualityFilter = "";
+      }
       const qualityTabs = groups.length > 1
         ? `<div class="subscription-detail-quality-tabs" role="group" aria-label="画质分类">
           <button class="subscription-detail-quality-tab ${activeQuality ? "" : "active"}" type="button" aria-pressed="${!activeQuality}" data-action="select-detail-quality" data-quality="">全部 <span>${items.length}</span></button>
@@ -1273,6 +1276,14 @@
           const loaded = (response.sources || []).find((item) => item.name === source.name);
           Object.assign(source, loaded || { status: "error", message: "来源没有返回结果", items: [] });
           source.enabled = true;
+          if (
+            !state.modal.activeSource &&
+            source.status === "ok" &&
+            Array.isArray(source.items) &&
+            source.items.length
+          ) {
+            state.modal.activeSource = source.name;
+          }
         } catch (error) {
           if (!isCurrent()) return;
           source.status = "error";
@@ -7510,8 +7521,17 @@ adult:
         break;
       case "select-detail-quality":
         if (state.modal?.type === "subscription-detail") {
-          state.modal.qualityFilter = actionEl.dataset.quality || "";
+          const quality = actionEl.dataset.quality || "";
+          state.modal.qualityFilter = quality;
           renderModal();
+          window.requestAnimationFrame(() => {
+            const button = [
+              ...document.querySelectorAll(
+                ".subscription-detail-quality-tab"
+              ),
+            ].find((item) => (item.dataset.quality || "") === quality);
+            if (button) button.focus({ preventScroll: true });
+          });
         }
         break;
       case "transfer-subscription-resource":
