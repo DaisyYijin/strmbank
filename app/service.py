@@ -21,7 +21,7 @@ import urllib.parse
 import urllib.request
 import uuid
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -3604,19 +3604,18 @@ class AppService:
         today = now.strftime("%Y-%m-%d")
         for source in ("re0", "dian"):
             config = self._load_checkin_config(source)
-            if not config.get("enabled") or config.get("last_done") == today:
+            if config.get("last_done") == today:
                 continue
-            if now.strftime("%H:%M") < str(config.get("time") or "08:00"):
-                continue
-            if time.time() - float(self._checkin_last_attempt.get(source) or 0) < 3600:
+            last_attempt = float(self._checkin_last_attempt.get(source) or 0.0)
+            if not self._checkin_due_now(config, now, last_attempt):
                 continue
             if self._checkin_blocked(source):
-                self._checkin_last_attempt[source] = time.time()
+                self._checkin_last_attempt[source] = now.timestamp()
                 continue
             lock = self._checkin_locks[source]
             if not lock.acquire(blocking=False):
                 continue
-            self._checkin_last_attempt[source] = time.time()
+            self._checkin_last_attempt[source] = now.timestamp()
 
             def worker(src: str = source) -> None:
                 try:
@@ -3625,6 +3624,36 @@ class AppService:
                     self._checkin_locks[src].release()
 
             threading.Thread(target=worker, name=f"strmbank-checkin-{source}", daemon=True).start()
+
+    def _checkin_cron_due_today(self, expression: str, now: datetime) -> bool:
+        try:
+            normalized = normalize_cron_expression(expression)
+            if not normalized:
+                return False
+            day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+            runs = cron_next_runs(normalized, day_start - timedelta(minutes=1), 1)
+        except CronError:
+            return False
+        return bool(runs) and runs[0].date() == now.date() and runs[0] <= now
+
+    def _checkin_due_now(self, config: dict, now: datetime, last_attempt: float) -> bool:
+        if not config.get("enabled"):
+            return False
+        expression = str(config.get("cron") or "")
+        if not expression:
+            return False
+        try:
+            if cron_matches(expression, now):
+                if last_attempt > 0 and int(last_attempt // 60) == int(
+                    now.timestamp() // 60
+                ):
+                    return False
+                return True
+            if last_attempt > 0 and now.timestamp() - last_attempt < 3600:
+                return False
+            return self._checkin_cron_due_today(expression, now)
+        except CronError:
+            return False
 
     def get_subscription_detail(self, payload: object) -> dict:
         if not isinstance(payload, dict):

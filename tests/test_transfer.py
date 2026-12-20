@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -619,6 +620,73 @@ class TransferServiceTests(unittest.TestCase):
         with self.assertRaises(ServiceError) as empty:
             self.service.update_source_checkin({"source": "re0", "cron": ""})
         self.assertEqual(empty.exception.code, "invalid_checkin_cron")
+
+    def test_checkin_cron_due_rules(self) -> None:
+        config = {"enabled": True, "cron": "0 8 * * *"}
+        monday = datetime(2026, 1, 5, 8, 0)
+        self.assertFalse(
+            self.service._checkin_due_now(config, monday.replace(hour=7, minute=59), 0.0)
+        )
+        self.assertTrue(self.service._checkin_due_now(config, monday, 0.0))
+        self.assertFalse(
+            self.service._checkin_due_now(config, monday, monday.timestamp())
+        )
+        self.assertFalse(
+            self.service._checkin_due_now(
+                config, monday.replace(hour=8, minute=30), monday.timestamp()
+            )
+        )
+        self.assertTrue(
+            self.service._checkin_due_now(
+                config, monday.replace(hour=9, minute=1), monday.timestamp()
+            )
+        )
+        weekday = {"enabled": True, "cron": "0 8 * * 1"}
+        self.assertFalse(
+            self.service._checkin_due_now(
+                weekday, datetime(2026, 1, 6, 9, 1), monday.timestamp()
+            )
+        )
+        self.assertFalse(
+            self.service._checkin_due_now(
+                {"enabled": False, "cron": "0 8 * * *"}, monday, 0.0
+            )
+        )
+        self.assertFalse(
+            self.service._checkin_due_now(
+                {"enabled": True, "cron": "bad"}, monday, 0.0
+            )
+        )
+
+    def test_scheduled_checkin_uses_cron(self) -> None:
+        self.service.update_source_checkin(
+            {"source": "re0", "enabled": True, "cron": "0 8 * * *"}
+        )
+
+        class FakeDateTime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return cls(2026, 1, 5, 8, 0, 30)
+
+        class FakeThread:
+            def __init__(self, target=None, **kwargs):
+                self.target = target
+
+            def start(self):
+                self.target()
+
+        with patch("app.service.datetime", FakeDateTime), patch.object(
+            self.service, "_checkin_blocked", return_value=""
+        ), patch.object(
+            self.service,
+            "_execute_checkin_locked",
+            return_value={"ok": True, "message": "ok"},
+        ) as run, patch("app.service.threading.Thread", FakeThread):
+            self.service._scheduled_checkins_tick()
+            self.service._scheduled_checkins_tick()
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0], "re0")
+        self.assertTrue(run.call_args.kwargs.get("scheduled"))
 
     def test_subscription_login_and_checkin_write_logs(self) -> None:
         self.service.update_subscription_settings(
