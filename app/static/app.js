@@ -1481,8 +1481,8 @@
                   ${sourceKey === "re0" ? `<div class="subscription-checkin-mode-row">
                     <span class="subscription-checkin-mode-label">签到方式</span>
                     <div class="subscription-checkin-mode-group" role="group" aria-label="RE0 签到方式">
-                      <button type="button" class="subscription-checkin-mode-btn ${checkin.mode !== "gamble" ? "active" : ""}" data-action="set-checkin-mode" data-source="re0" data-mode="normal">正常</button>
-                      <button type="button" class="subscription-checkin-mode-btn ${checkin.mode === "gamble" ? "gamble" : ""} ${checkin.mode === "gamble" ? "active" : ""}" data-action="set-checkin-mode" data-source="re0" data-mode="gamble">赌狗</button>
+                      <button type="button" class="subscription-checkin-mode-btn ${checkin.mode !== "gamble" ? "active" : ""}" data-action="set-checkin-mode" data-source="re0" data-mode="normal">正常签到</button>
+                      <button type="button" class="subscription-checkin-mode-btn ${checkin.mode === "gamble" ? "gamble" : ""} ${checkin.mode === "gamble" ? "active" : ""}" data-action="set-checkin-mode" data-source="re0" data-mode="gamble">赌狗签到</button>
                     </div>
                   </div>
                   ${checkin.mode === "gamble" ? `<p class="subscription-checkin-gamble-note">${icon("alert", 13)}<span>赌狗签到可能扣除积分，请确认后再使用。</span></p>` : ""}` : ""}

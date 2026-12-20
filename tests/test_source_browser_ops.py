@@ -302,6 +302,20 @@ class _Re0CheckinBrowser:
         return {"cookies": []}
 
 
+class _Re0PointsBrowser(_Re0CheckinBrowser):
+    def __init__(self, clock: _Clock) -> None:
+        super().__init__(clock)
+        self.visited = ""
+
+    def goto(self, url: str, wait_seconds: float = 0.8) -> None:
+        self.visited = url
+
+    def evaluate(self, expression: str, *, await_promise: bool = True):
+        if "可用积分" in expression:
+            return 2210
+        return super().evaluate(expression, await_promise=await_promise)
+
+
 class Re0CheckinTests(unittest.TestCase):
     config = {"executable_path": "/opt/chrome", "headless": True, "timeout": 60}
 
@@ -342,6 +356,18 @@ class Re0CheckinTests(unittest.TestCase):
             )
         self.assertTrue(result["ok"])
         self.assertTrue(fake.gamble_clicked)
+
+    def test_re0_checkin_includes_current_points(self) -> None:
+        clock = _Clock()
+        fake = _Re0PointsBrowser(clock)
+        with patch.object(ops, "time", clock), patch.object(
+            ops, "_re0_login", return_value=(fake, "RE0 登录状态正常")
+        ):
+            result = ops.re0_browser_checkin(
+                "https://re0.me", "user", "pass", self.config, None, mode="normal"
+            )
+        self.assertEqual(result["message"], "签到成功，当前积分 2210")
+        self.assertTrue(fake.visited.endswith("/manager/account"))
 
     def test_re0_checkin_waits_for_announcement_dialog(self) -> None:
         clock = _Clock()

@@ -1106,6 +1106,34 @@ def _parse_re0_checkin_toast(text: str, status: str) -> tuple[bool, str, bool]:
     return False, "", False
 
 
+def _re0_current_points(browser: CDPBrowser, base: str) -> int | None:
+    """Read the logged-in user's available points from the account page."""
+    try:
+        browser.goto(base + "/manager/account", wait_seconds=1.0)
+        deadline = time.time() + 6
+        while time.time() < deadline:
+            value = browser.evaluate(
+                """(() => {
+                    const leaf = [...document.querySelectorAll('*')].find(el => el.children.length === 0 && /^(可用积分|Available points?)$/i.test((el.textContent || '').trim()));
+                    if (!leaf) return null;
+                    let node = leaf;
+                    for (let i = 0; i < 6 && node; i++, node = node.parentElement) {
+                        const text = (node.innerText || '').trim();
+                        const match = text.match(/([0-9][0-9,]*)/);
+                        if (match) return Number(match[1].replace(/,/g, ''));
+                    }
+                    return null;
+                })()""",
+                await_promise=False,
+            )
+            if value is not None:
+                return int(value)
+            time.sleep(0.4)
+    except Exception:  # noqa: BLE001
+        return None
+    return None
+
+
 def re0_browser_checkin(
     base_url: str,
     username: str,
@@ -1235,6 +1263,10 @@ def re0_browser_checkin(
                     continue
                 ok, text, done = _parse_re0_checkin_toast(str(toast.get("text") or ""), str(toast.get("status") or ""))
                 if done:
+                    if ok and "当前积分" not in text:
+                        points = _re0_current_points(browser, base)
+                        if points is not None:
+                            text = f"{text}，当前积分 {points}"
                     return {
                         "ok": bool(ok),
                         "message": text,
