@@ -1267,7 +1267,7 @@
   }
 
   function subscriptionSourceOrder() {
-    return ["观影", "盘搜", "TG 频道", "不太灵影视", "RE0", "颠影"];
+    return ["观影", "TG 频道", "不太灵影视", "RE0", "颠影", "盘搜"];
   }
 
   function subscriptionSourceLabel(name) {
