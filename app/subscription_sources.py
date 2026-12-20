@@ -63,7 +63,7 @@ def _resource_type(url: str) -> str:
     if low.startswith("magnet:"):
         return "magnet"
     for key, label in (
-        ("115.com", "115"), ("115cdn.com", "115"), ("anxia.com", "115"),
+        ("115.com", "115"), ("115cdn.com", "115"), ("115vod.com", "115"), ("anxia.com", "115"),
         ("pan.baidu.com", "baidu"), ("aliyundrive.com", "aliyun"), ("alipan.com", "aliyun"),
         ("quark.cn", "quark"), ("uc.cn", "uc"), ("xunlei.com", "xunlei"),
     ):
@@ -87,6 +87,17 @@ def _normalize_item(title: str, url: str, source: str, extra: dict | None = None
             if extra.get(key):
                 item[key] = str(extra[key]).replace("\r", " ").replace("\n", " ").strip()[:200]
     return item
+
+
+GUANYING_ALLOWED_TYPES = frozenset({"115", "aliyun"})
+
+
+def _guanying_filter_items(items: list[dict]) -> list[dict]:
+    return [
+        item
+        for item in items
+        if str(item.get("type") or "").lower() in GUANYING_ALLOWED_TYPES
+    ]
 
 
 def _normalize_base(value: str, default: str = "") -> str:
@@ -434,6 +445,7 @@ def _guanying_search(base: str, username: str, password: str, query: str) -> dic
                 pass
             link = magnet or detail_url
             items.append(_normalize_item(str(title), link, "观影", {"size": sizes[index] if index < len(sizes) else ""}))
+        items = _guanying_filter_items(items)
         if not items:
             return {"status": "empty", "message": "观影没有找到匹配资源", "items": []}
         return {"status": "ok", "message": f"找到 {len(items)} 条观影资源", "items": items}
@@ -653,6 +665,7 @@ def parse_guanying_search_results(base: str, body: str, detail_pages: list | Non
             magnet = found.group(0) if found else ""
             link = magnet or detail_url
             items.append(_normalize_item(str(title), link, "观影", {"size": sizes[index] if index < len(sizes) else ""}))
+        items = _guanying_filter_items(items)
         if not items:
             return {"status": "empty", "message": "观影没有找到匹配资源", "items": []}
         return {"status": "ok", "message": f"找到 {len(items)} 条观影资源", "items": items}
@@ -695,4 +708,4 @@ def parse_guanying_detail_items(detail: dict, base: str = "") -> list[dict]:
             "password": passwords[index] if index < len(passwords) else "",
             "date": times[index] if index < len(times) else "",
         }))
-    return items
+    return _guanying_filter_items(items)

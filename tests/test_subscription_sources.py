@@ -172,7 +172,7 @@ class SubscriptionSourceTests(unittest.TestCase):
             patch.object(subscription_sources, "_get", side_effect=fake_get),
         ):
             result = subscription_sources._guanying_search("https://教父.com", "user", "pass", "测试")
-        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["status"], "empty")
         self.assertTrue(seen[0].startswith("https://xn--"))
 
     def test_guanying_login_solves_pow_and_retries(self) -> None:

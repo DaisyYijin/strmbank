@@ -27,11 +27,35 @@ class SourceBrowserOperationTests(unittest.TestCase):
             },
         }
         items = sources.parse_guanying_detail_items(detail)
-        self.assertEqual(len(items), 2)
-        self.assertTrue(items[0]["url"].startswith("magnet:?xt=urn:btih:" + "a" * 40))
-        self.assertEqual(items[0]["size"], "16GB")
-        self.assertEqual(items[1]["type"], "115")
-        self.assertEqual(items[1]["password"], "abcd")
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["type"], "115")
+        self.assertEqual(items[0]["password"], "abcd")
+
+    def test_guanying_detail_keeps_only_115_and_aliyun_pan_links(self) -> None:
+        detail = {
+            "downlist": {
+                "list": {
+                    "m": ["A" * 40],
+                    "t": ["永夜星河 1080P"],
+                    "s": ["16GB"],
+                    "n": ["2天前"],
+                }
+            },
+            "panlist": {
+                "name": ["115 资源", "百度资源", "阿里资源", "夸克资源", "迅雷资源"],
+                "p": ["", "", "", "", ""],
+                "url": [
+                    "https://115.com/s/demo",
+                    "https://pan.baidu.com/s/demo",
+                    "https://www.alipan.com/s/demo",
+                    "https://pan.quark.cn/s/demo",
+                    "https://pan.xunlei.com/s/demo",
+                ],
+                "time": ["", "", "", "", ""],
+            },
+        }
+        items = sources.parse_guanying_detail_items(detail)
+        self.assertEqual([item["type"] for item in items], ["115", "aliyun"])
 
     def test_guanying_title_picker_respects_type_title_and_year(self) -> None:
         titles = [
@@ -75,6 +99,12 @@ class SourceBrowserOperationTests(unittest.TestCase):
         rows = ops._mukaku_scan_resources(payload)
         self.assertEqual(len(rows), 2)
         self.assertEqual(rows[1]["code"], "1234")
+
+    def test_mukaku_detail_id_prefers_douban_id(self) -> None:
+        self.assertEqual(ops._mukaku_detail_id({"id": 10, "doub_id": 20}), "20")
+        self.assertEqual(ops._mukaku_detail_id({"id": 10, "doub_id": 0}), "10")
+        self.assertEqual(ops._mukaku_detail_id({"id": "10"}), "10")
+        self.assertEqual(ops._mukaku_detail_id({}), "")
 
     def test_dian_resource_key_is_urlsafe(self) -> None:
         key = ops.dian_resource_key("tv", "12345")

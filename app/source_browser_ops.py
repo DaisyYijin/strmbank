@@ -184,6 +184,21 @@ MUKAKU_APP_ID = "83768d9ad4"
 MUKAKU_IDENTITY = "23734adac0301bccdcb107c4aa21f96c"
 
 
+def _mukaku_detail_id(video: dict) -> str:
+    # The detail API expects the Douban id when the search row has one.
+    for key in ("doub_id", "id"):
+        raw = video.get(key)
+        if raw in (None, ""):
+            continue
+        try:
+            value = int(str(raw).strip())
+        except (TypeError, ValueError):
+            continue
+        if value > 0:
+            return str(value)
+    return ""
+
+
 def _mukaku_on_waf(browser: CDPBrowser) -> bool:
     return bool(browser.evaluate(
         "() => location.pathname.toUpperCase().startsWith('/WAF/VERIFY/') || !!document.querySelector('input[name=GOEDGE_WAF_CAPTCHA_ID]')",
@@ -460,8 +475,9 @@ def mukaku_browser_lookup(
             message = f"站内搜到 {len(videos)} 部影片，但片名或年份没有匹配" if videos else "不太灵没有找到匹配影片"
             return {"ok": True, "found": False, "message": message, "items": [], "storage_state": browser.storage_snapshot(base)}
         resources = []
-        if token:
-            params = urllib.parse.urlencode({"id": str(best.get("id") or ""), "app_id": MUKAKU_APP_ID, "identity": MUKAKU_IDENTITY})
+        detail_id = _mukaku_detail_id(best)
+        if token and detail_id:
+            params = urllib.parse.urlencode({"id": detail_id, "app_id": MUKAKU_APP_ID, "identity": MUKAKU_IDENTITY})
             result = _mukaku_fetch(browser, origin, "GET", origin + "/prod/api/v1/getVideoDetail?" + params, None, token)
             resources = _mukaku_scan_resources(_mukaku_envelope(result))
         return {
