@@ -2210,6 +2210,22 @@ class OrganizerServiceTests(unittest.TestCase):
         self.assertTrue(urls[0].startswith("https://api.aliyundrive.com"))
         self.assertTrue(urls[1].startswith("https://api.alipan.com"))
 
+    def test_incremental_organizer_skips_during_shutdown(self) -> None:
+        self.service.stop_event.set()
+        with (
+            patch.object(
+                self.service,
+                "_load_organizer_config_files",
+                return_value={
+                    "directories": {"source_dirs": ["/影视整理/等待整理"]}
+                },
+            ),
+            patch.object(self.service, "p115_cookies", return_value="cookies"),
+            patch.object(self.service, "run_organizer") as run,
+        ):
+            self.service._organize_after_incremental_sync()
+        run.assert_not_called()
+
 
 class FakeP115OrganizerBackend:
     def __init__(self, roots: list[str], files: list[dict]):

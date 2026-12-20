@@ -8441,7 +8441,7 @@ class AppService:
             self.notify_event("媒体同步失败", message)
             self.add_log(f"媒体同步失败：{message}", "error", "sync")
         finally:
-            if mode == "incremental":
+            if mode == "incremental" and not self.stop_event.is_set():
                 self._organize_after_incremental_sync()
             try:
                 if final_status == "success":
@@ -8458,6 +8458,9 @@ class AppService:
             self.run_lock.release()
 
     def _organize_after_incremental_sync(self) -> None:
+        if self.stop_event.is_set():
+            logger.info("应用正在停止，跳过增量同步后的媒体整理")
+            return
         try:
             with self.db() as conn:
                 organizer_config = self._load_organizer_config_files(
@@ -8484,12 +8487,18 @@ class AppService:
                 context_label="增量同步后的媒体整理",
             )
         except ServiceError as exc:
+            if self.stop_event.is_set():
+                logger.info("应用正在停止，忽略增量同步后的媒体整理异常")
+                return
             self.add_log(
                 f"增量同步后的媒体整理失败：{exc}",
                 "error",
                 "organizer",
             )
         except Exception as exc:  # noqa: BLE001
+            if self.stop_event.is_set():
+                logger.info("应用正在停止，忽略增量同步后的媒体整理异常")
+                return
             logger.exception("增量同步后的媒体整理异常")
             self.add_log(
                 f"增量同步后的媒体整理异常：{exc}",
