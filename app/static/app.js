@@ -1469,9 +1469,8 @@
                       <span class="switch" aria-hidden="true"></span>
                     </label>
                   </div>
-                  <p class="subscription-checkin-desc">按 Cron 表达式自动签到，失败后每小时重试，也可以手动执行。</p>
                   <div class="subscription-checkin-time-row">
-                    <span class="subscription-checkin-time-copy"><strong>Cron 表达式</strong><small>5 段：分 时 日 月 周</small></span>
+                    <span class="subscription-checkin-time-copy"><strong>Cron 表达式</strong></span>
                     <input id="source-checkin-cron" class="subscription-checkin-cron-input" data-source="${sourceKey}" type="text" value="${esc(cronValue)}" placeholder="0 8 * * *" spellcheck="false" autocomplete="off" aria-label="签到 Cron 表达式">
                   </div>
                   <div class="cron-preview">
