@@ -749,6 +749,18 @@ def _re0_dialog_open(browser: CDPBrowser) -> bool:
         return False
 
 
+def _re0_menu_open(browser: CDPBrowser) -> bool:
+    """True while RE0's user menu is open; its check-in item may still be rendering."""
+    try:
+        return bool(browser.evaluate(
+            "(() => [...document.querySelectorAll('button, [role=\"menuitem\"], [role=\"button\"], a')]"
+            ".some(el => el.getClientRects().length > 0 && (el.innerText || '').trim() === '退出登录'))()",
+            await_promise=False,
+        ))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _re0_login(base: str, username: str, password: str, browser_config: dict, storage_state: dict | None = None) -> tuple[CDPBrowser | None, str]:
     browser = None
     try:
@@ -1236,11 +1248,12 @@ def re0_browser_checkin(
             target_rect = checkin_rect()
             if target_rect is None:
                 if not clicked or time.time() - last_checkin_click >= 5.0:
-                    menu = menu_rect()
-                    if menu is not None and time.time() - last_menu_click >= 1.0:
-                        if real_click(menu):
-                            menu_opened = True
-                            last_menu_click = time.time()
+                    if not _re0_menu_open(browser):
+                        menu = menu_rect()
+                        if menu is not None and time.time() - last_menu_click >= 1.0:
+                            if real_click(menu):
+                                menu_opened = True
+                                last_menu_click = time.time()
                 time.sleep(0.35)
                 continue
             if time.time() - last_checkin_click >= 2.0:

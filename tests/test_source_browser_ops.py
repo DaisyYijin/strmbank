@@ -205,12 +205,25 @@ class Re0LoginTests(unittest.TestCase):
         fake = type("B", (), {"evaluate": lambda self, *a, **k: "/login"})()
         self.assertTrue(ops._re0_on_login_page(fake))
 
+    def test_re0_on_login_page_detects_password_form(self) -> None:
+        class Fake:
+            def evaluate(self, expression, **kwargs):
+                if "location.pathname" in expression:
+                    return "/"
+                if "input[name='password']" in expression:
+                    return True
+                return None
+
+        self.assertTrue(ops._re0_on_login_page(Fake()))
+
 
 class _Re0CheckinBrowser:
     """Fake CDPBrowser for re0_browser_checkin: menu starts closed; toast appears after click."""
 
     MENU = {"x": 900.0, "y": 40.0, "label": "打开用户菜单"}
     BUTTON = {"x": 700.0, "y": 120.0, "text": "每日签到"}
+    GAMBLE = {"x": 700.0, "y": 190.0, "text": "赌狗签到"}
+    ITEM_DELAY = 1.5
 
     def __init__(self, clock: _Clock, *, drop_on_menu: bool = False, dialog_open: bool = False) -> None:
         self.clock = clock
@@ -219,6 +232,9 @@ class _Re0CheckinBrowser:
         self.path = "/"
         self.menu_open = False
         self.menu_clicked = False
+        self.menu_clicks = 0
+        self.menu_opened_at = 0.0
+        self.gamble_clicked = False
         self.blocked_clicks = 0
         self.observing_toasts = False
         self.toasts: list[dict] = []
@@ -228,6 +244,8 @@ class _Re0CheckinBrowser:
             return True
         if "公告" in expression and "getClientRects" in expression:
             return self.dialog_open
+        if "退出登录" in expression and "getClientRects" in expression:
+            return self.menu_open
         if "MutationObserver" in expression:
             self.observing_toasts = ".toast" in expression and expression.rstrip().endswith(")()")
             return None
@@ -242,7 +260,9 @@ class _Re0CheckinBrowser:
         if "location.pathname" in expression:
             return self.path
         if "每日签到" in expression and "赌狗签到" in expression:
-            return self.BUTTON if self.menu_open and not self.dialog_open else None
+            if not self.menu_open or self.dialog_open or self.clock.now - self.menu_opened_at < self.ITEM_DELAY:
+                return None
+            return self.GAMBLE if '"gamble"' in expression else self.BUTTON
         if "打开用户菜单" in expression:
             return self.MENU if self.path != "/login" else None
         if "input[name='password']" in expression:
@@ -260,11 +280,18 @@ class _Re0CheckinBrowser:
             point = (params.get("x"), params.get("y"))
             if point == (self.MENU["x"], self.MENU["y"]):
                 self.menu_clicked = True
+                self.menu_clicks += 1
                 if self.drop_on_menu:
                     self.path = "/login"
+                elif self.menu_open:
+                    self.menu_open = False
                 else:
                     self.menu_open = True
+                    self.menu_opened_at = self.clock.now
             elif point == (self.BUTTON["x"], self.BUTTON["y"]):
+                self.toasts = [{"text": "签到成功", "status": "success"}]
+            elif point == (self.GAMBLE["x"], self.GAMBLE["y"]):
+                self.gamble_clicked = True
                 self.toasts = [{"text": "签到成功", "status": "success"}]
         return {}
 
@@ -291,6 +318,30 @@ class Re0CheckinTests(unittest.TestCase):
         self.assertEqual(result["message"], "签到成功")
         self.assertTrue(fake.menu_clicked)
         self.assertLess(clock.now - 1000.0, 8.0)
+
+    def test_re0_checkin_does_not_toggle_menu_while_it_renders(self) -> None:
+        clock = _Clock()
+        fake = _Re0CheckinBrowser(clock)
+        with patch.object(ops, "time", clock), patch.object(
+            ops, "_re0_login", return_value=(fake, "RE0 登录状态正常")
+        ):
+            result = ops.re0_browser_checkin(
+                "https://re0.me", "user", "pass", self.config, None, mode="normal"
+            )
+        self.assertTrue(result["ok"])
+        self.assertEqual(fake.menu_clicks, 1)
+
+    def test_re0_checkin_gamble_mode_uses_gamble_button(self) -> None:
+        clock = _Clock()
+        fake = _Re0CheckinBrowser(clock)
+        with patch.object(ops, "time", clock), patch.object(
+            ops, "_re0_login", return_value=(fake, "RE0 登录状态正常")
+        ):
+            result = ops.re0_browser_checkin(
+                "https://re0.me", "user", "pass", self.config, None, mode="gamble"
+            )
+        self.assertTrue(result["ok"])
+        self.assertTrue(fake.gamble_clicked)
 
     def test_re0_checkin_waits_for_announcement_dialog(self) -> None:
         clock = _Clock()
