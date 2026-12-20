@@ -1,10 +1,16 @@
 from __future__ import annotations
 
 import tempfile
+import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+from app.cloud import SourceError
+from app.config import load_config
+from app.db import utc_now
 from app.emby_delete import plan_emby_delete
+from app.service import AppService
 
 
 class EmbyDeletePlanTests(unittest.TestCase):
@@ -146,3 +152,182 @@ class EmbyDeletePlanTests(unittest.TestCase):
         self.assertIsNone(self.plan("Movie", "", entries))
         self.assertIsNone(self.plan("Unknown", self.root / "movie/A.strm", entries))
         self.assertIsNone(self.plan("Movie", link, entries))
+
+
+class EmbyDeleteServiceTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory(prefix="strmbank-emby-delete-service-")
+        self.addCleanup(self._tmp.cleanup)
+        root = Path(self._tmp.name)
+        self.config = load_config(
+            {
+                "STRMBANK_CONFIG_DIR": str(root / "config"),
+                "STRMBANK_MEDIA_ROOT": str(root / "media"),
+                "STRMBANK_LOGO_DIR": str(root / "logo"),
+            }
+        )
+        self.service = AppService(self.config)
+        self.addCleanup(self.service.close)
+        self.output = self.config.media_root / "library"
+        self.output.mkdir(parents=True, exist_ok=True)
+        self.service.update_sync_config(
+            {
+                "source_path": "/影视",
+                "output_dir": str(self.output),
+                "extensions": "mp4,mkv",
+                "image_extensions": "jpg",
+                "data_extensions": "nfo",
+            }
+        )
+
+    def write(self, relative: str) -> Path:
+        path = self.output / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x", encoding="utf-8")
+        return path
+
+    def add_entry(self, file_id: str, relative: str, kind: str = "video") -> None:
+        with self.service.db() as conn:
+            conn.execute(
+                "INSERT INTO media_sync_entries "
+                "(file_id, source_rel, output_rel, kind, pickcode, sha1, updated_at) "
+                "VALUES (?, ?, ?, ?, '', '', ?)",
+                (file_id, relative, relative, kind, utc_now()),
+            )
+
+    def entry_count(self) -> int:
+        with self.service.db() as conn:
+            return int(
+                conn.execute("SELECT COUNT(*) FROM media_sync_entries").fetchone()[0]
+            )
+
+    def process(self, event: dict, *, delete=None) -> object:
+        delete = delete or patch("app.service.cloud.delete_p115_files")
+        with (
+            patch.object(self.service, "p115_cookies", return_value="cookies"),
+            delete as cloud_delete,
+        ):
+            self.service._process_emby_delete_event(event)
+        return cloud_delete
+
+    @staticmethod
+    def cloud_file_ids(mock: object) -> set[str]:
+        return {
+            file_id
+            for call in mock.call_args_list
+            for file_id in call.args[1]
+        }
+
+    def test_process_movie_delete_removes_directory_cloud_and_rows(self) -> None:
+        video = self.write("movie/IDPC-018.strm")
+        self.write("movie/IDPC-018.nfo")
+        self.write("movie/poster.jpg")
+        self.add_entry("video", "movie/IDPC-018.strm")
+        self.add_entry("nfo", "movie/IDPC-018.nfo", "data")
+        self.add_entry("poster", "movie/poster.jpg", "image")
+        cloud_delete = self.process(
+            {"item_type": "Movie", "path": str(video)}
+        )
+        self.assertFalse(video.parent.exists())
+        self.assertEqual(
+            self.cloud_file_ids(cloud_delete), {"video", "nfo", "poster"}
+        )
+        self.assertEqual(self.entry_count(), 0)
+
+    def test_process_episode_delete_keeps_other_episodes(self) -> None:
+        video = self.write("show/Season 1/Show S01E01.strm")
+        self.write("show/Season 1/Show S01E01.nfo")
+        self.write("show/Season 1/Show S01E01-poster.jpg")
+        self.write("show/Season 1/Show S01E02.strm")
+        self.add_entry("e01", "show/Season 1/Show S01E01.strm")
+        self.add_entry(
+            "e01-poster", "show/Season 1/Show S01E01-poster.jpg", "image"
+        )
+        self.add_entry("e02", "show/Season 1/Show S01E02.strm")
+        cloud_delete = self.process(
+            {"item_type": "Episode", "path": str(video)}
+        )
+        self.assertFalse(video.exists())
+        self.assertFalse((video.parent / "Show S01E01.nfo").exists())
+        self.assertTrue((video.parent / "Show S01E02.strm").exists())
+        self.assertEqual(
+            self.cloud_file_ids(cloud_delete), {"e01", "e01-poster"}
+        )
+        with self.service.db() as conn:
+            remaining = {
+                row["file_id"]
+                for row in conn.execute(
+                    "SELECT file_id FROM media_sync_entries"
+                )
+            }
+        self.assertEqual(remaining, {"e02"})
+
+    def test_cloud_failure_keeps_local_file_and_sync_row(self) -> None:
+        video = self.write("movie/IDPC-018.strm")
+        self.write("movie/IDPC-018.nfo")
+        self.add_entry("video", "movie/IDPC-018.strm")
+        self.add_entry("nfo", "movie/IDPC-018.nfo", "data")
+        cloud_delete = patch(
+            "app.service.cloud.delete_p115_files",
+            side_effect=SourceError("boom"),
+        )
+        self.process({"item_type": "Movie", "path": str(video)}, delete=cloud_delete)
+        self.assertTrue(video.exists())
+        self.assertTrue((video.parent / "IDPC-018.nfo").exists())
+        self.assertEqual(self.entry_count(), 2)
+
+    def test_duplicate_event_is_idempotent(self) -> None:
+        video = self.write("movie/IDPC-018.strm")
+        self.add_entry("video", "movie/IDPC-018.strm")
+        with (
+            patch.object(self.service, "p115_cookies", return_value="cookies"),
+            patch("app.service.cloud.delete_p115_files") as cloud_delete,
+        ):
+            self.service._process_emby_delete_event(
+                {"item_type": "Movie", "path": str(video)}
+            )
+            self.service._process_emby_delete_event(
+                {"item_type": "Movie", "path": str(video)}
+            )
+        self.assertEqual(cloud_delete.call_count, 1)
+        self.assertEqual(self.entry_count(), 0)
+
+    def test_missing_p115_login_skips_delete(self) -> None:
+        video = self.write("movie/IDPC-018.strm")
+        self.add_entry("video", "movie/IDPC-018.strm")
+        with (
+            patch.object(self.service, "p115_cookies", return_value=""),
+            patch("app.service.cloud.delete_p115_files") as cloud_delete,
+        ):
+            self.service._process_emby_delete_event(
+                {"item_type": "Movie", "path": str(video)}
+            )
+        cloud_delete.assert_not_called()
+        self.assertTrue(video.exists())
+        self.assertEqual(self.entry_count(), 1)
+
+    def test_missing_local_file_still_removes_cloud_and_row(self) -> None:
+        video = self.write("show/Season 1/Show S01E01.strm")
+        self.add_entry("e01", "show/Season 1/Show S01E01.strm")
+        video.unlink()
+        cloud_delete = self.process(
+            {"item_type": "Episode", "path": str(video)}
+        )
+        self.assertEqual(self.cloud_file_ids(cloud_delete), {"e01"})
+        self.assertEqual(self.entry_count(), 0)
+
+    def test_emby_delete_queue_worker_processes_event(self) -> None:
+        done = threading.Event()
+
+        def process(event: dict) -> None:
+            done.set()
+
+        with patch.object(
+            self.service,
+            "_process_emby_delete_event",
+            side_effect=process,
+        ):
+            self.service._enqueue_emby_delete(
+                {"item_type": "Movie", "path": "/media/movie.strm"}
+            )
+            self.assertTrue(done.wait(2))

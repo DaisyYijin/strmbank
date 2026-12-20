@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import posixpath
+import queue
 import re
 import secrets
 import shutil
@@ -26,7 +27,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from . import cloud, emby, notifications, organizer, p115_auth, p115_store, p115_sync, scraper, transfer, subscription_rules
+from . import cloud, emby, emby_delete, notifications, organizer, p115_auth, p115_store, p115_sync, scraper, transfer, subscription_rules
 from .cloud import (
     SourceError,
     browse_p115_directories as browse_p115_directories_in_cloud,
@@ -323,6 +324,9 @@ class AppService:
         self.stop_event = threading.Event()
         self._scheduler_thread: threading.Thread | None = None
         self._notification_thread: threading.Thread | None = None
+        self._emby_delete_queue: queue.Queue[dict] = queue.Queue()
+        self._emby_delete_worker_lock = threading.Lock()
+        self._emby_delete_thread: threading.Thread | None = None
         self.organizer_lock = threading.Lock()
         self.scraper_lock = threading.Lock()
         self._checkin_locks = {
@@ -1994,7 +1998,9 @@ class AppService:
 
     def handle_emby_webhook(self, token: object, payload: object) -> dict:
         config = self.get_notifications()["notifications"]["emby"]
-        if not config.get("enabled"):
+        enabled = bool(config.get("enabled"))
+        delete_files = bool(config.get("delete_files"))
+        if not enabled and not delete_files:
             raise ServiceError("Emby 通知未启用", 404, "emby_notifications_disabled")
         expected = str(config.get("token") or "")
         if not expected or not hmac.compare_digest(str(token or ""), expected):
@@ -2003,12 +2009,223 @@ class AppService:
         if not event:
             return {"ok": True, "ignored": True}
         self.add_log(f"收到 Emby 事件：{event['title']}", "info", "emby")
-        self.notify_event(event["title"], event["content"])
+        if enabled:
+            self.notify_event(event["title"], event["content"])
+        delete_queued = False
+        if delete_files and event.get("category") == "deleted":
+            self._enqueue_emby_delete(event)
+            delete_queued = True
         return {
             "ok": True,
             "ignored": False,
             "category": event["category"],
+            "delete_queued": delete_queued,
         }
+
+    def _enqueue_emby_delete(self, event: dict) -> None:
+        with self._emby_delete_worker_lock:
+            if (
+                self._emby_delete_thread is None
+                or not self._emby_delete_thread.is_alive()
+            ):
+                self._emby_delete_thread = threading.Thread(
+                    target=self._emby_delete_worker_loop,
+                    name="strmbank-emby-delete",
+                    daemon=True,
+                )
+                self._emby_delete_thread.start()
+        self._emby_delete_queue.put(event)
+
+    def _emby_delete_worker_loop(self) -> None:
+        while not self.stop_event.is_set():
+            try:
+                event = self._emby_delete_queue.get(timeout=0.5)
+            except queue.Empty:
+                continue
+            try:
+                self._process_emby_delete_event(event)
+            except Exception as exc:  # noqa: BLE001 - background work must not die
+                logger.exception("处理 Emby 删除事件失败")
+                self.add_log(
+                    f"处理 Emby 删除事件失败：{type(exc).__name__}",
+                    "error",
+                    "emby",
+                )
+            finally:
+                self._emby_delete_queue.task_done()
+
+    @staticmethod
+    def _safe_emby_path(root: Path, path: Path) -> Path:
+        resolved = path.resolve(strict=False)
+        if resolved == root or root not in resolved.parents:
+            raise OSError("目标路径不在媒体输出目录内")
+        current = path
+        while current != root and root in current.parents:
+            if current.is_symlink():
+                raise OSError("目标路径包含符号链接")
+            current = current.parent
+        return resolved
+
+    def _delete_emby_local_file(self, root: Path, path: Path) -> None:
+        target = self._safe_emby_path(root, path)
+        if not target.exists():
+            return
+        if target.is_symlink() or not target.is_file():
+            raise OSError("目标位置不是普通文件")
+        target.unlink()
+
+    def _delete_emby_local_directory(self, root: Path, path: Path) -> None:
+        target = self._safe_emby_path(root, path)
+        if not target.exists():
+            return
+        if target.is_symlink() or not target.is_dir():
+            raise OSError("目标位置不是目录")
+        shutil.rmtree(target)
+
+    @staticmethod
+    def _prune_emby_parents(root: Path, start: Path) -> None:
+        current = start
+        while current != root and root in current.parents:
+            try:
+                current.rmdir()
+            except OSError:
+                break
+            current = current.parent
+
+    def _process_emby_delete_event(self, event: dict) -> None:
+        item_type = str(event.get("item_type") or "")
+        item_path = str(event.get("path") or "")
+        with self.run_lock, self.scraper_lock:
+            with self.db() as conn:
+                config = conn.execute(
+                    "SELECT output_dir, extensions FROM media_sync_config WHERE id = 1"
+                ).fetchone()
+                entries = [
+                    dict(row)
+                    for row in conn.execute(
+                        "SELECT file_id, output_rel, kind FROM media_sync_entries"
+                    )
+                ]
+            if not config:
+                self.add_log("Emby 删除联动跳过：媒体同步尚未配置", "warning", "emby")
+                return
+            try:
+                output_root = self._resolve_sync_output_directory(
+                    config["output_dir"]
+                )
+            except (GenerationError, ValueError) as exc:
+                self.add_log(
+                    f"Emby 删除联动跳过：同步输出目录不可用（{exc}）",
+                    "warning",
+                    "emby",
+                )
+                return
+            video_extensions = parse_extensions(str(config["extensions"] or ""))
+            plan = emby_delete.plan_emby_delete(
+                item_type,
+                item_path,
+                output_root,
+                entries,
+                video_extensions,
+            )
+            if plan is None or not plan.entries:
+                self.add_log(
+                    f"Emby 删除联动未匹配到可清理的同步文件：{item_type} {item_path}",
+                    "info",
+                    "emby",
+                )
+                return
+            cookies = self.p115_cookies()
+            if not cookies:
+                self.add_log(
+                    "Emby 删除联动跳过：115 账号未登录",
+                    "warning",
+                    "emby",
+                )
+                return
+            failures = 0
+            completed = 0
+            for entry in plan.entries:
+                file_id = str(entry.get("file_id") or "")
+                relative = str(entry.get("output_rel") or "")
+                try:
+                    cloud.delete_p115_files(cookies, [file_id])
+                except Exception as exc:  # noqa: BLE001
+                    failures += 1
+                    self.add_log(
+                        f"Emby 删除联动：115 源文件删除失败（{relative or file_id}）：{exc}",
+                        "error",
+                        "emby",
+                    )
+                    continue
+                try:
+                    self._delete_emby_local_file(output_root, output_root / relative)
+                except Exception as exc:  # noqa: BLE001
+                    failures += 1
+                    self.add_log(
+                        f"Emby 删除联动：本地文件删除失败（{relative or file_id}）：{exc}",
+                        "error",
+                        "emby",
+                    )
+                    continue
+                with self.db() as conn:
+                    conn.execute(
+                        "DELETE FROM media_sync_entries WHERE file_id = ?",
+                        (file_id,),
+                    )
+                completed += 1
+            if failures:
+                self.add_log(
+                    f"Emby 删除联动部分完成：成功 {completed} 条，失败 {failures} 条；失败项保留本地文件和同步记录",
+                    "warning",
+                    "emby",
+                )
+                return
+            cleanup_failures = 0
+            for path in plan.files:
+                try:
+                    self._delete_emby_local_file(output_root, path)
+                except Exception as exc:  # noqa: BLE001
+                    cleanup_failures += 1
+                    self.add_log(
+                        f"Emby 删除联动：清理附属文件失败（{path}）：{exc}",
+                        "warning",
+                        "emby",
+                    )
+            if plan.remove_dir is not None:
+                try:
+                    self._delete_emby_local_directory(
+                        output_root, plan.remove_dir
+                    )
+                    self._prune_emby_parents(
+                        output_root, plan.remove_dir.parent
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    cleanup_failures += 1
+                    self.add_log(
+                        f"Emby 删除联动：清理目录失败（{plan.remove_dir}）：{exc}",
+                        "warning",
+                        "emby",
+                    )
+            elif plan.prune_empty_parents:
+                starts = {path.parent for path in plan.files}
+                starts.update(
+                    (output_root / str(entry.get("output_rel") or "")).parent
+                    for entry in plan.entries
+                )
+                for start in starts:
+                    self._prune_emby_parents(output_root, start)
+            level = "warning" if cleanup_failures else "success"
+            suffix = (
+                f"，附属文件/目录清理失败 {cleanup_failures} 处"
+                if cleanup_failures
+                else ""
+            )
+            self.add_log(
+                f"Emby 删除联动完成：已清理 {completed} 条同步文件和 115 源文件{suffix}",
+                level,
+                "emby",
+            )
 
     # ------------------------------------------------------------------ media organizer
     ORGANIZER_YAML_FILES = {"category": "category.yaml", "wash": "wash.yaml"}

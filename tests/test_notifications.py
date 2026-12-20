@@ -332,6 +332,56 @@ class NotificationServiceTests(unittest.TestCase):
         with self.assertRaises(ServiceError):
             self.service.handle_emby_webhook("bad-token", {})
 
+    def test_emby_webhook_queues_delete_when_only_delete_files_enabled(
+        self,
+    ) -> None:
+        saved = self.service.update_notifications(
+            {"emby": {"delete_files": True}}
+        )
+        token = saved["notifications"]["emby"]["token"]
+        with (
+            patch.object(self.service, "_enqueue_emby_delete") as queue_delete,
+            patch.object(self.service, "notify_event") as notify,
+        ):
+            result = self.service.handle_emby_webhook(
+                token,
+                {
+                    "Event": "library.deleted",
+                    "Item": {
+                        "Name": "测试电影",
+                        "Type": "Movie",
+                        "Path": "/media/测试电影/测试电影.strm",
+                    },
+                },
+            )
+        queue_delete.assert_called_once()
+        notify.assert_not_called()
+        self.assertTrue(result["delete_queued"])
+
+    def test_emby_webhook_does_not_queue_delete_when_toggle_off(self) -> None:
+        saved = self.service.update_notifications(
+            {"emby": {"enabled": True}}
+        )
+        token = saved["notifications"]["emby"]["token"]
+        with (
+            patch.object(self.service, "_enqueue_emby_delete") as queue_delete,
+            patch.object(self.service, "notify_event") as notify,
+        ):
+            result = self.service.handle_emby_webhook(
+                token,
+                {
+                    "Event": "library.deleted",
+                    "Item": {
+                        "Name": "测试电影",
+                        "Type": "Movie",
+                        "Path": "/media/测试电影/测试电影.strm",
+                    },
+                },
+            )
+        queue_delete.assert_not_called()
+        notify.assert_called_once()
+        self.assertFalse(result["delete_queued"])
+
     def test_test_notification_uses_current_form_values(self) -> None:
         with patch(
             "app.service.notifications.send_telegram"
