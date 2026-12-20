@@ -298,6 +298,44 @@ class SubscriptionAutomationTests(unittest.TestCase):
             self.service._subscription_check_tick()
         thread.assert_called_once()
 
+    def test_new_subscription_notifies_once(self) -> None:
+        self._automation(notify={"events": ["new_subscription"]})
+        payload = {
+            "media_type": "movie",
+            "tmdb_id": "401",
+            "title": "新订阅电影",
+            "year": "2026",
+        }
+        with patch.object(self.service, "notify_event") as notify:
+            self.service.add_subscription(payload)
+            self.service.add_subscription(payload)
+        self.assertEqual(notify.call_count, 1)
+        self.assertIn("新订阅", notify.call_args.args[0])
+        self.assertIn("新订阅电影", notify.call_args.args[0])
+
+    def test_manual_transfer_notifies_subscription_event(self) -> None:
+        self._add("movie", "501", "手动转存电影")
+        self._automation(notify={"events": ["manual_transfer"]})
+        magnet = "magnet:?xt=urn:btih:ABCDEF1234567890ABCDEF1234567890ABCDEF12&dn=demo"
+        with (
+            patch.object(self.service, "p115_cookies", return_value="cookies"),
+            patch.object(self.service, "submit_transfer_link", return_value="已提交"),
+            patch.object(self.service, "notify_event") as notify,
+        ):
+            self.service.submit_subscription_resource(
+                {
+                    "url": magnet,
+                    "title": "手动转存资源",
+                    "subscription_id": "movie-501",
+                }
+            )
+            self.assertEqual(notify.call_count, 1)
+            self.assertIn("已提交资源", notify.call_args.args[0])
+            self.service.submit_subscription_resource(
+                {"url": magnet, "title": "没有订阅上下文"}
+            )
+            self.assertEqual(notify.call_count, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

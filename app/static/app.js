@@ -1241,6 +1241,7 @@
   async function transferSubscriptionResource(button) {
     const url = button?.dataset.url || "";
     if (!url) return;
+    const subscriptionId = state.modal?.type === "subscription-detail" ? (state.modal.id || "") : "";
     const original = button.innerHTML;
     button.disabled = true;
     button.innerHTML = `<span class="spinner"></span>提交中…`;
@@ -1251,6 +1252,7 @@
           url,
           password: button.dataset.password || "",
           title: button.dataset.title || "",
+          subscription_id: subscriptionId,
         },
         timeoutMs: 60000,
       });

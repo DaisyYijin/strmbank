@@ -4568,6 +4568,19 @@ class AppService:
             "subscription",
             f"{parsed.get('label') or parsed.get('kind')}：{url[:300]}",
         )
+        subscription_id = str(payload.get("subscription_id") or "").strip()
+        if subscription_id:
+            subscription_ids = {
+                str(item.get("id") or "")
+                for item in (self.get_subscriptions().get("items") or [])
+            }
+            if subscription_id in subscription_ids:
+                self._notify_subscription(
+                    self.get_subscription_automation_settings(),
+                    "manual_transfer",
+                    f"已提交资源：{title[:60] or parsed.get('label') or '资源'}",
+                    f"{parsed.get('label') or parsed.get('kind')}：{url[:300]}",
+                )
         return {"ok": True, "message": message, "kind": parsed.get("kind") or ""}
 
     def discover_subscriptions(self, payload: object) -> dict:
@@ -4786,6 +4799,13 @@ class AppService:
                     "media_subscriptions",
                     json.dumps(items, ensure_ascii=False),
                 )
+        if not already:
+            self._notify_subscription(
+                self.get_subscription_automation_settings(),
+                "new_subscription",
+                f"新订阅：{title}",
+                f"已添加订阅：{title}",
+            )
         result = self.get_subscriptions()
         result["already_subscribed"] = already
         result["subscription_id"] = subscription_id
