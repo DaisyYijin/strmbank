@@ -555,10 +555,18 @@ class TransferServiceTests(unittest.TestCase):
         initial = self.service.get_source_checkins()
         self.assertFalse(initial["re0"]["enabled"])
         self.assertFalse(initial["dian"]["enabled"])
+        self.assertEqual(initial["re0"]["cron"], "0 8 * * *")
+        self.assertNotIn("time", initial["re0"])
         updated = self.service.update_source_checkin({"source": "re0", "enabled": True})
         self.assertTrue(updated["re0"]["enabled"])
-        timed = self.service.update_source_checkin({"source": "re0", "time": "09:35"})
-        self.assertEqual(timed["re0"]["time"], "09:35")
+        timed = self.service.update_source_checkin(
+            {"source": "re0", "cron": "35 9 * * *"}
+        )
+        self.assertEqual(timed["re0"]["cron"], "35 9 * * *")
+        self.assertEqual(len(timed["re0"]["cron_next_runs"]), 5)
+        self.assertTrue(
+            all(isinstance(item, str) for item in timed["re0"]["cron_next_runs"])
+        )
         self.assertTrue(timed["re0"]["enabled"])
         gamble = self.service.update_source_checkin({"source": "re0", "mode": "gamble"})
         self.assertEqual(gamble["re0"]["mode"], "gamble")
@@ -591,6 +599,26 @@ class TransferServiceTests(unittest.TestCase):
         dian_run.assert_called_once()
         self.assertEqual(dian_run.call_args.args[:2], ("dian@example.com", "dian-pass"))
         self.assertTrue(self.service.get_source_checkins()["dian"]["done_today"])
+
+    def test_source_checkin_cron_validation_and_legacy_time(self) -> None:
+        with self.service.db() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                (
+                    "re0_checkin_config",
+                    json.dumps({"enabled": True, "time": "09:35"}),
+                ),
+            )
+        migrated = self.service.get_source_checkins()
+        self.assertEqual(migrated["re0"]["cron"], "35 9 * * *")
+        self.assertTrue(migrated["re0"]["enabled"])
+        self.assertNotIn("time", migrated["re0"])
+        with self.assertRaises(ServiceError) as invalid:
+            self.service.update_source_checkin({"source": "re0", "cron": "61 * * * *"})
+        self.assertEqual(invalid.exception.code, "invalid_checkin_cron")
+        with self.assertRaises(ServiceError) as empty:
+            self.service.update_source_checkin({"source": "re0", "cron": ""})
+        self.assertEqual(empty.exception.code, "invalid_checkin_cron")
 
     def test_subscription_login_and_checkin_write_logs(self) -> None:
         self.service.update_subscription_settings(

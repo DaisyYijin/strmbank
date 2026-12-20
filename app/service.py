@@ -3424,11 +3424,16 @@ class AppService:
             payload = json.loads(raw) if raw else {}
         except Exception:  # noqa: BLE001
             payload = {}
-        base = {"enabled": False, "time": "08:00", "mode": "normal", "last_done": "", "last_result": "", "last_result_at": ""}
+        base = {"enabled": False, "cron": "0 8 * * *", "mode": "normal", "last_done": "", "last_result": "", "last_result_at": ""}
         if isinstance(payload, dict):
             for name in base:
                 if name in payload:
                     base[name] = payload[name]
+            if not str(payload.get("cron") or "").strip():
+                legacy_time = str(payload.get("time") or "").strip()
+                match = re.fullmatch(r"([01]\d|2[0-3]):([0-5]\d)", legacy_time)
+                if match:
+                    base["cron"] = f"{int(match.group(2))} {int(match.group(1))} * * *"
         return base
 
     def _save_checkin_result(self, source: str, *, result: str, ok: bool, done_date: str = "") -> None:
@@ -3465,12 +3470,26 @@ class AppService:
             result[source] = {
                 **config,
                 "done_today": config.get("last_done") == today,
-                "hour": 8,
-                "time": str(config.get("time") or "08:00"),
+                "cron": str(config.get("cron") or "0 8 * * *"),
+                "cron_next_runs": self._checkin_cron_next_runs(
+                    str(config.get("cron") or "")
+                ),
                 "mode": str(config.get("mode") or "normal"),
                 "blocked": self._checkin_blocked(source),
             }
         return result
+
+    def _checkin_cron_next_runs(self, expression: str) -> list[str]:
+        try:
+            normalized = normalize_cron_expression(expression)
+            if not normalized:
+                return []
+            return [
+                item.isoformat()
+                for item in cron_next_runs(normalized, datetime.now().astimezone(), 5)
+            ]
+        except CronError:
+            return []
 
     def update_source_checkin(self, payload: object) -> dict:
         if not isinstance(payload, dict):
@@ -3481,11 +3500,16 @@ class AppService:
         config = self._load_checkin_config(source)
         if "enabled" in payload:
             config["enabled"] = bool(payload.get("enabled"))
-        if "time" in payload:
-            time_text = str(payload.get("time") or "").strip()
-            if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", time_text):
-                raise ServiceError("签到时间格式需为 HH:MM，例如 08:00", 400, "invalid_checkin_time")
-            config["time"] = time_text
+        if "cron" in payload:
+            try:
+                cron = normalize_cron_expression(payload.get("cron"))
+            except CronError as exc:
+                raise ServiceError(
+                    f"签到 Cron 表达式格式有误：{exc}", 400, "invalid_checkin_cron"
+                ) from exc
+            if not cron:
+                raise ServiceError("签到 Cron 表达式不能为空", 400, "invalid_checkin_cron")
+            config["cron"] = cron
         if "mode" in payload:
             mode = str(payload.get("mode") or "normal").strip().lower()
             if source == "re0" and mode in {"normal", "gamble"}:
