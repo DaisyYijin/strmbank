@@ -98,6 +98,8 @@ meta 键 `subscription_check_states`，按订阅 id：
      - 电影：`now` 立即；`theater45` 等院线日期 + 45 天；`digital` 等数字/实体发行日期，
        没有则用主发行日期；日期在 00:00 本地时间生效。
   2. 调 `get_subscription_detail({"id": ...})` 查询已启用来源（复用现有来源搜索、日志、浏览器逻辑）。
+    只有状态为 `ok`/`empty` 的来源算真正查过；没有任何来源成功查询（都未启用、报错或不可用）时，
+    记为 `error`，不推进 `missing_since`、不发「长期找不到」。
   3. 过滤和排序（`app/subscription_rules.py`）：
      - 排除词：标题包含任意词（不区分大小写）丢弃。
      - 中文字幕：第一期按标题关键词 `中字|中文字幕|简体|繁体|简繁|内封|双语|中英|CHS|CHT` 判断。
@@ -105,11 +107,13 @@ meta 键 `subscription_check_states`，按订阅 id：
      - 优先级：`basic` 按清晰度（4K/2160p > 1080p > 720p > 480p）再按类型（115/阿里 > 磁力/ED2K > 其他）；
        `custom` 按 `custom_priority` 关键词顺序优先；`wash` 第一期等同 `basic`。
      - 取前 `top_n` 条（0 不限）。
-  4. 单轮资源上限 `max_resources`；用完后结束本轮。
-  5. 通知：新 URL（不在 `seen_urls`）且开启「发现新资源」→ `notify_event`；无资源时更新 `missing_since`，
-     满 7 天且开启「长期找不到」→ 通知一次。
-  6. 更新状态和 `next_check_at`：按 TMDB 判断新/旧（剧集最新一集 7 天内为新；电影相关发行日期 30 天内为新；
-     没有日期或 TMDB 失败按旧）。设置节奏的新/旧间隔。
+  4. 单轮资源上限 `max_resources`：先对完整过滤结果去重，再取最多预算条新资源；已见 URL 不占预算，
+     预算用完只停止本轮，不会永久跳过后续新资源。
+  5. 通知：新 URL（不在 `seen_urls`）且开启「发现新资源」→ `notify_event`；有来源可查询但无资源时更新
+     `missing_since`，满 7 天且开启「长期找不到」→ 通知一次。
+  6. 更新状态和 `next_check_at`：按 TMDB 判断新/旧（剧集最新一集 7 天内为新；电影按生效日——`theater45`
+     用院线日期 + 45 天，其余用数字/主发行日期——30 天内为新；没有日期或 TMDB 失败按旧）。
+     设置节奏的新/旧间隔。
   7. 每订阅之间按 `resource_delay_seconds` 休眠（第一期用作检查间隔，自动提交在第二期）。
 - 另两个通知点：`add_subscription` 新增成功时按「新订阅」事件通知；`submit_subscription_resource`
   收到 `subscription_id` 时按「提交了资源」事件通知。

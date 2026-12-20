@@ -2789,8 +2789,13 @@ class AppService:
                 aired is not None and today - timedelta(days=7) <= aired <= today
             )
         else:
-            mode = str(check.get("movie_start") or "digital")
-            released = self._subscription_release_date(detail, mode)
+            gate = self._subscription_start_gate(
+                subscription, detail, automation, now
+            )
+            if gate is not None:
+                released = gate.astimezone().date()
+            else:
+                released = self._subscription_release_date(detail, "digital")
             recent = (
                 released is not None
                 and today - timedelta(days=30) <= released <= today
@@ -2854,9 +2859,33 @@ class AppService:
             return state, 0
         data = self.get_subscription_detail({"id": str(subscription.get("id") or "")})
         sources = data.get("sources") if isinstance(data, dict) else []
+        source_list = (
+            [source for source in sources if isinstance(source, dict)]
+            if isinstance(sources, list)
+            else []
+        )
+        searched = any(
+            str(source.get("status") or "") in {"ok", "empty"}
+            for source in source_list
+        )
+        if not searched:
+            state["last_check_at"] = now_iso
+            state["last_result"] = "error"
+            state["last_message"] = "没有可用的资源来源：未启用或查询失败"
+            self.add_log(
+                f"订阅检查：{title}",
+                "warning",
+                "subscription",
+                "没有可用的资源来源（未启用或查询失败）",
+            )
+            minutes = self._subscription_interval_minutes(
+                subscription, detail, automation, now
+            )
+            state["next_check_at"] = (now + timedelta(minutes=minutes)).isoformat()
+            return state, 0
         raw_items: list[dict] = []
-        for source in sources if isinstance(sources, list) else []:
-            if not isinstance(source, dict):
+        for source in source_list:
+            if str(source.get("status") or "") not in {"ok", "empty"}:
                 continue
             for item in source.get("items") or []:
                 if isinstance(item, dict):
@@ -2865,15 +2894,16 @@ class AppService:
             raw_items, automation.get("filters") or {}
         )
         limit = int(limit_resources or 0)
-        if limit > 0:
-            filtered = filtered[:limit]
         seen = [url for url in state.get("seen_urls") or [] if isinstance(url, str)]
         new_items: list[dict] = []
         for item in filtered:
             url = str(item.get("url") or "")
-            if url and url not in seen:
-                new_items.append(item)
-                seen.append(url)
+            if not url or url in seen:
+                continue
+            new_items.append(item)
+            seen.append(url)
+            if limit > 0 and len(new_items) >= limit:
+                break
         state["seen_urls"] = seen[-200:]
         state["last_check_at"] = now_iso
         if filtered:
@@ -2925,7 +2955,7 @@ class AppService:
             subscription, detail, automation, now
         )
         state["next_check_at"] = (now + timedelta(minutes=minutes)).isoformat()
-        return state, len(filtered)
+        return state, len(new_items)
 
     def _subscription_check_round(self, automation: dict) -> None:
         if not self._subscription_check_lock.acquire(blocking=False):

@@ -61,7 +61,11 @@ class SubscriptionAutomationTests(unittest.TestCase):
             patch.object(
                 self.service,
                 "get_subscription_detail",
-                return_value={"sources": []},
+                return_value={
+                    "sources": [
+                        {"name": "盘搜", "enabled": True, "status": "empty", "items": []}
+                    ]
+                },
             ) as detail,
         ):
             self.service._subscription_check_round(automation)
@@ -157,6 +161,9 @@ class SubscriptionAutomationTests(unittest.TestCase):
         )
         sources = [
             {
+                "name": "盘搜",
+                "enabled": True,
+                "status": "ok",
                 "items": [
                     {
                         "title": "测试电影 4K 中字",
@@ -213,7 +220,11 @@ class SubscriptionAutomationTests(unittest.TestCase):
             patch.object(
                 self.service,
                 "get_subscription_detail",
-                return_value={"sources": []},
+                return_value={
+                    "sources": [
+                        {"name": "盘搜", "enabled": True, "status": "empty", "items": []}
+                    ]
+                },
             ),
             patch.object(self.service, "notify_event") as notify,
         ):
@@ -287,6 +298,269 @@ class SubscriptionAutomationTests(unittest.TestCase):
                 movie, movie_old, automation, now
             ),
             720,
+        )
+
+    def test_round_skips_subscription_not_due(self) -> None:
+        subscription = self._add("movie", "631", "未到期电影")
+        automation = self._automation(
+            check={"enabled": True}, limits={"resource_delay_seconds": 0}
+        )
+        self.service._save_subscription_state(
+            subscription["id"],
+            {"next_check_at": (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()},
+        )
+        with (
+            patch.object(self.service, "_subscription_tmdb_detail", return_value={}),
+            patch.object(self.service, "get_subscription_detail") as detail,
+        ):
+            self.service._subscription_check_round(automation)
+        detail.assert_not_called()
+
+    def test_round_ignores_seen_resources_for_budget(self) -> None:
+        first = self._add("movie", "611", "已见电影")
+        second = self._add("movie", "612", "新资源电影")
+        automation = self._automation(
+            check={"enabled": True},
+            notify={"events": ["new_resources"]},
+            limits={"max_resources": 1, "resource_delay_seconds": 0},
+        )
+        self.service._save_subscription_state(
+            first["id"], {"seen_urls": ["https://115.com/s/seen"]}
+        )
+
+        def fake_detail(payload):
+            item = (
+                {
+                    "title": "已见 4K",
+                    "url": "https://115.com/s/seen",
+                    "source": "盘搜",
+                    "type": "115",
+                }
+                if payload.get("id") == first["id"]
+                else {
+                    "title": "新 4K",
+                    "url": "https://115.com/s/new",
+                    "source": "盘搜",
+                    "type": "115",
+                }
+            )
+            return {"sources": [{"name": "盘搜", "status": "ok", "items": [item]}]}
+
+        with (
+            patch.object(self.service, "_subscription_tmdb_detail", return_value={}),
+            patch.object(
+                self.service, "get_subscription_detail", side_effect=fake_detail
+            ) as detail,
+            patch.object(self.service, "notify_event") as notify,
+        ):
+            self.service._subscription_check_round(automation)
+        self.assertEqual(detail.call_count, 2)
+        self.assertEqual(notify.call_count, 1)
+        self.assertIn("新资源电影", notify.call_args.args[0])
+        states = self.service._load_subscription_states()
+        self.assertIn("https://115.com/s/seen", states[first["id"]]["seen_urls"])
+        self.assertIn("https://115.com/s/new", states[second["id"]]["seen_urls"])
+
+    def test_budget_dedupes_before_taking_new_resources(self) -> None:
+        subscription = self._add("movie", "601", "预算电影")
+        automation = self._automation(
+            check={"enabled": True},
+            notify={"events": ["new_resources"]},
+            filters={"exclude_words": ""},
+            limits={"resource_delay_seconds": 0},
+        )
+        sources = [
+            {
+                "name": "盘搜",
+                "status": "ok",
+                "items": [
+                    {
+                        "title": f"资源 {index}",
+                        "url": f"u{index}",
+                        "source": "盘搜",
+                        "type": "115",
+                    }
+                    for index in (1, 2, 3)
+                ],
+            }
+        ]
+        now = datetime.now(timezone.utc)
+        with (
+            patch.object(self.service, "_subscription_tmdb_detail", return_value={}),
+            patch.object(
+                self.service,
+                "get_subscription_detail",
+                return_value={"sources": sources},
+            ),
+            patch.object(self.service, "notify_event") as notify,
+        ):
+            state, used = self.service._check_subscription_once(
+                subscription, {}, automation, now, 2
+            )
+            self.assertEqual(used, 2)
+            self.assertEqual(state["seen_urls"], ["u1", "u2"])
+            state, used = self.service._check_subscription_once(
+                subscription, state, automation, now + timedelta(hours=1), 2
+            )
+            self.assertEqual(used, 1)
+            self.assertEqual(set(state["seen_urls"]), {"u1", "u2", "u3"})
+            self.assertEqual(notify.call_count, 2)
+
+    def test_round_records_error_and_retries_later(self) -> None:
+        subscription = self._add("movie", "651", "出错电影")
+        automation = self._automation(
+            check={"enabled": True}, limits={"resource_delay_seconds": 0}
+        )
+        now = datetime.now(timezone.utc)
+        with (
+            patch.object(self.service, "_subscription_tmdb_detail", return_value={}),
+            patch.object(
+                self.service,
+                "get_subscription_detail",
+                side_effect=RuntimeError("来源异常"),
+            ),
+        ):
+            self.service._subscription_check_round(automation)
+        state = self.service._load_subscription_states()[subscription["id"]]
+        self.assertEqual(state["last_result"], "error")
+        self.assertIn("来源异常", state["last_message"])
+        next_check = datetime.fromisoformat(state["next_check_at"])
+        self.assertGreaterEqual(next_check, now + timedelta(minutes=59))
+
+    def test_round_does_not_overlap(self) -> None:
+        self._add("movie", "641", "重叠电影")
+        automation = self._automation(
+            check={"enabled": True}, limits={"resource_delay_seconds": 0}
+        )
+        self.service._subscription_check_lock.acquire()
+        try:
+            with patch.object(self.service, "get_subscription_detail") as detail:
+                self.service._subscription_check_round(automation)
+            detail.assert_not_called()
+        finally:
+            self.service._subscription_check_lock.release()
+
+    def test_round_sleeps_between_subscriptions(self) -> None:
+        self._add("movie", "671", "间隔一")
+        self._add("movie", "672", "间隔二")
+        automation = self._automation(
+            check={"enabled": True}, limits={"resource_delay_seconds": 3}
+        )
+        empty = [{"name": "盘搜", "status": "empty", "items": []}]
+        with (
+            patch.object(self.service, "_subscription_tmdb_detail", return_value={}),
+            patch.object(
+                self.service,
+                "get_subscription_detail",
+                return_value={"sources": empty},
+            ),
+            patch("app.service.time.sleep") as sleep,
+        ):
+            self.service._subscription_check_round(automation)
+        sleep.assert_called_once_with(3)
+
+    def test_new_resources_suppressed_when_event_unchecked(self) -> None:
+        subscription = self._add("movie", "681", "不推送电影")
+        automation = self._automation(
+            check={"enabled": True},
+            notify={"events": []},
+            filters={"exclude_words": ""},
+            limits={"resource_delay_seconds": 0},
+        )
+        sources = [
+            {
+                "name": "盘搜",
+                "status": "ok",
+                "items": [
+                    {
+                        "title": "资源 4K",
+                        "url": "https://115.com/s/x",
+                        "source": "盘搜",
+                        "type": "115",
+                    }
+                ],
+            }
+        ]
+        with (
+            patch.object(self.service, "_subscription_tmdb_detail", return_value={}),
+            patch.object(
+                self.service,
+                "get_subscription_detail",
+                return_value={"sources": sources},
+            ),
+            patch.object(self.service, "notify_event") as notify,
+        ):
+            state, used = self.service._check_subscription_once(
+                subscription, {}, automation, datetime.now(timezone.utc), 10
+            )
+        self.assertEqual(used, 1)
+        self.assertEqual(state["last_result"], "ok")
+        self.assertEqual(state["seen_urls"], ["https://115.com/s/x"])
+        notify.assert_not_called()
+
+    def test_long_not_found_requires_an_actual_source_search(self) -> None:
+        subscription = self._add("movie", "691", "没有来源电影")
+        automation = self._automation(
+            check={"enabled": True},
+            notify={"events": ["long_not_found"]},
+            limits={"resource_delay_seconds": 0},
+        )
+        now = datetime.now(timezone.utc)
+        original_missing = (now - timedelta(days=8)).isoformat()
+        for status in ("disabled", "error"):
+            state = {"missing_since": original_missing}
+            with (
+                patch.object(self.service, "_subscription_tmdb_detail", return_value={}),
+                patch.object(
+                    self.service,
+                    "get_subscription_detail",
+                    return_value={
+                        "sources": [{"name": "盘搜", "status": status, "items": []}]
+                    },
+                ),
+                patch.object(self.service, "notify_event") as notify,
+            ):
+                updated, used = self.service._check_subscription_once(
+                    subscription, state, automation, now, 10
+                )
+            self.assertEqual(used, 0)
+            self.assertEqual(updated["last_result"], "error")
+            self.assertEqual(updated["missing_since"], original_missing)
+            self.assertFalse(updated.get("notified_missing"))
+            notify.assert_not_called()
+
+    def test_theater45_movie_uses_new_interval(self) -> None:
+        now = datetime.now(timezone.utc)
+        subscription = {"media_type": "movie", "tmdb_id": "1"}
+        automation = self._automation(check={"movie_start": "theater45"})
+        detail = {"release_date": (self.today - timedelta(days=45)).isoformat()}
+        self.assertEqual(
+            self.service._subscription_interval_minutes(
+                subscription, detail, automation, now
+            ),
+            60,
+        )
+        automation = self._automation(check={"movie_start": "now"})
+        detail = {
+            "release_date": (self.today - timedelta(days=60)).isoformat(),
+            "release_dates": {
+                "results": [
+                    {
+                        "release_dates": [
+                            {
+                                "type": 4,
+                                "release_date": (self.today - timedelta(days=5)).isoformat(),
+                            }
+                        ]
+                    }
+                ]
+            },
+        }
+        self.assertEqual(
+            self.service._subscription_interval_minutes(
+                subscription, detail, automation, now
+            ),
+            60,
         )
 
     def test_tick_does_nothing_when_disabled(self) -> None:
