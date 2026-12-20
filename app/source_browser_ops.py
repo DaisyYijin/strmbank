@@ -714,11 +714,48 @@ def _re0_on_login_page(browser: CDPBrowser) -> bool:
         return False
 
 
+def _re0_restore_local_storage(browser: CDPBrowser, state: dict) -> None:
+    """Restore only web storage; RE0's auth lives in IndexedDB and cookies must stay fresh."""
+    data: dict[str, dict] = {}
+    for key in ("local", "session"):
+        raw = state.get(key)
+        try:
+            value = json.loads(raw) if isinstance(raw, str) else raw
+        except Exception:  # noqa: BLE001
+            value = {}
+        data[key] = value if isinstance(value, dict) else {}
+    if not data["local"] and not data["session"]:
+        return
+    try:
+        browser.evaluate(
+            "(data => { for (const key of Object.keys(data.local)) localStorage.setItem(key, data.local[key]); "
+            "for (const key of Object.keys(data.session)) sessionStorage.setItem(key, data.session[key]); return true; })("
+            + json.dumps(data, ensure_ascii=False)
+            + ")"
+        )
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _re0_dialog_open(browser: CDPBrowser) -> bool:
+    """True while the site's announcement modal is blocking the page."""
+    try:
+        return bool(browser.evaluate(
+            "(() => [...document.querySelectorAll('[role=\"dialog\"], [role=\"alertdialog\"]')]"
+            ".some(el => el.getClientRects().length > 0 && (el.innerText || '').includes('公告')))()",
+            await_promise=False,
+        ))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _re0_login(base: str, username: str, password: str, browser_config: dict, storage_state: dict | None = None) -> tuple[CDPBrowser | None, str]:
     browser = None
     try:
         # RE0 把会话绑定在浏览器 IndexedDB（hdh-secure-bind），换浏览器恢复后会被踢回登录页，所以总是重新登录。
         browser = _browser(base, browser_config)
+        if isinstance(storage_state, dict):
+            _re0_restore_local_storage(browser, storage_state)
         user_sel = "input[name='username'], input[name='email'], input[type='email'], input[autocomplete='username'], input[placeholder*='邮箱'], input[placeholder*='email'], input[placeholder*='用户名']"
         pass_sel = "input[name='password'], input[type='password']"
         menu_sel = "button[aria-label='打开用户菜单'], button[aria-label='Open user menu']"
@@ -945,12 +982,12 @@ def re0_browser_operation(
         while time.time() < deadline:
             try:
                 raw = str(browser.evaluate(
-                    """() => [...document.scripts].flatMap(script => {
+                    """(() => [...document.scripts].flatMap(script => {
                         const text = (script.textContent || '').trim(), prefix = 'self.__next_f.push(';
                         if (!text.startsWith(prefix)) return [];
                         try { const value = JSON.parse(text.slice(prefix.length, text.lastIndexOf(')'))); return value[0] === 1 && typeof value[1] === 'string' ? [value[1]] : []; }
                         catch { return []; }
-                    }).join('')""",
+                    }).join(''))()""",
                     await_promise=False,
                 ) or "")
             except Exception:  # noqa: BLE001
@@ -1049,7 +1086,7 @@ def _parse_re0_checkin_toast(text: str, status: str) -> tuple[bool, str, bool]:
         return False, "", False
     low = clean.lower()
     if any(word in low for word in ("已经签到", "已签到", "签到过", "明天再来", "already checked in", "already checked-in", "already signed in")):
-        return True, "今日已签到：" + clean, True
+        return True, "今日已签到", True
     if status == "error" or any(word in low for word in ("失败", "错误", "异常", "请先登录", "未登录", "error", "failed")):
         return False, clean, True
     if status == "success" or any(word in low for word in ("签到成功", "check-in successful", "check in successful")):
@@ -1080,12 +1117,12 @@ def re0_browser_checkin(
                 "message": "RE0 登录状态未生效，页面仍停留在登录页；请检查账号密码或站点人机验证",
             }
         browser.evaluate(
-            """() => {
+            """(() => {
                 const visible = (el) => el && el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
                 const close = [...document.querySelectorAll('button')].find(el => visible(el) && /^(我知道了(\\s*[（(].*?[)）])?|保存并启用推荐|Got it)$/.test((el.innerText || '').trim()));
                 if (close) close.click();
                 window.__s115Toasts = [];
-                const seen = new Map(), selector = '[data-slot="toast"], [role="alert"], [role="alertdialog"]';
+                const seen = new Map(), selector = '[data-slot="toast"], [role="alert"], [role="alertdialog"], .toast';
                 const boxes = () => [...new Set([...document.querySelectorAll(selector)].map(el => el.closest('[data-slot="toast"]') || el))];
                 const collect = () => {
                     for (const el of boxes()) {
@@ -1098,7 +1135,7 @@ def re0_browser_checkin(
                 };
                 window.__s115Obs = new MutationObserver(collect);
                 window.__s115Obs.observe(document.body, {childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class']});
-            }""",
+            })()""",
             await_promise=False,
         )
         def real_click(rect: Any) -> bool:
@@ -1161,7 +1198,9 @@ def re0_browser_checkin(
                 """(() => {
                     const visible = (el) => el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
                     const buttons = [...document.querySelectorAll('button')].filter(visible);
-                    const close = buttons.find(el => /^(我知道了(\\s*[（(].*?[)）])?|保存并启用推荐|Got it|Save and enable recommendations)$/i.test((el.innerText || '').trim()));
+                    const close = buttons.find(el => !el.disabled && (
+                        /^(我知道了(\\s*[（(].*?[)）])?|保存并启用推荐|Got it|Save and enable recommendations)$/i.test((el.innerText || '').trim())
+                    ));
                     if (close) close.click();
                 })()""",
                 await_promise=False,
@@ -1169,24 +1208,46 @@ def re0_browser_checkin(
 
         clicked = False
         menu_opened = False
-        target_rect = None
         last_menu_click = 0.0
-        deadline = time.time() + 10
+        last_checkin_click = 0.0
+        deadline = time.time() + 30
         while time.time() < deadline:
             if _re0_on_login_page(browser):
                 return {"ok": False, "message": "RE0 登录状态已失效，请重新测试连接"}
+            try:
+                toasts = browser.evaluate("window.__s115Toasts || []", await_promise=False) or []
+            except Exception:  # noqa: BLE001
+                toasts = []
+            for toast in reversed(toasts):
+                if not isinstance(toast, dict):
+                    continue
+                ok, text, done = _parse_re0_checkin_toast(str(toast.get("text") or ""), str(toast.get("status") or ""))
+                if done:
+                    return {
+                        "ok": bool(ok),
+                        "message": text,
+                        "storage_state": browser.storage_snapshot(base),
+                    }
+            if _re0_dialog_open(browser):
+                close_dialogs()
+                time.sleep(0.35)
+                continue
             close_dialogs()
             target_rect = checkin_rect()
-            if target_rect is not None:
-                break
-            menu = menu_rect()
-            if menu is not None and time.time() - last_menu_click >= 1.0:
-                if real_click(menu):
-                    menu_opened = True
-                    last_menu_click = time.time()
+            if target_rect is None:
+                if not clicked or time.time() - last_checkin_click >= 5.0:
+                    menu = menu_rect()
+                    if menu is not None and time.time() - last_menu_click >= 1.0:
+                        if real_click(menu):
+                            menu_opened = True
+                            last_menu_click = time.time()
+                time.sleep(0.35)
+                continue
+            if time.time() - last_checkin_click >= 2.0:
+                if real_click(target_rect):
+                    clicked = True
+                    last_checkin_click = time.time()
             time.sleep(0.35)
-        if target_rect is not None:
-            clicked = real_click(target_rect)
         if not clicked:
             try:
                 title = str(browser.evaluate("document.title", await_promise=False) or "")
@@ -1206,26 +1267,6 @@ def re0_browser_checkin(
                 + "）"
                 + detail,
             }
-        time.sleep(0.4)
-        deadline = time.time() + 25
-        while time.time() < deadline:
-            if _re0_on_login_page(browser):
-                return {"ok": False, "message": "RE0 签到后页面回到登录页，请重新登录"}
-            try:
-                toasts = browser.evaluate("() => window.__s115Toasts || []", await_promise=False) or []
-            except Exception:  # noqa: BLE001
-                toasts = []
-            for toast in reversed(toasts):
-                if not isinstance(toast, dict):
-                    continue
-                ok, text, done = _parse_re0_checkin_toast(str(toast.get("text") or ""), str(toast.get("status") or ""))
-                if done:
-                    return {
-                        "ok": bool(ok),
-                        "message": text,
-                        "storage_state": browser.storage_snapshot(base),
-                    }
-            time.sleep(0.35)
         return {"ok": False, "message": "RE0 签到：等待结果超时，站点可能改版或网络较慢"}
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "message": f"RE0 签到失败：{exc}"}
