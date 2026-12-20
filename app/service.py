@@ -181,16 +181,6 @@ def _automation_text(
     return value
 
 
-def _automation_choice(
-    value: object, default: str, allowed: tuple[str, ...], label: str, strict: bool
-) -> str:
-    if not isinstance(value, str) or value not in allowed:
-        if strict:
-            raise ServiceError(f"{label}格式有误", 400, "invalid_subscription_automation")
-        return default
-    return value
-
-
 class ServiceError(Exception):
     def __init__(self, message: str, status: int = 400, code: str = "bad_request"):
         super().__init__(message)
@@ -2619,7 +2609,7 @@ class AppService:
                 "cron": "0 * * * *",
             },
             "filters": {
-                "priority": "basic",
+                "use_wash": False,
                 "top_n": 0,
                 "chinese_subs": False,
                 "min_size_gb": 0.0,
@@ -2657,6 +2647,14 @@ class AppService:
                 if key in override_section:
                     value = override_section[key]
                 merged[section][key] = value
+            if (
+                section == "filters"
+                and "use_wash" not in base_section
+                and "use_wash" not in override_section
+            ):
+                merged[section]["use_wash"] = (
+                    str(base_section.get("priority") or "") == "wash"
+                )
         return merged
 
     @classmethod
@@ -2747,11 +2745,10 @@ class AppService:
                 "cron": cron_expression,
             },
             "filters": {
-                "priority": _automation_choice(
-                    filters.get("priority", d_filters["priority"]),
-                    d_filters["priority"],
-                    ("basic", "wash", "custom"),
-                    "资源优先级",
+                "use_wash": _automation_bool(
+                    filters.get("use_wash", d_filters["use_wash"]),
+                    d_filters["use_wash"],
+                    "跟随洗版策略",
                     strict,
                 ),
                 "top_n": _automation_int(

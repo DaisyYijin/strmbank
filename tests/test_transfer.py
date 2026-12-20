@@ -170,6 +170,8 @@ class TransferServiceTests(unittest.TestCase):
         initial = self.service.get_subscription_automation_settings()
         self.assertFalse(initial["check"]["enabled"])
         self.assertEqual(initial["check"]["cron"], "0 * * * *")
+        self.assertFalse(initial["filters"]["use_wash"])
+        self.assertNotIn("priority", initial["filters"])
         self.assertEqual(
             initial["notify"]["events"],
             ["new_resources", "new_subscription", "manual_transfer", "long_not_found"],
@@ -185,6 +187,7 @@ class TransferServiceTests(unittest.TestCase):
                     "cron": "*/30 * * * *",
                 },
                 "filters": {
+                    "use_wash": True,
                     "top_n": 3,
                     "chinese_subs": True,
                     "min_size_gb": 2,
@@ -205,7 +208,8 @@ class TransferServiceTests(unittest.TestCase):
         self.assertTrue(updated["filters"]["chinese_subs"])
         self.assertEqual(updated["filters"]["min_size_gb"], 2)
         self.assertEqual(updated["filters"]["max_size_gb"], 50)
-        self.assertEqual(updated["filters"]["priority"], "basic")
+        self.assertTrue(updated["filters"]["use_wash"])
+        self.assertNotIn("priority", updated["filters"])
         self.assertEqual(updated["notify"]["events"], ["new_resources", "long_not_found"])
         self.assertEqual(
             updated["transfer"],
@@ -238,6 +242,49 @@ class TransferServiceTests(unittest.TestCase):
         current = self.service.get_subscription_automation_settings()
         self.assertTrue(current["check"]["enabled"])
         self.assertEqual(current["filters"]["max_size_gb"], 50)
+
+    def test_legacy_priority_wash_migrates_to_use_wash(self) -> None:
+        import json
+
+        with self.service.db() as conn:
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (
+                    "subscription_automation_settings",
+                    json.dumps(
+                        {
+                            "filters": {
+                                "priority": "wash",
+                                "custom_priority": "FRDS,中字",
+                            }
+                        }
+                    ),
+                ),
+            )
+        saved = self.service.get_subscription_automation_settings()
+        self.assertTrue(saved["filters"]["use_wash"])
+        self.assertEqual(saved["filters"]["custom_priority"], "FRDS,中字")
+        self.assertNotIn("priority", saved["filters"])
+
+        with self.service.db() as conn:
+            conn.execute(
+                "UPDATE meta SET value = ? WHERE key = ?",
+                (
+                    json.dumps(
+                        {
+                            "filters": {
+                                "priority": "custom",
+                                "custom_priority": "中字",
+                            }
+                        }
+                    ),
+                    "subscription_automation_settings",
+                ),
+            )
+        saved = self.service.get_subscription_automation_settings()
+        self.assertFalse(saved["filters"]["use_wash"])
+        self.assertEqual(saved["filters"]["custom_priority"], "中字")
 
     def test_notification_command_accepts_links_and_lists_tasks(self) -> None:
         with patch.object(
