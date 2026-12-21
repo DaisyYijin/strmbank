@@ -514,6 +514,8 @@ def _p115_dirs_from_entries(entries: object, base_path: str) -> list[dict]:
                 is_dir = not attr.get("sha1")
             elif "cid" in attr:
                 is_dir = "fid" not in attr
+            elif "f" in attr:
+                is_dir = str(attr.get("f")) == "0"
             else:
                 is_dir = not ("s" in attr or "fs" in attr)
         if not is_dir:

@@ -2401,71 +2401,28 @@ class OrganizerServiceTests(unittest.TestCase):
             )
         )
 
-    def test_aliyun_refresh_falls_back_to_oplist(self) -> None:
+    def test_aliyun_refresh_does_not_fall_back_to_oplist(self) -> None:
         self.service.update_aliyun_config({"refresh_token": "refresh-token"})
         calls = []
 
-        class FakeResponse:
-            def __init__(self, body):
-                self.body = body
-
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *args):
-                return False
-
-            def read(self):
-                return self.body
-
         def fake_urlopen(request, timeout=15):
-            url = request.full_url
-            calls.append(url)
-            if "/v2/account/token" in url:
-                raise urllib.error.HTTPError(
-                    url,
-                    400,
-                    "Bad Request",
-                    {},
-                    io.BytesIO(b'{"message":"invalid refresh token"}'),
-                )
-            if "/alicloud/renewapi" in url:
-                return FakeResponse(
-                    json.dumps(
-                        {
-                            "access_token": "open-access",
-                            "refresh_token": "new-refresh",
-                        }
-                    ).encode("utf-8")
-                )
-            if "/adrive/v1.0/user/getDriveInfo" in url:
-                return FakeResponse(
-                    json.dumps({"default_drive_id": "drive"}).encode("utf-8")
-                )
-            if "/v2/user/get" in url:
-                return FakeResponse(
-                    json.dumps(
-                        {
-                            "user_id": "u",
-                            "nick_name": "n",
-                            "default_drive_id": "drive",
-                        }
-                    ).encode("utf-8")
-                )
-            raise AssertionError(url)
+            calls.append(request.full_url)
+            raise urllib.error.HTTPError(
+                request.full_url,
+                400,
+                "Bad Request",
+                {},
+                io.BytesIO(b'{"message":"invalid refresh token"}'),
+            )
 
         with patch(
             "app.service.urllib.request.urlopen", side_effect=fake_urlopen
         ):
-            token, drive_id = self.service._aliyun_access_context()
-        self.assertEqual(token, "open-access")
-        self.assertEqual(drive_id, "drive")
-        self.assertTrue(
-            any("/alicloud/renewapi" in url for url in calls)
-        )
-        self.assertTrue(
-            any("driver_txt=alicloud_qr" in url for url in calls)
-        )
+            with self.assertRaises(ServiceError):
+                self.service._aliyun_access_context()
+        self.assertTrue(calls)
+        self.assertTrue(all("/v2/account/token" in url for url in calls))
+        self.assertFalse(any("oplist" in url or "renewapi" in url for url in calls))
 
 
 class FakeP115OrganizerBackend:
