@@ -6,6 +6,7 @@ import json
 import posixpath
 import threading
 import time
+import unicodedata
 import xml.etree.ElementTree as ET
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
@@ -550,6 +551,12 @@ def _p115_dirs_from_entries(entries: object, base_path: str) -> list[dict]:
             raw_id = attr.get("file_id")
         if raw_id in (None, ""):
             raw_id = attr.get("category_id")
+        if raw_id in (None, ""):
+            raw_id = attr.get("fileId")
+        if raw_id in (None, ""):
+            raw_id = attr.get("categoryId")
+        if raw_id in (None, ""):
+            raw_id = attr.get("fid")
         try:
             child_cid = str(int(raw_id)) if raw_id not in (None, "") else None
         except (TypeError, ValueError):
@@ -666,6 +673,17 @@ def browse_p115_directories(
             match = next(
                 (item for item in children if item["name"] == part), None
             )
+            if match is None:
+                normalized_part = unicodedata.normalize("NFKC", part).strip().casefold()
+                match = next(
+                    (
+                        item
+                        for item in children
+                        if unicodedata.normalize("NFKC", item["name"]).strip().casefold()
+                        == normalized_part
+                    ),
+                    None,
+                )
             if not match or "cid" not in match:
                 raise SourceError(
                     f"115 目录不存在或当前 Cookies 无权访问：{current}"
