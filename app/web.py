@@ -685,6 +685,13 @@ class WebHandler(BaseHTTPRequestHandler):
             return allow({"POST": WebHandler._api_subscriptions_adult_add})
         if path == "/api/subscriptions/adult/search":
             return allow({"POST": WebHandler._api_subscriptions_adult_search})
+        if path == "/api/subscriptions/adult/sources":
+            return allow(
+                {
+                    "GET": WebHandler._api_subscriptions_adult_sources_get,
+                    "POST": WebHandler._api_subscriptions_adult_sources_update,
+                }
+            )
         if path == "/api/subscriptions/complete":
             return allow({"POST": WebHandler._api_subscriptions_complete})
         if path == "/api/subscriptions/remove":
@@ -1206,6 +1213,16 @@ class WebHandler(BaseHTTPRequestHandler):
         self, service, session, token, method, path, query
     ) -> None:
         self._send_json(200, service.search_adult_subscriptions(self._read_json()))
+
+    def _api_subscriptions_adult_sources_get(
+        self, service, session, token, method, path, query
+    ) -> None:
+        self._send_json(200, {"adult_sources": service.get_adult_subscription_sources()})
+
+    def _api_subscriptions_adult_sources_update(
+        self, service, session, token, method, path, query
+    ) -> None:
+        self._send_json(200, service.update_adult_subscription_sources(self._read_json()))
 
     def _api_subscriptions_complete(
         self, service, session, token, method, path, query

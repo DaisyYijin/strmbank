@@ -15,6 +15,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 from . import notifications
 from .cloud import (
@@ -2370,9 +2371,38 @@ def search_metatube(query: str, settings: dict, proxy: str = "") -> list[dict]:
     raw_items = payload.get("data") if isinstance(payload, dict) else None
     if not isinstance(raw_items, list):
         return []
+    raw_items = [item for item in raw_items if isinstance(item, dict)][:36]
+
+    def enrich(item: dict) -> dict:
+        provider = str(item.get("provider") or "").strip()
+        movie_id = str(item.get("id") or "").strip()
+        if not provider or not movie_id:
+            return item
+        try:
+            detail_request = urllib.request.Request(
+                f"{server}/v1/movies/{urllib.parse.quote(provider, safe='')}/{urllib.parse.quote(movie_id, safe='')}",
+                headers=headers,
+            )
+            detail_payload = _request_json(
+                detail_request,
+                proxy=proxy,
+                label="MetaTube 详情",
+                timeout=12,
+            )
+            detail = detail_payload.get("data") if isinstance(detail_payload, dict) else None
+            if isinstance(detail, dict):
+                merged = dict(item)
+                merged.update({key: value for key, value in detail.items() if value not in (None, "", [])})
+                return merged
+        except Exception:  # noqa: BLE001 - search result remains usable without detail
+            pass
+        return item
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        enriched_items = list(pool.map(enrich, raw_items))
     results: list[dict] = []
     seen: set[str] = set()
-    for item in raw_items[:80]:
+    for item in enriched_items:
         if not isinstance(item, dict):
             continue
         code = _normalize_adult_code(
@@ -2391,7 +2421,7 @@ def search_metatube(query: str, settings: dict, proxy: str = "") -> list[dict]:
         performers = [str(actor).strip() for actor in actors if str(actor).strip()]
         studio = str(item.get("maker") or item.get("label") or "").strip()
         cover = ""
-        for cover_key in ("cover_url", "big_cover_url", "poster_url", "thumb_url", "big_thumb_url", "cover", "thumb", "image", "img"):
+        for cover_key in ("cover_url", "big_cover_url", "thumb_url", "big_thumb_url", "poster_url", "cover", "thumb", "image", "img"):
             value = item.get(cover_key)
             if isinstance(value, str) and value.strip():
                 cover = value.strip()
@@ -2399,6 +2429,17 @@ def search_metatube(query: str, settings: dict, proxy: str = "") -> list[dict]:
                     cover = server + cover
                 break
         release_date = str(item.get("release_date") or "").strip()
+        raw_genres = item.get("genres") or item.get("tags") or []
+        genres = (
+            [str(value).strip() for value in raw_genres if str(value).strip()]
+            if isinstance(raw_genres, list)
+            else []
+        )
+        censored_text = " ".join([title, str(item.get("series") or ""), *genres]).lower()
+        adult_censored = "无码" if any(
+            marker in censored_text
+            for marker in ("无码", "無碼", "uncensored", "无修正", "無修正")
+        ) else "有码"
         results.append(
             {
                 "code": code,
@@ -2410,6 +2451,8 @@ def search_metatube(query: str, settings: dict, proxy: str = "") -> list[dict]:
                 "poster_url": cover,
                 "series": str(item.get("series") or "").strip(),
                 "provider": str(item.get("provider") or "").strip(),
+                "genres": genres,
+                "adult_censored": adult_censored,
             }
         )
     return results

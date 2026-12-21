@@ -138,6 +138,10 @@
     adultLoading: false,
     adultSearched: false,
     adultBrowseAttempted: false,
+    adultFilterYear: "",
+    adultFilterGenre: "",
+    adultFilterStudio: "",
+    adultSort: "newest",
     subscriptionDiscoverRequestId: 0,
     subscriptionSort: "popularity",
     subscriptionSettings: null,
@@ -1996,7 +2000,30 @@
     const items = (Array.isArray(data.items) ? data.items : []).filter(
       (item) => item.media_type === "adult"
     );
-    const results = Array.isArray(state.adultResults) ? state.adultResults : [];
+    const allResults = Array.isArray(state.adultResults) ? state.adultResults : [];
+    const yearValue = (item) => String(item.year || item.release_date || "").slice(0, 4);
+    const yearOptions = Array.from(new Set(allResults.map(yearValue).filter((value) => /^\d{4}$/.test(value))))
+      .sort()
+      .reverse();
+    const genreValues = Array.from(new Set(allResults.flatMap((item) => Array.isArray(item.genres) ? item.genres : [])))
+      .filter(Boolean)
+      .slice(0, 18);
+    const studioValues = Array.from(new Set(allResults.map((item) => item.studio || "").filter(Boolean))).slice(0, 12);
+    const selectedYear = state.adultFilterYear || "";
+    const selectedGenre = state.adultFilterGenre || "";
+    const selectedStudio = state.adultFilterStudio || "";
+    const results = allResults.filter((item) => {
+      const year = yearValue(item);
+      if (selectedYear === "recent" && !(Number(year) >= new Date().getFullYear() - 2)) return false;
+      if (selectedYear && selectedYear !== "recent" && year !== selectedYear) return false;
+      if (selectedGenre && !(Array.isArray(item.genres) && item.genres.includes(selectedGenre))) return false;
+      if (selectedStudio && item.studio !== selectedStudio) return false;
+      return true;
+    }).sort((left, right) => {
+      if (state.adultSort === "title") return String(left.title || "").localeCompare(String(right.title || ""), "zh-CN");
+      return String(right.release_date || "").localeCompare(String(left.release_date || ""));
+    });
+    const adultSources = data.adult_sources || {};
     const resultCardHtml = (item) => {
       const code = item.code || "";
       const details = [item.actress, item.studio, item.release_date].filter(Boolean).join(" · ");
@@ -2052,9 +2079,30 @@
           </div>
         </div>
         <form id="adult-search-form" class="adult-search-form" novalidate>
+          <span class="cinema-search-icon">${icon("search", 18)}</span>
           <input name="query" type="search" value="${esc(state.adultQuery || "")}" placeholder="搜索番号、女优、片商或关键词，例如 SSIS-123" autocomplete="off" aria-label="搜索小姐姐影片">
+          ${state.adultQuery ? `<button type="button" class="adult-search-clear" data-action="clear-adult-search" aria-label="清空搜索">${icon("x", 15)}</button>` : ""}
           <button type="submit" class="btn btn-primary">${icon("search", 15)}搜索</button>
         </form>
+        ${allResults.length ? `<div class="adult-filter-panel">
+          <div class="adult-filter-head">
+            <span>筛选结果</span>
+            <label class="subscription-sort-inline"><span>排序</span><select id="adult-sort"><option value="newest" ${state.adultSort === "newest" ? "selected" : ""}>最新发行</option><option value="title" ${state.adultSort === "title" ? "selected" : ""}>标题排序</option></select></label>
+          </div>
+          <div class="subscription-chip-row"><span class="subscription-chip-label">年代：</span><div class="subscription-chip-list">
+            <button type="button" class="subscription-chip ${!selectedYear ? "active" : ""}" data-action="adult-filter" data-filter="year" data-value="">全部</button>
+            <button type="button" class="subscription-chip ${selectedYear === "recent" ? "active" : ""}" data-action="adult-filter" data-filter="year" data-value="recent">近三年</button>
+            ${yearOptions.map((value) => `<button type="button" class="subscription-chip ${selectedYear === value ? "active" : ""}" data-action="adult-filter" data-filter="year" data-value="${esc(value)}">${esc(value)}</button>`).join("")}
+          </div></div>
+          ${genreValues.length ? `<div class="subscription-chip-row"><span class="subscription-chip-label">类型：</span><div class="subscription-chip-list">
+            <button type="button" class="subscription-chip ${!selectedGenre ? "active" : ""}" data-action="adult-filter" data-filter="genre" data-value="">全部</button>
+            ${genreValues.map((value) => `<button type="button" class="subscription-chip ${selectedGenre === value ? "active" : ""}" data-action="adult-filter" data-filter="genre" data-value="${esc(value)}">${esc(value)}</button>`).join("")}
+          </div></div>` : ""}
+          ${studioValues.length ? `<div class="subscription-chip-row"><span class="subscription-chip-label">片商：</span><div class="subscription-chip-list">
+            <button type="button" class="subscription-chip ${!selectedStudio ? "active" : ""}" data-action="adult-filter" data-filter="studio" data-value="">全部</button>
+            ${studioValues.map((value) => `<button type="button" class="subscription-chip ${selectedStudio === value ? "active" : ""}" data-action="adult-filter" data-filter="studio" data-value="${esc(value)}">${esc(value)}</button>`).join("")}
+          </div></div>` : ""}
+        </div>` : ""}
         ${state.adultLoading
           ? `<div class="empty-state compact"><span class="spinner"></span><h3>正在搜索小姐姐影片…</h3></div>`
           : state.adultSearched
@@ -2073,6 +2121,18 @@
           </form>
         </details>
         <div class="form-error" id="adult-subscription-error" role="alert" hidden></div>
+        <details class="adult-add-by-code adult-source-settings">
+          <summary>小姐姐订阅源设置</summary>
+          <form id="adult-sources-form" class="adult-sources-form" novalidate>
+            <label class="subscription-provider-check"><input type="checkbox" name="use_existing_sources" ${adultSources.use_existing_sources !== false ? "checked" : ""}><span>同时使用已启用的普通订阅源（观影、不太灵、RE0、颠影、盘搜、TG 频道）</span></label>
+            <label class="subscription-provider-check"><input type="checkbox" name="nyaa_enabled" ${adultSources.nyaa_enabled ? "checked" : ""}><span>启用 Sukebei Nyaa 磁力搜索</span></label>
+            <div class="field">
+              <label for="adult-nyaa-base-url">Sukebei Nyaa 站点地址</label>
+              <input id="adult-nyaa-base-url" name="nyaa_base_url" type="url" value="${esc(adultSources.nyaa_base_url || "https://sukebei.nyaa.si")}" placeholder="https://sukebei.nyaa.si" spellcheck="false" autocomplete="off">
+              <span class="help">启用后会按番号搜索 Nyaa RSS 磁力链接，并通过 115 离线下载；搜索依赖网络是否能访问该站点。</span>
+            </div>
+          </form>
+        </details>
         <h3 class="adult-subscribed-title">已订阅小姐姐</h3>
         ${items.length
           ? `<div class="subscription-grid following-grid adult-subscription-grid">${items.map(cardHtml).join("")}</div>`
@@ -2090,6 +2150,9 @@
     }
     if (button) setButtonBusy(button, true, "搜索中…");
     state.adultQuery = query;
+    state.adultFilterYear = "";
+    state.adultFilterGenre = "";
+    state.adultFilterStudio = "";
     state.adultLoading = true;
     state.adultSearched = false;
     render();
@@ -2108,6 +2171,37 @@
     } finally {
       state.adultLoading = false;
       render();
+    }
+  }
+
+  function clearAdultSearch() {
+    state.adultQuery = "";
+    state.adultResults = null;
+    state.adultSearched = false;
+    state.adultBrowseAttempted = false;
+    state.adultFilterYear = "";
+    state.adultFilterGenre = "";
+    state.adultFilterStudio = "";
+    render();
+  }
+
+  async function saveAdultSourceSettings(form) {
+    if (!form) return;
+    const payload = {
+      use_existing_sources: Boolean(form.elements.use_existing_sources?.checked),
+      nyaa_enabled: Boolean(form.elements.nyaa_enabled?.checked),
+      nyaa_base_url: String(form.elements.nyaa_base_url?.value || "").trim(),
+    };
+    try {
+      const data = await api("/api/subscriptions/adult/sources", {
+        method: "POST",
+        body: payload,
+      });
+      state.subscriptions = data;
+      showToast("小姐姐订阅源设置已保存", "success");
+      render();
+    } catch (error) {
+      if (error.status !== 401) showToast(error.message || "保存小姐姐订阅源设置失败", "error");
     }
   }
 
@@ -7996,6 +8090,18 @@ KR 韩国/南朝鲜 · PT 葡萄牙 · MN 蒙古国/蒙古</code></pre></details
       case "adult-subscribe-result":
         await subscribeAdultCode(actionEl, actionEl.dataset.code || "");
         break;
+      case "adult-filter": {
+        const key = actionEl.dataset.filter || "";
+        const value = actionEl.dataset.value || "";
+        if (key === "year") state.adultFilterYear = value;
+        else if (key === "genre") state.adultFilterGenre = value;
+        else if (key === "studio") state.adultFilterStudio = value;
+        render();
+        break;
+      }
+      case "clear-adult-search":
+        clearAdultSearch();
+        break;
       case "select-subscription-automation": {
       const nextSection = ["check", "filters", "notify", "transfer"].includes(
           actionEl.dataset.section
@@ -8429,6 +8535,8 @@ KR 韩国/南朝鲜 · PT 葡萄牙 · MN 蒙古国/蒙古</code></pre></details
       await addAdultSubscription(form);
     else if (form.id === "adult-search-form")
       await searchAdultSubscriptions(form, form.querySelector('button[type="submit"]'));
+    else if (form.id === "adult-sources-form")
+      await saveAdultSourceSettings(form);
     else if (form.id === "aliyun-config-form")
       await saveAliyunConfig(form);
     else if (form.id === "p115-checkin-form")
@@ -8554,6 +8662,11 @@ KR 韩国/南朝鲜 · PT 葡萄牙 · MN 蒙古国/蒙古</code></pre></details
     ) {
       state.subscriptionSort = target.value || "popularity";
       await runSubscriptionDiscover();
+      return;
+    }
+    if (target instanceof HTMLSelectElement && target.id === "adult-sort") {
+      state.adultSort = target.value === "title" ? "title" : "newest";
+      render();
       return;
     }
     if (target instanceof HTMLSelectElement && target.id === "logs-source-filter") {
@@ -8962,6 +9075,10 @@ KR 韩国/南朝鲜 · PT 葡萄牙 · MN 蒙古国/蒙古</code></pre></details
       if (form.id === "sync-config-form") {
         form.querySelector('[data-action="save-sync-config"]')?.remove();
         wireAutoSaveScope(form, () => saveSyncConfig({ showSuccess: true, rerender: true }));
+        return;
+      }
+      if (form.id === "adult-sources-form") {
+        wireAutoSaveScope(form, () => saveAdultSourceSettings(form));
       }
     });
     const cronButton = root.querySelector('[data-action="save-sync-cron"]');

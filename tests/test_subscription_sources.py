@@ -252,6 +252,22 @@ class SubscriptionSourceTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("验证码错误", message)
 
+    def test_sukebei_nyaa_rss_returns_magnets(self) -> None:
+        rss = b"""<?xml version="1.0" encoding="utf-8"?>
+<rss xmlns:nyaa="https://sukebei.nyaa.si/xmlns/nyaa"><channel><item>
+<title>SSIS-123 Test</title><link>https://sukebei.nyaa.si/download/1.torrent</link>
+<nyaa:infoHash>ABCDEF1234567890</nyaa:infoHash><nyaa:seeders>12</nyaa:seeders><nyaa:size>1.2 GiB</nyaa:size>
+</item></channel></rss>"""
+        with patch.object(subscription_sources, "_get", return_value=(200, rss)):
+            result = subscription_sources.search_sukebei_nyaa(
+                "https://sukebei.nyaa.si", "SSIS-123"
+            )
+        self.assertEqual(result["status"], "ok")
+        item = result["items"][0]
+        self.assertEqual(item["title"], "SSIS-123 Test")
+        self.assertIn("magnet:?xt=urn:btih:ABCDEF1234567890", item["url"])
+        self.assertEqual(item["seeders"], "12")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -64,6 +64,7 @@ from .subscription_sources import (
     parse_guanying_search_results,
     search_pansou,
     search_source,
+    search_sukebei_nyaa,
     USER_AGENT as GUANYING_USER_AGENT,
 )
 from .source_browser_ops import (
@@ -5215,8 +5216,32 @@ class AppService:
             project_proxy = str(self.get_settings().get("project_proxy") or "").strip()
         except Exception:  # noqa: BLE001
             project_proxy = ""
+        adult_sources = (
+            self.get_adult_subscription_sources() if media_type == "adult" else None
+        )
 
         def lookup(name: str) -> dict:
+            if name == "Sukebei Nyaa":
+                if not adult_sources or not adult_sources.get("nyaa_enabled"):
+                    return {
+                        "name": name,
+                        "enabled": False,
+                        "status": "disabled",
+                        "message": "Sukebei Nyaa 订阅源尚未启用",
+                        "items": [],
+                    }
+                result = search_sukebei_nyaa(
+                    str(adult_sources.get("nyaa_base_url") or "https://sukebei.nyaa.si"),
+                    query,
+                    proxy=project_proxy,
+                )
+                return {
+                    "name": name,
+                    "enabled": True,
+                    "status": result.get("status", "empty"),
+                    "message": result.get("message", ""),
+                    "items": result.get("items") or [],
+                }
             provider = config["providers"].get(name) or {}
             if not provider.get("enabled"):
                 return {
@@ -5224,6 +5249,18 @@ class AppService:
                     "enabled": False,
                     "status": "disabled",
                     "message": "该来源尚未启用",
+                    "items": [],
+                }
+            if (
+                media_type == "adult"
+                and adult_sources is not None
+                and not adult_sources.get("use_existing_sources", True)
+            ):
+                return {
+                    "name": name,
+                    "enabled": False,
+                    "status": "disabled",
+                    "message": "小姐姐订阅源设置中已关闭普通订阅源",
                     "items": [],
                 }
             if name == "观影":
@@ -5300,6 +5337,11 @@ class AppService:
 
         requested_source = str(payload.get("source") or "").strip()
         all_names = list(self._subscription_provider_names())
+        if media_type == "adult" and adult_sources is not None:
+            if not adult_sources.get("use_existing_sources", True):
+                all_names = []
+            if adult_sources.get("nyaa_enabled"):
+                all_names.append("Sukebei Nyaa")
         names = [requested_source] if requested_source in all_names else all_names
         with ThreadPoolExecutor(max_workers=min(4, max(1, len(names)))) as pool:
             sources = list(pool.map(lookup, names))
@@ -5816,6 +5858,7 @@ class AppService:
             "total": len(items),
             "tmdb_configured": bool(str(settings.get("tmdb_api_key") or "").strip()),
             "automation": automation,
+            "adult_sources": self.get_adult_subscription_sources(),
         }
 
     def check_subscription_now(self, payload: object) -> dict:
@@ -5943,6 +5986,57 @@ class AppService:
         result = self.get_subscriptions()
         result["already_subscribed"] = already
         result["metadata_found"] = metadata_found
+        return result
+
+    @staticmethod
+    def _adult_subscription_source_defaults() -> dict:
+        return {
+            "use_existing_sources": True,
+            "nyaa_enabled": False,
+            "nyaa_base_url": "https://sukebei.nyaa.si",
+        }
+
+    def get_adult_subscription_sources(self) -> dict:
+        with self.db() as conn:
+            raw = _meta(conn).get("adult_subscription_sources", "")
+        config = self._adult_subscription_source_defaults()
+        try:
+            stored = json.loads(raw) if raw else {}
+        except (TypeError, json.JSONDecodeError):
+            stored = {}
+        if isinstance(stored, dict):
+            if "use_existing_sources" in stored:
+                config["use_existing_sources"] = bool(stored.get("use_existing_sources"))
+            if "nyaa_enabled" in stored:
+                config["nyaa_enabled"] = bool(stored.get("nyaa_enabled"))
+            base = str(stored.get("nyaa_base_url") or "").strip()
+            if base:
+                config["nyaa_base_url"] = base
+        return config
+
+    def update_adult_subscription_sources(self, payload: object) -> dict:
+        if not isinstance(payload, dict):
+            raise ServiceError("小姐姐订阅源设置格式有误", 400, "invalid_adult_sources")
+        current = self.get_adult_subscription_sources()
+        if "use_existing_sources" in payload:
+            current["use_existing_sources"] = bool(payload.get("use_existing_sources"))
+        if "nyaa_enabled" in payload:
+            current["nyaa_enabled"] = bool(payload.get("nyaa_enabled"))
+        if "nyaa_base_url" in payload:
+            base = str(payload.get("nyaa_base_url") or "").strip().rstrip("/")
+            if base:
+                parsed = urllib.parse.urlsplit(base)
+                if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+                    raise ServiceError("Sukebei Nyaa 站点地址格式有误", 400, "invalid_adult_source_url")
+                current["nyaa_base_url"] = base
+        with self.db() as conn:
+            _set_meta(
+                conn,
+                "adult_subscription_sources",
+                json.dumps(current, ensure_ascii=False),
+            )
+        result = self.get_subscriptions()
+        result["adult_sources"] = current
         return result
 
     def search_adult_subscriptions(self, payload: object) -> dict:

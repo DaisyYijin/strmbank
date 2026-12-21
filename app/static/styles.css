@@ -6841,3 +6841,17 @@ html[data-theme="dark"] .following-episode-chip.done { color: #86efac; }
 .adult-subscribed-title { margin: 16px 0 8px; font-size: 15px; color: var(--text); }
 .subscription-sort-inline { white-space: nowrap; flex: 0 0 auto; }
 .subscription-sort-inline span { white-space: nowrap; flex: 0 0 auto; display: inline-block; }
+/* Adult subscription search and filter refinements */
+.adult-search-form { flex-wrap: nowrap; padding: 5px 6px 5px 14px; }
+.adult-search-form .cinema-search-icon { color: var(--muted); flex: 0 0 auto; }
+.adult-search-form input { flex: 1 1 auto; width: auto; min-width: 0; padding: 0 6px; }
+.adult-search-form .adult-search-clear { width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: var(--panel); color: var(--muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex: 0 0 auto; }
+.adult-search-form .adult-search-clear:hover { color: var(--text); }
+.adult-search-form .btn { flex: 0 0 auto; padding: 0 18px; }
+.adult-filter-panel { margin-bottom: 12px; padding: 10px 12px 4px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel-2); }
+.adult-filter-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--text-soft); font-weight: 600; font-size: 13px; padding-bottom: 7px; }
+.adult-filter-panel .subscription-chip-row { padding: 7px 0; }
+.adult-sources-form { display: flex; flex-direction: column; gap: 10px; }
+.adult-sources-form .field { margin-top: 2px; }
+.adult-source-settings[open] { padding-bottom: 12px; }
+@media (max-width: 540px) { .adult-search-form { flex-wrap: wrap; border-radius: 18px; } .adult-search-form input { min-width: 0; } .adult-search-form .btn { margin-left: auto; } }

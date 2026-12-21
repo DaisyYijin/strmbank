@@ -17,6 +17,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 from typing import Any
 
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
@@ -697,6 +698,65 @@ def search_mukaku(base_url: str, token: str, username: str, password: str, query
         return {"status": "ok", "message": f"找到 {len(items)} 部不太灵影视影片，详情链接可查看资源", "items": items}
     except Exception as exc:  # noqa: BLE001
         return {"status": "error", "message": f"不太灵影视搜索失败：{exc}", "items": []}
+
+
+def search_sukebei_nyaa(base_url: str, query: str, proxy: str = "") -> dict:
+    """Search Sukebei Nyaa RSS by code/keyword and return magnet resources."""
+    base = _normalize_base(base_url, "https://sukebei.nyaa.si")
+    text = str(query or "").strip()
+    if not base:
+        return {"status": "error", "message": "Sukebei Nyaa 站点地址格式有误", "items": []}
+    if not text:
+        return {"status": "empty", "message": "缺少搜索关键词", "items": []}
+    url = f"{base}/?{urllib.parse.urlencode({'page': 'rss', 'q': text, 'c': '0_0', 'f': '0'})}"
+    opener = None
+    if str(proxy or "").strip():
+        normalized = str(proxy).strip()
+        if "://" not in normalized:
+            normalized = "http://" + normalized
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({"http": normalized, "https": normalized})
+        )
+    try:
+        _, raw = _get(url, opener=opener, timeout=20)
+        root = ET.fromstring(raw)
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": f"Sukebei Nyaa 搜索失败：{exc}", "items": []}
+    def nyaa_value(node, local_name: str) -> str:
+        for child in node:
+            if str(child.tag).split("}", 1)[-1] == local_name:
+                return str(child.text or "").strip()
+        return ""
+
+    items: list[dict] = []
+    for node in root.findall("./channel/item"):
+        title = str(node.findtext("title") or "").strip()
+        if not title:
+            continue
+        info_hash = nyaa_value(node, "infoHash")
+        link = str(node.findtext("link") or node.findtext("guid") or "").strip()
+        magnet = (
+            f"magnet:?xt=urn:btih:{info_hash}&dn={urllib.parse.quote(title)}"
+            if info_hash
+            else (link if link.startswith("magnet:") else "")
+        )
+        if not magnet:
+            continue
+        items.append(
+            {
+                "title": title,
+                "url": magnet,
+                "type": "magnet",
+                "source": "Sukebei Nyaa",
+                "size": nyaa_value(node, "size"),
+                "seeders": nyaa_value(node, "seeders"),
+            }
+        )
+    return {
+        "status": "ok" if items else "empty",
+        "message": f"找到 {len(items)} 条 Sukebei Nyaa 资源" if items else "Sukebei Nyaa 没有找到匹配资源",
+        "items": items[:100],
+    }
 
 
 def search_source(
