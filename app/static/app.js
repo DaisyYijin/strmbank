@@ -137,6 +137,8 @@
     adultQuery: "",
     adultLoading: false,
     adultSearched: false,
+    adultBrowseAttempted: false,
+    subscriptionDiscoverRequestId: 0,
     subscriptionSort: "popularity",
     subscriptionSettings: null,
     subscriptionBrowserStatus: null,
@@ -1700,13 +1702,24 @@
     const results = Array.isArray(state.subscriptionResults) ? state.subscriptionResults : [];
     const mediaType = ["all", "movie", "tv"].includes(state.subscriptionMediaType) ? state.subscriptionMediaType : "all";
     const mediaOptions = [["all", "全部"], ["movie", "电影"], ["tv", "剧集"]];
-    const genreOptions = [
-      ["", "全部"], ["drama", "剧情"], ["scifi", "科幻"], ["action", "动作"], ["comedy", "喜剧"],
-      ["romance", "爱情"], ["adventure", "冒险"], ["family", "家庭"], ["children", "儿童"], ["music", "音乐"],
-      ["fantasy", "奇幻"], ["animation", "动画"], ["horror", "恐怖"], ["thriller", "惊悚"], ["war", "战争"],
-      ["documentary", "纪录"], ["crime", "犯罪"], ["mystery", "悬疑"], ["western", "西部"], ["history", "历史"],
-      ["reality", "真人秀"], ["talk", "脱口秀"],
+    const movieGenres = [
+      ["drama", "剧情"], ["scifi", "科幻"], ["action", "动作"], ["comedy", "喜剧"],
+      ["romance", "爱情"], ["adventure", "冒险"], ["family", "家庭"], ["music", "音乐"],
+      ["fantasy", "奇幻"], ["animation", "动画"], ["horror", "恐怖"], ["thriller", "惊悚"],
+      ["war", "战争"], ["documentary", "纪录"], ["crime", "犯罪"], ["mystery", "悬疑"],
+      ["western", "西部"], ["history", "历史"],
     ];
+    const tvGenres = [
+      ["drama", "剧情"], ["scifi", "科幻"], ["action", "动作"], ["comedy", "喜剧"],
+      ["adventure", "冒险"], ["family", "家庭"], ["kids", "儿童"], ["animation", "动画"],
+      ["war", "战争"], ["documentary", "纪录"], ["crime", "犯罪"], ["mystery", "悬疑"],
+      ["western", "西部"], ["reality", "真人秀"], ["talk", "脱口秀"], ["soap", "肥皂剧"],
+      ["news", "新闻"],
+    ];
+    const genreMap = new Map();
+    if (mediaType !== "tv") movieGenres.forEach(([value, label]) => genreMap.set(value, label));
+    if (mediaType !== "movie") tvGenres.forEach(([value, label]) => genreMap.set(value, label));
+    const genreOptions = [["", "全部"], ...Array.from(genreMap.entries())];
     const countryOptions = [
       ["", "全部"], ["overseas", "海外"], ["west", "欧美"], ["asia", "亚洲"], ["US", "美国"], ["JP", "日本"],
       ["KR", "韩国"], ["GB", "英国"], ["FR", "法国"], ["DE", "德国"], ["IN", "印度"], ["TH", "泰国"],
@@ -1760,7 +1773,7 @@
             <label class="subscription-sort-inline"><span>排序</span><select name="sort">${optionsHtml(sortOptions, state.subscriptionSort || "popularity")}</select></label>
           </div>
           ${[
-            ["种类", "genre", genreOptions, state.subscriptionGenre || ""],
+            ["类型", "genre", genreOptions, state.subscriptionGenre || ""],
             ["年代", "year", yearOptions, state.subscriptionYear || ""],
             ["地区", "country", countryOptions, state.subscriptionCountry || ""],
             ["语言", "language", languageOptions, state.subscriptionLanguage || ""],
@@ -2098,6 +2111,41 @@
     }
   }
 
+  function scheduleAdultBrowse() {
+    if (
+      state.view !== "subscriptions" ||
+      state.subscriptionTab !== "adult" ||
+      state.adultResults !== null ||
+      state.adultLoading ||
+      state.adultBrowseAttempted
+    ) {
+      return;
+    }
+    state.adultBrowseAttempted = true;
+    window.setTimeout(async () => {
+      state.adultLoading = true;
+      render();
+      try {
+        const data = await api("/api/subscriptions/adult/search", {
+          method: "POST",
+          body: { query: "SSIS" },
+          timeoutMs: 45000,
+        });
+        state.adultResults = Array.isArray(data.results) ? data.results : [];
+        state.adultSearched = true;
+      } catch (error) {
+        state.adultResults = [];
+        state.adultSearched = false;
+        if (error.status !== 401) {
+          showToast(error.message || "读取小姐姐推荐失败，可使用搜索或番号订阅", "warning");
+        }
+      } finally {
+        state.adultLoading = false;
+        render();
+      }
+    }, 0);
+  }
+
   async function subscribeAdultCode(button, code) {
     if (!code) return;
     if (button) setButtonBusy(button, true, "订阅中…");
@@ -2318,10 +2366,13 @@
 
   async function runSubscriptionDiscover(loadMore = false) {
     if (loadMore && (state.subscriptionLoadingMore || !state.subscriptionHasMore)) return;
+    const requestId = (state.subscriptionDiscoverRequestId || 0) + 1;
+    state.subscriptionDiscoverRequestId = requestId;
     if (!loadMore) {
       state.subscriptionQuery = "";
       state.subscriptionLoading = true;
       state.subscriptionPage = 1;
+      if (state.view === "subscriptions") render();
     } else {
       state.subscriptionLoadingMore = true;
     }
@@ -2339,6 +2390,7 @@
           page,
         },
       });
+      if (requestId !== state.subscriptionDiscoverRequestId) return;
       const rows = Array.isArray(data.results) ? data.results : [];
       if (loadMore) {
         const seen = new Set(state.subscriptionResults.map((item) => `${item.media_type}-${item.tmdb_id}`));
@@ -2351,6 +2403,7 @@
       state.subscriptionTotalAvailable = Number(data.total_available) || state.subscriptionResults.length;
       state.subscriptionSearched = true;
     } catch (error) {
+      if (requestId !== state.subscriptionDiscoverRequestId) return;
       if (error.status !== 401) showToast(error.message || "影视筛选失败", "error");
       if (!loadMore) {
         state.subscriptionResults = [];
@@ -2358,6 +2411,7 @@
         state.subscriptionTotalAvailable = 0;
       }
     } finally {
+      if (requestId !== state.subscriptionDiscoverRequestId) return;
       state.subscriptionLoading = false;
       state.subscriptionLoadingMore = false;
     }
@@ -2373,6 +2427,7 @@
           genre: state.subscriptionGenre || "",
           country: state.subscriptionCountry || "",
           year: state.subscriptionYear || "",
+          language: state.subscriptionLanguage || "",
           sort: state.subscriptionSort || "popularity",
         },
       });
@@ -8935,6 +8990,7 @@ KR 韩国/南朝鲜 · PT 葡萄牙 · MN 蒙古国/蒙古</code></pre></details
     }
     app.innerHTML = renderApp();
     setupAutoSaveForms(app);
+    scheduleAdultBrowse();
     if (document.getElementById("subscription-check-cron")) {
       window.setTimeout(() => refreshSubscriptionCronPreview(), 0);
     }

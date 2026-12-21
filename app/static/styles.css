@@ -6839,3 +6839,5 @@ html[data-theme="dark"] .following-episode-chip.done { color: #86efac; }
 .adult-add-by-code[open] { padding-bottom: 12px; }
 .adult-add-by-code .subscription-adult-form { padding: 0; border: 0; margin: 0; background: transparent; }
 .adult-subscribed-title { margin: 16px 0 8px; font-size: 15px; color: var(--text); }
+.subscription-sort-inline { white-space: nowrap; flex: 0 0 auto; }
+.subscription-sort-inline span { white-space: nowrap; flex: 0 0 auto; display: inline-block; }

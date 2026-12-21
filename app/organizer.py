@@ -2331,7 +2331,7 @@ def _metatube_lookup(metadata: dict, settings: dict, proxy: str) -> dict:
         )
         else "有码"
     )
-    for cover_key in ("cover_url", "poster_url", "cover", "thumb", "image"):
+    for cover_key in ("cover_url", "big_cover_url", "poster_url", "thumb_url", "big_thumb_url", "cover", "thumb", "image"):
         cover_value = detail.get(cover_key) or chosen.get(cover_key)
         if isinstance(cover_value, str) and cover_value.strip():
             result["poster_url"] = cover_value.strip()
@@ -2391,7 +2391,7 @@ def search_metatube(query: str, settings: dict, proxy: str = "") -> list[dict]:
         performers = [str(actor).strip() for actor in actors if str(actor).strip()]
         studio = str(item.get("maker") or item.get("label") or "").strip()
         cover = ""
-        for cover_key in ("cover_url", "poster_url", "cover", "thumb", "image", "img"):
+        for cover_key in ("cover_url", "big_cover_url", "poster_url", "thumb_url", "big_thumb_url", "cover", "thumb", "image", "img"):
             value = item.get(cover_key)
             if isinstance(value, str) and value.strip():
                 cover = value.strip()

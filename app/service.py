@@ -5527,18 +5527,20 @@ class AppService:
             "drama": {"movie": "18", "tv": "18"},
             "family": {"movie": "10751", "tv": "10751"},
             "fantasy": {"movie": "14", "tv": "10765"},
-            "history": {"movie": "36", "tv": "10768"},
-            "horror": {"movie": "27", "tv": "9648"},
+            "history": {"movie": "36", "tv": ""},
+            "horror": {"movie": "27", "tv": ""},
             "mystery": {"movie": "9648", "tv": "9648"},
-            "romance": {"movie": "10749", "tv": "10749"},
+            "romance": {"movie": "10749", "tv": ""},
             "scifi": {"movie": "878", "tv": "10765"},
-            "thriller": {"movie": "53", "tv": "80"},
+            "thriller": {"movie": "53", "tv": ""},
             "war": {"movie": "10752", "tv": "10768"},
-            "music": {"movie": "10402", "tv": "10767"},
+            "music": {"movie": "10402", "tv": ""},
             "western": {"movie": "37", "tv": "37"},
-            "children": {"movie": "10751", "tv": "10762"},
+            "kids": {"movie": "", "tv": "10762"},
             "reality": {"movie": "", "tv": "10764"},
             "talk": {"movie": "", "tv": "10767"},
+            "soap": {"movie": "", "tv": "10766"},
+            "news": {"movie": "", "tv": "10763"},
         }
         country_groups = {
             "overseas": ["US", "GB", "FR", "DE", "IT", "ES", "CA", "AU", "RU", "IN", "TH", "KR", "JP", "BR", "SE"],
@@ -5580,12 +5582,14 @@ class AppService:
             if sort == "rating":
                 params["vote_count.gte"] = 50
             genre_id = genre_map.get(genre, {}).get(item_type, "") if genre else ""
+            if genre and not genre_id:
+                continue
             if genre_id:
                 params["with_genres"] = genre_id
             if original_language and re.fullmatch(r"[a-z]{2,3}", original_language):
                 params["with_original_language"] = original_language
             if country:
-                params["with_origin_country"] = "|".join(country_groups.get(country, [country]))
+                params["with_origin_country"] = ",".join(country_groups.get(country, [country]))
             if year:
                 if re.fullmatch(r"(?:19|20)\d{2}-(?:19|20)\d{2}", year):
                     start, end = year.split("-", 1)
