@@ -506,10 +506,16 @@ def _p115_dirs_from_entries(entries: object, base_path: str) -> list[dict]:
             continue
         is_dir = attr.get("is_dir")
         if is_dir is None:
-            if "f" in attr:
-                is_dir = str(attr.get("f")) == "0"
+            if "fc" in attr:
+                is_dir = str(attr.get("fc")) == "0"
+            elif "sha" in attr:
+                is_dir = not attr.get("sha")
+            elif "sha1" in attr:
+                is_dir = not attr.get("sha1")
+            elif "cid" in attr:
+                is_dir = "fid" not in attr
             else:
-                is_dir = bool(attr.get("cid") and not attr.get("fid"))
+                is_dir = not ("s" in attr or "fs" in attr)
         if not is_dir:
             continue
         name = str(attr.get("n") or attr.get("name") or attr.get("file_name") or "").strip()
