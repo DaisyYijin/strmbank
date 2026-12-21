@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+import sqlite3
 from pathlib import Path
 from unittest.mock import patch
 
@@ -287,6 +288,38 @@ class SettingsServiceTests(unittest.TestCase):
         )
         with self.assertRaises(ServiceError):
             self.service.test_emby_connection({"emby_url": ""})
+
+    def test_database_and_logs_use_separate_directories_and_migrate_legacy_db(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="strmbank-paths-") as tmp:
+            root = Path(tmp)
+            config_dir = root / "config"
+            config_dir.mkdir(parents=True)
+            legacy = config_dir / "strmbank.db"
+            conn = sqlite3.connect(legacy)
+            conn.execute("CREATE TABLE legacy_marker (value TEXT)")
+            conn.execute("INSERT INTO legacy_marker VALUES ('kept')")
+            conn.commit()
+            conn.close()
+            config = load_config(
+                {
+                    "STRMBANK_CONFIG_DIR": str(config_dir),
+                    "STRMBANK_MEDIA_ROOT": str(root / "media"),
+                    "STRMBANK_ADMIN_USERNAME": "admin",
+                    "STRMBANK_ADMIN_PASSWORD": "Passw0rd123",
+                }
+            )
+            self.assertEqual(config.db_path, root / "database" / "strmbank.db")
+            self.assertEqual(config.logs_dir, root / "logs")
+            self.assertNotEqual(config.db_path.parent, config.config_dir)
+            self.assertNotEqual(config.logs_dir, config.config_dir)
+            service = AppService(config)
+            self.addCleanup(service.close)
+            self.assertTrue(config.db_path.exists())
+            self.assertFalse(legacy.exists())
+            with service.db() as migrated:
+                row = migrated.execute("SELECT value FROM legacy_marker").fetchone()
+            self.assertEqual(row["value"], "kept")
+            self.assertTrue(config.logs_dir.is_dir())
 
     def test_emby_media_info_and_missing_completion(self) -> None:
         self.service.update_settings(

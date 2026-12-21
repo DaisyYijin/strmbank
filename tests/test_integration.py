@@ -421,7 +421,7 @@ class IntegrationTests(unittest.TestCase):
             self.assertEqual(payload["settings"]["site_name"], "我的影栈")
             self.assertEqual(payload["settings"]["gateway_public_url"], server.gateway_url)
             self.assertEqual(
-                set(payload["settings"]["paths"]), {"config", "media", "logo"}
+            set(payload["settings"]["paths"]), {"config", "media", "database", "logs"}
             )
             status, payload, _, _ = client.call("GET", "/api/backups")
             self.assertEqual(status, 404)

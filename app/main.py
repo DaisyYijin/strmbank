@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import logging
+import logging.handlers
 import os
 import signal
 import threading
+from pathlib import Path
 
 from .config import load_config
 from .gateway import create_gateway_server
@@ -11,19 +13,32 @@ from .service import AppService
 from .web import create_web_server
 
 
-def configure_logging() -> None:
+def configure_logging(logs_dir: Path | None = None) -> None:
     level_name = (os.getenv("STRMBANK_LOG_LEVEL") or "INFO").strip().upper()
     level = getattr(logging, level_name, logging.INFO)
+    handlers: list[logging.Handler] = [logging.StreamHandler()]
+    if logs_dir is not None:
+        logs_dir.mkdir(parents=True, exist_ok=True)
+        handlers.append(
+            logging.handlers.RotatingFileHandler(
+                logs_dir / "strmbank.log",
+                maxBytes=5 * 1024 * 1024,
+                backupCount=5,
+                encoding="utf-8",
+            )
+        )
     logging.basicConfig(
         level=level,
         format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
+        handlers=handlers,
+        force=True,
     )
 
 
 def main() -> None:
-    configure_logging()
-    logger = logging.getLogger("strmbank")
     config = load_config()
+    configure_logging(config.logs_dir)
+    logger = logging.getLogger("strmbank")
     service = AppService(config)
     web_server = None
     gateway_server = None
@@ -47,10 +62,11 @@ def main() -> None:
         logger.info("Strmbank 管理后台：http://%s:%s", config.host, config.web_port)
         logger.info("Strmbank 播放网关：http://%s:%s", config.host, config.gateway_port)
         logger.info(
-            "目录：config=%s media=%s logo=%s",
+            "目录：config=%s media=%s database=%s logs=%s",
             config.config_dir,
             config.media_root,
-            config.logo_dir,
+            config.db_dir,
+            config.logs_dir,
         )
 
         shutdown_started = threading.Event()

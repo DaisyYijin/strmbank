@@ -14,6 +14,8 @@ class Config:
     config_dir: Path
     media_root: Path
     logo_dir: Path
+    db_dir: Path
+    logs_dir: Path
     host: str
     web_port: int
     gateway_port: int
@@ -25,7 +27,7 @@ class Config:
 
     @property
     def db_path(self) -> Path:
-        return self.config_dir / "strmbank.db"
+        return self.db_dir / "strmbank.db"
 
 
 def _read_port(env: dict[str, str], name: str, fallback: int) -> int:
@@ -49,12 +51,15 @@ def load_config(env: dict[str, str] | None = None) -> Config:
         raw = (source.get(name) or "").strip()
         return Path(raw).expanduser().resolve() if raw else fallback.resolve()
 
+    config_dir = directory("STRMBANK_CONFIG_DIR", project_root / "data" / "config")
     return Config(
         project_root=project_root,
         static_dir=project_root / "app" / "static",
-        config_dir=directory("STRMBANK_CONFIG_DIR", project_root / "data" / "config"),
+        config_dir=config_dir,
         media_root=directory("STRMBANK_MEDIA_ROOT", project_root / "data" / "media"),
-        logo_dir=directory("STRMBANK_LOGO_DIR", project_root / "data" / "logo"),
+        logo_dir=directory("STRMBANK_LOGO_DIR", config_dir / "logo"),
+        db_dir=directory("STRMBANK_DB_DIR", config_dir.parent / "database"),
+        logs_dir=directory("STRMBANK_LOG_DIR", config_dir.parent / "logs"),
         host=(source.get("STRMBANK_HOST") or "0.0.0.0").strip(),
         web_port=_read_port(source, "STRMBANK_WEB_PORT", 6060),
         gateway_port=_read_port(source, "STRMBANK_GATEWAY_PORT", 6086),

@@ -8,7 +8,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     STRMBANK_GATEWAY_PORT=6086 \
     STRMBANK_CONFIG_DIR=/config \
     STRMBANK_MEDIA_ROOT=/media \
-    STRMBANK_LOGO_DIR=/logo \
+    STRMBANK_DB_DIR=/database \
+    STRMBANK_LOG_DIR=/logs \
     HOME=/config/.p115-home
 
 WORKDIR /app
@@ -20,8 +21,8 @@ RUN apt-get update \
        libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2 \
     && groupadd -r -g 1000 strmbank \
     && useradd -r -u 1000 -g strmbank -M -d /config -s /usr/sbin/nologin strmbank \
-    && mkdir -p /config /media /logo /config/.p115-home \
-    && chown -R strmbank:strmbank /config /media /logo \
+    && mkdir -p /config /media /database /logs /config/.p115-home \
+    && chown -R strmbank:strmbank /config /media /database /logs \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt /app/requirements.txt
@@ -39,7 +40,7 @@ RUN mkdir -p /tmp/p115-smoke \
     && rm -rf /tmp/p115-smoke
 
 EXPOSE 6060 6086
-VOLUME ["/config", "/media", "/logo"]
+VOLUME ["/config", "/media", "/database", "/logs"]
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=12s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:6060/healthz', timeout=3)"

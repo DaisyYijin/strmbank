@@ -270,8 +270,11 @@ class AppService:
             config.config_dir,
             config.media_root,
             config.logo_dir,
+            config.db_dir,
+            config.logs_dir,
         ):
             directory.mkdir(parents=True, exist_ok=True)
+        self._migrate_legacy_database()
         init_db(config.db_path)
         self._migrate_legacy_p115_account()
         self._migrate_legacy_media_paths()
@@ -329,6 +332,19 @@ class AppService:
         self._auto_initialize()
 
     # ------------------------------------------------------------------ database
+    def _migrate_legacy_database(self) -> None:
+        legacy = (self.config.config_dir / "strmbank.db").resolve()
+        target = self.config.db_path.resolve()
+        if legacy == target or target.exists() or not legacy.exists():
+            return
+        target.parent.mkdir(parents=True, exist_ok=True)
+        for suffix in ("", "-wal", "-shm"):
+            source = Path(str(legacy) + suffix)
+            destination = Path(str(target) + suffix)
+            if source.exists() and not destination.exists():
+                shutil.move(str(source), str(destination))
+        logger.info("已将旧数据库从 %s 迁移到 %s", legacy, target)
+
     @contextmanager
     def db(self):
         conn = connect(self.config.db_path)
@@ -853,7 +869,8 @@ class AppService:
             "paths": {
                 "config": str(self.config.config_dir),
                 "media": str(self.config.media_root),
-                "logo": str(self.config.logo_dir),
+                "database": str(self.config.db_dir),
+                "logs": str(self.config.logs_dir),
             },
         }
 

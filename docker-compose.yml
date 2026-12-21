@@ -14,7 +14,8 @@ services:
       TZ: ${TZ:-Asia/Shanghai}
       STRMBANK_CONFIG_DIR: ${STRMBANK_CONFIG_DIR:-/config}
       STRMBANK_MEDIA_ROOT: ${STRMBANK_MEDIA_ROOT:-/media}
-      STRMBANK_LOGO_DIR: ${STRMBANK_LOGO_DIR:-/logo}
+      STRMBANK_DB_DIR: ${STRMBANK_DB_DIR:-/database}
+      STRMBANK_LOG_DIR: ${STRMBANK_LOG_DIR:-/logs}
       STRMBANK_ADMIN_USERNAME: ${STRMBANK_ADMIN_USERNAME:-admin}
       STRMBANK_ADMIN_PASSWORD: ${STRMBANK_ADMIN_PASSWORD:-}
       STRMBANK_GATEWAY_PUBLIC_URL: ${STRMBANK_GATEWAY_PUBLIC_URL:-}
@@ -22,7 +23,8 @@ services:
     volumes:
       - ./config:/config
       - ./media:/media
-      - ./logo:/logo
+      - ./database:/database
+      - ./logs:/logs
     healthcheck:
       test:
         - CMD

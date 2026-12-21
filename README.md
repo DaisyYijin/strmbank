@@ -58,7 +58,7 @@
 ```text
 浏览器 ───────▶ 6060  管理后台 / API
                         │
-                        ├─ 读取数据库 /config/strmbank.db 与 115 凭据 config/p115_account.json
+├─ 读取数据库 /database/strmbank.db 与 115 凭据 config/p115_account.json
                         ├─ 调用 OpenList API、WebDAV PROPFIND 或 p115client 列目录
                         └─ 写入 /media/**/*.strm
                                   │
@@ -136,7 +136,7 @@ STRMBANK_ADMIN_PASSWORD=ChangeMe-Str0ng
 ### 3. 启动
 
 ```bash
-mkdir -p config media logo
+mkdir -p config media database logs
 docker compose up -d --build
 ```
 
@@ -149,7 +149,7 @@ docker logs -f strmbank
 
 打开后台：`http://服务器IP:6060`。
 
-升级时保留 `config`、`logo`、`media` 就会保留配置与生成结果。
+升级时保留 `config`、`database`、`logs`、`media` 就会保留配置、数据库、日志与生成结果。
 
 ## 端口与目录映射
 
@@ -166,19 +166,20 @@ docker logs -f strmbank
 
 | 宿主目录 | 容器目录 | 权限 | 是否必需 | 用途与建议 |
 | --- | --- | --- | --- | --- |
-| `./config` | `/config` | 读写 | 必需 | SQLite 数据库（管理员、会话、媒体库配置、同步状态、网盘凭据、任务记录）以及 SQLite 的 WAL/SHM 文件。 |
+| `./config` | `/config` | 读写 | 必需 | 配置文件、浏览器会话、115 登录凭据以及可选的自定义站点 Logo。 |
 | `./media` | `/media` | 读写 | 必需 | 生成的 `.strm` 文件，以及媒体同步下载的图片与数据文件。媒体库输出目录需位于此根目录内，例如 `/media/Movies`；媒体同步的本地媒体目录可选择容器内其他可写目录。**请勿只读挂载。** |
-| `./logo` | `/logo` | 读写 | 建议 | 后台上传的自定义 Logo 文件。不映射时升级容器后回到内置 Logo。 |
+| `./database` | `/database` | 读写 | 必需 | SQLite 数据库 `strmbank.db`（管理员、会话、媒体库配置、同步状态、任务记录）以及 WAL/SHM 文件。 |
+| `./logs` | `/logs` | 读写 | 建议 | 运行日志 `strmbank.log`，自动按 5 MB 轮转并保留最近 5 个历史文件。 |
 
 **不需要额外映射的目录：**
 
 - 媒体源：115 通过「账号登陆」扫码授权后直接扫描，OpenList / WebDAV 通过后台地址访问，无需映射到本地。
 - 缓存：影栈不做转码、不抓取封面，没有缓存目录。
-- 运行日志：统一输出到 stdout/stderr，使用 `docker logs -f strmbank` 查看，无需挂载日志目录。
+- 运行日志：同时输出到容器 stdout/stderr 和 `logs/strmbank.log`；`docker logs -f strmbank` 与日志目录都可查看。
 
 ### 关于 PUID / PGID
 
-容器入口脚本会在需要时把 `/config`、`/media`、`/logo` 的属主调整为 `PUID:PGID`，再以该用户身份启动服务。Linux 常用 `1000:1000`，NAS 上可设成拥有数据目录的账号。
+容器入口脚本会在需要时把 `/config`、`/media`、`/database`、`/logs` 的属主调整为 `PUID:PGID`，再以该用户身份启动服务。Linux 常用 `1000:1000`，NAS 上可设成拥有数据目录的账号。
 
 ## 添加第一个媒体库
 
@@ -243,7 +244,7 @@ docker logs -f strmbank
 说明：
 
 - 115 下载链接带有效期，重新生成 STRM 不会延长链接寿命；真正的换链发生在播放请求到达 6086 时。
-- 115 登录凭据单独保存在 `config/p115_account.json`，与管理员账号密码所在的 `config/strmbank.db` 分开；后者只保存管理员账号、密码哈希与媒体库配置。接口不会返回 Cookies。所有 115 媒体库自动使用当前账号；需要切换账号时，在「账号登陆」中退出后重新扫码。
+- 115 登录凭据单独保存在 `config/p115_account.json`，与管理员账号密码所在的 `database/strmbank.db` 分开；后者只保存管理员账号、密码哈希与媒体库配置。接口不会返回 Cookies。所有 115 媒体库自动使用当前账号；需要切换账号时，在「账号登陆」中退出后重新扫码。
 - 会员类型与到期时间来自 115 的账号导航接口；长期会员会显示为「长期 VIP / SVIP」与「永久有效」。升级后首次打开账号页时，会用已保存的凭据自动刷新一次旧的会员资料。
 - 凭据文件使用仅当前运行用户可读写的权限（`0600`）。旧版本保存在数据库 `p115_account` 表中的数据会在启动时自动迁移到该文件，随后从数据库中删除。
 - 退出 115 账号会同时清空已保存的 115 凭据和媒体库中旧的 Cookies，重新扫码登录即可恢复扫描与播放。
@@ -269,7 +270,7 @@ docker logs -f strmbank
 4. 点击「保存设置」，再点击「开始全量同步」；也可以直接点击「开始全量同步」，页面会先保存当前设置。
 5. 全量同步成功后切换到「增量同步」，填写 Cron 表达式并保存即可。后续由调度器自动执行，不需要重复点击。
 
-来源路径和本地媒体目录旁都提供「浏览」按钮：115 来源路径浏览当前 115 账号的网盘目录，本地媒体目录浏览容器内全部本地目录，默认从根目录 `/` 开始，可直接看到 `/media`、`/config`、`/logo` 等目录。115 目录逐级按目录标识导航；填写的路径不存在或当前账号无权访问时，会自动打开 115 根目录继续选择。
+来源路径和本地媒体目录旁都提供「浏览」按钮：115 来源路径浏览当前 115 账号的网盘目录，本地媒体目录浏览容器内全部本地目录，默认从根目录 `/` 开始，可直接看到 `/media`、`/config`、`/database`、`/logs` 等目录。115 目录逐级按目录标识导航；填写的路径不存在或当前账号无权访问时，会自动打开 115 根目录继续选择。
 
 目录弹窗会立即打开并显示加载状态。目录列表支持搜索，每批显示 200 个子文件夹，滚动到底部后可点击「显示更多」；已访问的目录和返回上级时使用页面会话缓存，避免重复请求。目录里的符号链接目录会正常显示。
 
@@ -368,10 +369,10 @@ Location: http://192.168.1.10:5244/d/aliyun/Movies/...?sign=movies
 - **并发**：全局同一时间只运行一个生成/试运行任务；忙碌时手动触发返回提示，定时触发会跳过并在下一轮重试。
 - **定时任务**：调度器每 15 秒检查一次；间隔单位为分钟。只有在「启用」且周期大于 0 时才会自动运行。
 - **任务记录**：保留最近 500 条。
-- **来源凭据**：OpenList / WebDAV 来源凭据保存在 `config/strmbank.db` 的媒体库记录中；115 登录凭据单独保存在 `config/p115_account.json`，与管理员账号密码分开。后台接口不会返回明文密码；编辑媒体库时留空表示保持已保存的凭据。
+- **来源凭据**：OpenList / WebDAV 来源凭据保存在 `database/strmbank.db` 的媒体库记录中；115 登录凭据单独保存在 `config/p115_account.json`，与管理员账号密码分开。后台接口不会返回明文密码；编辑媒体库时留空表示保持已保存的凭据。
 - **115 换链**：115 来源的 `.strm` 始终指向播放网关；请保留网关对播放器可达。STRM 直连域名默认根据后台访问地址自动识别，可在设置页覆盖；反向代理或特殊网络环境也可用 `STRMBANK_GATEWAY_PUBLIC_URL` 指定。
 - **扫描范围**：OpenList 路径密码未处理；如果目标目录需要额外密码，请在 OpenList 中开放该路径访问或改用 WebDAV。两步验证账号建议直接填写 API Token。
-- **密码找回**：请妥善保存管理员密码；管理员账号、密码哈希与媒体库配置位于 `config/strmbank.db`，115 登录凭据位于 `config/p115_account.json`。
+- **密码找回**：请妥善保存管理员密码；管理员账号、密码哈希与媒体库配置位于 `database/strmbank.db`，115 登录凭据位于 `config/p115_account.json`。
 
 ## 环境变量
 
@@ -390,10 +391,11 @@ Location: http://192.168.1.10:5244/d/aliyun/Movies/...?sign=movies
 | `STRMBANK_GATEWAY_PORT` | `6086` | 播放网关监听端口。 |
 | `STRMBANK_CONFIG_DIR` | `/config` | 配置目录。 |
 | `STRMBANK_MEDIA_ROOT` | `/media` | 媒体根目录；媒体库输出目录必须位于此目录内，媒体同步的本地媒体目录可选择任意本地目录。 |
-| `STRMBANK_LOGO_DIR` | `/logo` | Logo 文件目录。 |
+| `STRMBANK_DB_DIR` | 与配置目录同级的 `database` | 数据库目录，存放 `strmbank.db`。 |
+| `STRMBANK_LOG_DIR` | 与配置目录同级的 `logs` | 日志目录，存放 `strmbank.log`。 |
 | `STRMBANK_LOG_LEVEL` | `INFO` | 日志级别，可选 `DEBUG`、`INFO`、`WARNING`。 |
 
-> 管理员账号、媒体库配置与生成记录保存在 `config/strmbank.db`；115 登录凭据单独保存在 `config/p115_account.json`，两个文件都位于 `config` 目录。如需自行留存，停止容器后复制这两个文件即可。
+> 管理员账号、媒体库配置与生成记录保存在 `database/strmbank.db`；115 登录凭据单独保存在 `config/p115_account.json`。从旧版本升级时，原 `config/strmbank.db` 会自动迁移到新的数据库目录。
 
 ## 反向代理与 HTTPS
 
@@ -418,7 +420,7 @@ docker compose pull
 docker compose up -d
 ```
 
-> 容器内目录已统一为 `/config`、`/media`、`/logo`。使用旧版 `docker-compose.yml` 时，请把三个卷的目标路径从 `/app/config`、`/app/media`、`/app/logo` 改为 `/config`、`/media`、`/logo`，宿主机源目录保持不变。
+> 容器内持久化目录为 `/config`、`/media`、`/database`、`/logs`。旧版 `docker-compose.yml` 如果仍映射 `./logo:/logo`，可改为 `./database:/database` 和 `./logs:/logs`；旧数据库会自动迁移，无需手动复制。
 
 ## GitHub Actions 自动构建
 
