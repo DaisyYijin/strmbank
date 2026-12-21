@@ -4684,15 +4684,25 @@ const yamlAnalysisTimers = {};
 <p>这些字段只有当 MetaTube 返回对应数据时才有值；未返回时该条件不会命中。没有 MetaTube 数据时，可继续使用原来的清晰度、片源、编码、体积等字段。</p></section></div>`;
     } else {
       title = "二级分类 YAML 说明";
-      subtitle = "MoviePilot 风格分类规则、字段与示例";
+      subtitle = "MoviePilot 二级分类配置说明、匹配规则与完整字典";
       body = `<div class="rule-doc">
-        <section><h3>一、分类结构与目录</h3><ul>
-          <li>顶层只允许 <code>movie</code>（电影）、<code>tv</code>（剧集）、<code>adult</code>（小姐姐）三种媒体类型；下一层键名就是二级分类名，也会成为目录名。</li>
-          <li><code>movie</code> 分类自动放入 <code>电影/分类名</code>，<code>tv</code> 分类自动放入 <code>电视剧/分类名</code>，<code>adult</code> 分类自动放入 <code>小姐姐/分类名</code>。</li>
-          <li>键名可以直接写二级分类名（推荐），例如 <code>动画电影</code>；也可以写 <code>/电影/动画电影</code> 或 <code>电影/动画电影</code>，系统会统一归一为 <code>电影/动画电影</code>。</li>
-          <li>分类按 YAML 中从上到下的顺序匹配，命中第一条后停止。没有任何条件的分类作为兜底，必须放在该媒体类型的最后。</li>
+        <section><h3>一、配置说明</h3><ul>
+          <li>该配置文件用于配置电影和电视剧的分类策略。配置后程序会按照配置的分类策略名称从上到下依次匹配确定分类；配置文件采用 YAML 格式，需要严格符合语法规则。</li>
+          <li>配置文件中的一级分类名称 <code>movie</code>、<code>tv</code> 为固定名称，不可修改；二级分类名称同时也是目录名称，会按先后顺序匹配，匹配后程序按该名称建立二级目录。</li>
+          <li>本工具在 MoviePilot 规范基础上扩展了 <code>adult</code>（小姐姐）分类，用于番号识别与 MetaTube 元数据分类。</li>
+          <li>同一个分类名称下的多个判定条件为「与」的关系；一个判定条件内的多个值用英文逗号连接，为「或」的关系；值前加 <code>!</code> 表示排除该值。</li>
+          <li>排除条件一般用于把分类中的某个子类单独拆出来，同时不用考虑分类先后顺序。例如 <code>genres: '动画,!恐怖'</code> 表示包含动画且不包含恐怖。</li>
         </ul></section>
-        <section><h3>二、MoviePilot 默认分类</h3><p><b>电影：</b>动画电影 → 华语电影 → 外语电影。</p><p><b>剧集：</b>国漫 → 日番 → 纪录片 → 儿童 → 综艺 → 国产剧 → 欧美剧 → 日韩剧 → 未分类。</p><pre><code>movie:
+        <section><h3>二、支持的判定条件</h3><div class="rule-token-table">
+          <div><code>original_language</code><span>语种代码，支持逗号 OR 和 ! 排除；别名 lang、language</span><em>zh,en,ja,ko</em></div>
+          <div><code>production_countries</code><span>国家或地区代码，主要用于电影；与 origin_country 一起参与匹配</span><em>CN,US,JP</em></div>
+          <div><code>origin_country</code><span>国家或地区代码，主要用于电视剧；别名 country、countries</span><em>CN,HK,TW,US,JP,KR</em></div>
+          <div><code>genre_ids</code><span>TMDB 内容类型数字 ID，支持逗号 OR 和 ! 排除</span><em>16,99,18,878</em></div>
+          <div><code>release_year</code><span>发行年份；电影取 release_date，电视剧取 first_air_date；支持单年、YYYY-YYYY 范围和 ! 排除；别名 year</span><em>2026,2020-2024,!2022</em></div>
+          <div><code>genres</code><span>中文类型名称；别名 genre；逗号 OR、! 排除</span><em>动画,科幻,!恐怖</em></div>
+          <div><code>themoviedb</code><span>TMDB 详情 API 返回的其它一级字段，本工具映射为 genres、origin_country、production_countries、release_year 等条件；未映射的字段不参与匹配</span><em>genres / countries / language</em></div>
+        </div><p>例如：<code>release_year: '2020-2024,2026,!2022'</code> 匹配 2020 到 2024 年或 2026 年，但排除 2022 年。</p></section>
+        <section><h3>三、MoviePilot 默认分类</h3><p><b>电影：</b>动画电影 → 华语电影 → 外语电影。</p><p><b>剧集：</b>国漫 → 日番 → 纪录片 → 儿童 → 综艺 → 国产剧 → 欧美剧 → 日韩剧 → 未分类。</p><pre><code>movie:
   动画电影:
     genre_ids: '16'
   华语电影:
@@ -4718,60 +4728,76 @@ tv:
     origin_country: 'US,FR,GB,DE,ES,IT,NL,PT,RU,UK'
   日韩剧:
     origin_country: 'JP,KP,KR,TH,IN,SG'
-  未分类:</code></pre></section>
-        <section><h3>三、条件书写与匹配规则</h3><ul>
-          <li>同一个分类下写多个字段时是 AND，必须全部满足。</li>
-          <li>同一个字段用英文逗号分隔多个值时是 OR，命中任意一个即可，例如 <code>genre_ids: '16,99'</code>。</li>
-          <li>值前加 <code>!</code> 表示排除，例如 <code>original_language: '!zh,en'</code> 表示不能是中文或英语。</li>
-          <li>年份支持单年、范围和排除，例如 <code>release_year: '2020-2024,2026,!2022'</code>。</li>
-          <li>分类没有条件时写冒号后留空，例如 <code>外语电影:</code>，它会接收前面所有规则都没有命中的电影。</li>
-          <li>YAML 使用两个空格缩进；冒号后必须有空格，字符串中的逗号使用英文逗号。</li>
-        </ul></section>
-        <section><h3>四、影视分类字段</h3><div class="rule-token-table">
-          <div><code>genre_ids</code><span>TMDB 类型数字 ID；数组或逗号分隔</span><em>16,99,18,878</em></div>
-          <div><code>original_language</code><span>原始语言代码；别名 lang、language</span><em>zh,en,ja,ko</em></div>
-          <div><code>origin_country</code><span>出品国家或地区代码；别名 country、countries</span><em>CN,HK,TW,US,JP,KR</em></div>
-          <div><code>production_countries</code><span>制作国家或地区代码；与 origin_country 一起参与匹配</span><em>CN,US,JP</em></div>
-          <div><code>release_year</code><span>发行年份；别名 year；支持范围和 ! 排除</span><em>2026,2020-2024,!2022</em></div>
-          <div><code>genres</code><span>中文类型名称；别名 genre；逗号 OR、! 排除</span><em>动画,科幻,!恐怖</em></div>
-        </div></section>
-        <section><h3>五、小姐姐分类字段</h3><div class="rule-token-table">
-          <div><code>code_prefix</code><span>番号前缀；别名 code；按包含匹配</span><em>FC2,IDPC,SSIS</em></div>
-          <div><code>title_keywords</code><span>标题、原文件名中的关键词；别名 keywords</span><em>无码,中文字幕,女优名</em></div>
+  未分类:</code></pre><p>二级分类键名推荐直接写分类名；也支持 <code>/电影/动画电影</code>、<code>电影/动画电影</code> 等写法，系统会统一归一为 <code>电影/动画电影</code>。无条件分类作为兜底，必须放在该媒体类型最后。</p></section>
+        <section><h3>四、小姐姐分类字段</h3><div class="rule-token-table">
+          <div><code>code_prefix</code><span>番号前缀；别名 code；包含匹配</span><em>FC2,IDPC,SSIS</em></div>
+          <div><code>title_keywords</code><span>标题或原文件名关键词；别名 keywords</span><em>无码,中文字幕,女优名</em></div>
           <div><code>adult_censored</code><span>MetaTube 有码/无码结果；别名 censored、meta_class</span><em>有码,无码</em></div>
           <div><code>actress</code><span>MetaTube 女优；别名 actors、performer、performers</span><em>三上悠亚,河北彩花</em></div>
-          <div><code>studio</code><span>MetaTube 片商或厂牌；别名 maker、label</span><em>S1 NO.1 STYLE,MOODYZ</em></div>
+          <div><code>studio</code><span>MetaTube 片商或厂牌；别名 maker、label；包含匹配</span><em>S1 NO.1 STYLE,MOODYZ</em></div>
           <div><code>series</code><span>MetaTube 系列名称；包含匹配</span><em>某系列</em></div>
-          <div><code>tags</code><span>MetaTube 类型或标签；别名 tag、meta_tags</span><em>中文字幕,剧情</em></div>
-          <div><code>meta_provider</code><span>MetaTube 数据来源；别名 provider</span><em>javbus,javdb</em></div>
+          <div><code>tags</code><span>MetaTube 标签；别名 tag、meta_tags</span><em>中文字幕,剧情</em></div>
+          <div><code>meta_provider</code><span>MetaTube 来源；别名 provider</span><em>javbus,javdb</em></div>
           <div><code>meta_id</code><span>MetaTube 作品 ID</span><em>movie-1</em></div>
         </div></section>
-        <section><h3>六、小姐姐与 MetaTube</h3><ul>
-          <li>小姐姐内容不查询 TMDB；先按文件名识别番号，不以片名作为判重依据。</li>
-          <li>启用 MetaTube 后，会用番号补全标题、女优、片商、系列、发行日期和标签，再参与分类。</li>
-          <li><code>adult_censored</code> 从 MetaTube 的标题、系列、片商和标签判断：包含「无码」「無碼」「uncensored」「无修正」时为无码，否则为有码。</li>
-          <li>默认小姐姐分类顺序为：<code>FC2</code> → <code>无码</code> → <code>日本有码</code> → <code>其他小姐姐</code>。</li>
-          <li>细分分类可以按 <code>actress</code>、<code>studio</code>、<code>series</code>、<code>tags</code> 等字段写在有码/无码分类之前。</li>
-        </ul><pre><code>adult:
-  三上悠亚:
-    actress: '三上悠亚'
-  S1:
-    studio: 'S1 NO.1 STYLE'
-  中文字幕:
-    tags: '中文字幕'
-  无码:
-    adult_censored: '无码'
-  日本有码:
-    adult_censored: '有码'
-  其他小姐姐:</code></pre><p>MetaTube 未返回对应字段时，该条件不会命中，会继续向后匹配。</p></section>
-        <section><h3>七、常用类型 ID</h3><p><code>12</code> 冒险、<code>14</code> 奇幻、<code>16</code> 动画、<code>18</code> 剧情、<code>27</code> 恐怖、<code>28</code> 动作、<code>35</code> 喜剧、<code>36</code> 历史、<code>37</code> 西部、<code>53</code> 惊悚、<code>80</code> 犯罪、<code>99</code> 纪录片、<code>878</code> 科幻、<code>9648</code> 悬疑、<code>10402</code> 音乐、<code>10749</code> 爱情、<code>10751</code> 家庭、<code>10752</code> 战争、<code>10759</code> 动作冒险、<code>10762</code> 儿童、<code>10764</code> 综艺、<code>10765</code> 科幻奇幻、<code>10767</code> 脱口秀、<code>10768</code> 战争与政治、<code>10770</code> 电视电影。</p></section>
-        <section><h3>八、常用语言与国家代码</h3><p><b>语言：</b><code>zh</code> 中文、<code>en</code> 英语、<code>ja</code> 日语、<code>ko</code> 韩语、<code>fr</code> 法语、<code>de</code> 德语、<code>es</code> 西班牙语、<code>it</code> 意大利语、<code>pt</code> 葡萄牙语、<code>ru</code> 俄语、<code>hi</code> 印地语、<code>th</code> 泰语。</p><p><b>国家或地区：</b><code>CN</code> 中国大陆、<code>HK</code> 中国香港、<code>TW</code> 中国台湾、<code>US</code> 美国、<code>GB</code>/<code>UK</code> 英国、<code>JP</code> 日本、<code>KR</code> 韩国、<code>KP</code> 朝鲜、<code>TH</code> 泰国、<code>IN</code> 印度、<code>SG</code> 新加坡、<code>FR</code> 法国、<code>DE</code> 德国、<code>IT</code> 意大利、<code>ES</code> 西班牙、<code>RU</code> 俄罗斯、<code>AU</code> 澳大利亚、<code>CA</code> 加拿大。</p></section>
-        <section><h3>九、检查、恢复默认与保存</h3><ul>
-          <li>编辑时会自动检查 YAML 格式、未知字段、非法类型 ID、错误年份和空条件，并在右侧列出问题。</li>
-          <li>未知字段不会生效；格式错误或非法值需要修正后才能保存。</li>
-          <li>点击标题右侧「恢复默认」会填入当前 MoviePilot 风格默认分类；需要点击「保存二级分类」后生效。</li>
-          <li>旧版内置默认分类会自动迁移；自定义分类不会修改。</li>
-          <li>已有文件不会自动移动，新整理的文件按新的分类规则放入对应目录。</li>
+        <section><h3>五、小姐姐与 MetaTube</h3><ul>
+          <li>小姐姐不查询 TMDB；先按文件名识别番号，再由 MetaTube 确认和补全元数据。</li>
+          <li><code>adult_censored</code> 由 MetaTube 的标题、系列、片商和标签生成：出现「无码」「無碼」「uncensored」「无修正」时为「无码」，否则为「有码」。</li>
+          <li>默认顺序：<code>FC2</code> → <code>无码</code> → <code>日本有码</code> → <code>其他小姐姐</code>。细分分类写在有码、无码和兜底分类之前。</li>
+          <li>常用写法：<code>actress: '三上悠亚'</code>、<code>studio: 'S1 NO.1 STYLE'</code>、<code>tags: '中文字幕'</code>、<code>adult_censored: '无码'</code>。MetaTube 未返回对应字段时，该条件不会命中。</li>
+        </ul></section>
+        <section><h3>六、genre_ids 内容类型字典</h3><details class="rule-dictionary"><summary>展开完整类型 ID 字典</summary><pre><code>28   Action / 动作
+12   Adventure / 冒险
+16   Animation / 动画
+35   Comedy / 喜剧
+80   Crime / 犯罪
+99   Documentary / 纪录
+18   Drama / 剧情
+10751  Family / 家庭
+14   Fantasy / 奇幻
+36   History / 历史
+27   Horror / 恐怖
+10402 Music / 音乐
+9648 Mystery / 悬疑
+10749 Romance / 爱情
+878  Science Fiction / 科幻
+10770 TV Movie / 电视电影
+53   Thriller / 惊悚
+10752 War / 战争
+37   Western / 西部
+10759 Action & Adventure / 动作冒险（剧集）
+10762 Kids / 儿童（剧集）
+10763 News / 新闻（剧集）
+10764 Reality / 综艺（剧集）
+10765 Sci-Fi & Fantasy / 科幻奇幻（剧集）
+10766 Soap / 肥皂剧（剧集）
+10767 Talk / 脱口秀（剧集）
+10768 War & Politics / 战争与政治（剧集）</code></pre></details><p class="mini-sub">电影和剧集的部分类型 ID 不完全相同，例如动作冒险在剧集中使用 10759。</p></section>
+        <section><h3>七、original_language 语种字典</h3><details class="rule-dictionary"><summary>展开完整语种代码字典</summary><pre><code>af 南非语 · ar 阿拉伯语 · az 阿塞拜疆语 · be 比利时语 · bg 保加利亚语 · ca 加泰隆语
+cs 捷克语 · cy 威尔士语 · da 丹麦语 · de 德语 · dv 第维埃语 · el 希腊语 · en 英语
+eo 世界语 · es 西班牙语 · et 爱沙尼亚语 · eu 巴士克语 · fa 法斯语 · fi 芬兰语 · fo 法罗语
+fr 法语 · gl 加里西亚语 · gu 古吉拉特语 · he 希伯来语 · hi 印地语 · hr 克罗地亚语
+hu 匈牙利语 · hy 亚美尼亚语 · id 印度尼西亚语 · is 冰岛语 · it 意大利语 · ja 日语
+ka 格鲁吉亚语 · kk 哈萨克语 · kn 卡纳拉语 · ko 朝鲜语 · kok 孔卡尼语 · ky 吉尔吉斯语
+lt 立陶宛语 · lv 拉脱维亚语 · mi 毛利语 · mk 马其顿语 · mn 蒙古语 · mr 马拉地语 · ms 马来语
+mt 马耳他语 · nb 挪威语(伯克梅尔) · nl 荷兰语 · ns 北梭托语 · pa 旁遮普语 · pl 波兰语
+pt 葡萄牙语 · qu 克丘亚语 · ro 罗马尼亚语 · ru 俄语 · sa 梵文 · se 北萨摩斯语
+sk 斯洛伐克语 · sl 斯洛文尼亚语 · sq 阿尔巴尼亚语 · sv 瑞典语 · sw 斯瓦希里语 · syr 叙利亚语
+ta 泰米尔语 · te 泰卢固语 · th 泰语 · tl 塔加路语 · tn 茨瓦纳语 · tr 土耳其语 · ts 宗加语
+tt 鞑靼语 · uk 乌克兰语 · ur 乌都语 · uz 乌兹别克语 · vi 越南语 · xh 班图语
+zh 中文 · cn 中文 · zu 祖鲁语</code></pre></details></section>
+        <section><h3>八、origin_country / production_countries 国家地区字典</h3><details class="rule-dictionary"><summary>展开完整国家地区代码字典</summary><pre><code>AR 阿根廷 · AU 澳大利亚 · BE 比利时 · BR 巴西 · CA 加拿大 · CH 瑞士 · CL 智利
+CO 哥伦比亚 · CZ 捷克 · DE 德国 · DK 丹麦 · EG 埃及 · ES 西班牙 · FR 法国 · GR 希腊
+HK 香港 · IL 以色列 · IN 印度 · IQ 伊拉克 · IR 伊朗 · IT 意大利 · JP 日本 · MM 缅甸
+MO 澳门 · MX 墨西哥 · MY 马来西亚 · NL 荷兰 · NO 挪威 · PH 菲律宾 · PK 巴基斯坦 · PL 波兰
+RU 俄罗斯 · SE 瑞典 · SG 新加坡 · TH 泰国 · TR 土耳其 · US 美国 · VN 越南 · CN 中国内地
+GB 英国 · TW 中国台湾 · NZ 新西兰 · SA 沙特阿拉伯 · LA 老挝 · KP 朝鲜/北朝鲜
+KR 韩国/南朝鲜 · PT 葡萄牙 · MN 蒙古国/蒙古</code></pre></details></section>
+        <section><h3>九、匹配顺序与校验</h3><ul>
+          <li>同一媒体类型内从上到下匹配，命中第一条后停止；不同媒体类型之间互不影响。</li>
+          <li>同一分类多个字段为 AND；同一字段多个值为 OR；值前 <code>!</code> 表示排除。</li>
+          <li>未知字段不会生效；空值、错误年份、非法 genre_id 和 YAML 格式错误会在右侧规则检查中提示，需要修正后才能保存。</li>
+          <li>点击标题右侧「恢复默认」会填入当前内置的 MoviePilot 风格默认分类；保存二级分类后生效。旧版内置默认分类会自动迁移，自定义分类不会被覆盖；已有文件不会自动移动。</li>
         </ul></section>
       </div>`;
     }
