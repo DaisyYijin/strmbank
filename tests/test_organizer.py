@@ -287,7 +287,7 @@ class OrganizerModuleTests(unittest.TestCase):
         )
         self.assertEqual(
             organizer._render_template(file_template, values),
-            "钢铁侠 (2008) - 2160p.mkv",
+            "钢铁侠 (2008) - DV HDR - 2160p - BluRay - H265 - TrueHD.7.1.mkv",
         )
         values["year"] = ""
         values["tmdb_id"] = ""
@@ -308,7 +308,7 @@ class OrganizerModuleTests(unittest.TestCase):
             organizer._render_template(
                 organizer.DEFAULT_ORGANIZER_CONFIG["rename"]["tv_file"], tv_values
             ),
-            "长安的荔枝 - S01E02 - 第 2 集 - 2160p.mkv",
+            "长安的荔枝 - S01E02 - 第 2 集 - 2160p - WEB-DL - H265.mkv",
         )
 
     def test_legacy_default_templates_migrate_but_custom_templates_remain(self) -> None:
@@ -324,7 +324,7 @@ class OrganizerModuleTests(unittest.TestCase):
         self.assertEqual(legacy["rename"]["movie_folder"], "{title} ({year})")
         self.assertEqual(
             legacy["rename"]["movie_file"],
-            "{title} ({year})< - {resource_pix}>{ext}",
+            "{title} ({year})< - {resource_effect.replace('.', ' ')}>< - {resource_version}>< - {resource_pix}>< - {fps}>< - {resource_type}>< - {video_encode}>< - {audio_encode}>< - {resource_team}>{ext}",
         )
         self.assertEqual(legacy["rename"]["tv_file"], "{custom}")
 
@@ -1417,7 +1417,7 @@ class OrganizerRunTests(unittest.TestCase):
         self.assertFalse(episode.exists())
         self.assertTrue((self.target / "电影" / "未分类" / "钢铁侠.2008" / "钢铁侠.2008.BluRay.1080p.x264.mkv").exists())
         self.assertTrue((self.target / "电影" / "未分类" / "钢铁侠.2008" / "钢铁侠.2008.BluRay.1080p.x264.srt").exists())
-        self.assertTrue((self.target / "电视剧" / "未分类" / "绝命毒师" / "Season 01" / "绝命毒师 - S01E01 - 第 1 集 - 1080p.mkv").exists())
+        self.assertTrue((self.target / "电视剧" / "未分类" / "绝命毒师" / "Season 01" / "绝命毒师 - S01E01 - 第 1 集 - 1080p - WEB-DL.mkv").exists())
         self.assertTrue((self.redundant / "S01E01.mkv").exists())
         movie_target = (
             self.target / "电影" / "未分类" / "钢铁侠.2008" / "钢铁侠.2008.BluRay.1080p.x264.mkv"
@@ -1437,7 +1437,7 @@ class OrganizerRunTests(unittest.TestCase):
                 / "未分类"
                 / "绝命毒师"
                 / "Season 01"
-                / "绝命毒师 - S01E01 - 第 1 集 - 1080p.strm"
+                / "绝命毒师 - S01E01 - 第 1 集 - 1080p - WEB-DL.strm"
             ).exists()
         )
 

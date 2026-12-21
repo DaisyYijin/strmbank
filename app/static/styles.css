@@ -6692,3 +6692,7 @@ html[data-theme="dark"] .subscription-health-message { color: #fca5a5; }
 .aliyun-profile-capacity .p115-progress { width: 100%; }
 .aliyun-profile-capacity-stats { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 12px; }
 .aliyun-profile-hint { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--panel-2); color: var(--muted); font-size: 12px; }
+
+/* separated movie / TV / adult rename variable menus */
+.insert-variable-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.insert-variable-head strong { color: var(--accent-strong); font-size: 11.5px; font-weight: 700; }

@@ -127,9 +127,9 @@ DEFAULT_ORGANIZER_CONFIG = {
     },
     "rename": {
         "movie_folder": "{title} ({year})",
-        "movie_file": "{title} ({year})< - {resource_pix}>{ext}",
+        "movie_file": "{title} ({year})< - {resource_effect.replace('.', ' ')}>< - {resource_version}>< - {resource_pix}>< - {fps}>< - {resource_type}>< - {video_encode}>< - {audio_encode}>< - {resource_team}>{ext}",
         "tv_folder": "{title} ({year})/Season {season_num:02d}",
-        "tv_file": "{title} - {season_episode}< - 第 {episode} 集>< - {resource_pix}>{ext}",
+        "tv_file": "{title} - {season_episode}< - 第 {episode} 集>< - {resource_effect.replace('.', ' ')}>< - {resource_version}>< - {resource_pix}>< - {fps}>< - {resource_type}>< - {video_encode}>< - {audio_encode}>< - {resource_team}>{ext}",
         "adult_folder": "{code}",
         "adult_file": "{code}<.{title}><.{resource_type}><.{resource_pix}><.{video_encode}>{ext}",
     },
@@ -158,6 +158,7 @@ LEGACY_DEFAULT_RENAME_TEMPLATES = {
     "movie_file": (
         "{title}.{year}<.{resource_pix}><.{fps}><.{resource_version}><.{resource_source}><.{resource_type}><.{resource_effect}><.{video_encode}><.{audio_encode}><-{resource_team}>",
         "{title}<.{en_title.replace('.', ' ')}>.{year}<.{resource_type}><.{resource_effect.replace('.', ' ')}><.{resource_pix}><.{video_encode}><.{audio_encode}>{ext}",
+        "{title} ({year})< - {resource_pix}>{ext}",
     ),
     "tv_folder": (
         "{title}.{year}<.[[tmdbid={tmdb_id}]]>/Season {season_num}",
@@ -165,6 +166,7 @@ LEGACY_DEFAULT_RENAME_TEMPLATES = {
     "tv_file": (
         "{title}<.{en_title.replace('.', ' ')}>.{season_episode}<.{resource_pix}><.{fps}><.{resource_version}><.{resource_source}><.{resource_type}><.{resource_effect}><.{video_encode}><.{audio_encode}>{ext}",
         "{title}<.{en_title.replace('.', ' ')}>.{season_episode}<.{resource_pix}><.{fps}><.{resource_version}><.{resource_source}><.{resource_type}><.{resource_effect}><.{video_encode}><.{audio_encode}>",
+        "{title} - {season_episode}< - 第 {episode} 集>< - {resource_pix}>{ext}",
     ),
 }
 
