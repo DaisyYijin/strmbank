@@ -4251,6 +4251,19 @@ const yamlAnalysisTimers = {};
   );
   const ORGANIZER_TV_RENAME_TOKENS = ORGANIZER_RENAME_TOKENS;
 
+  function organizerTemplateHasToken(value, token) {
+    const normalize = (text) => String(text || "").replace(/\s+/g, "");
+    const expected = normalize(String(token || "").replace(/^\{|\}$/g, ""));
+    if (!expected) return false;
+    const expressions = [...String(value || "").matchAll(/\{([^{}]+)\}/g)].map((match) => normalize(match[1]));
+    return expressions.some((expression) => {
+      if (expression === expected) return true;
+      if (/[.()]/.test(expected) || expected.includes(":")) return false;
+      const base = /^([a-zA-Z_][a-zA-Z0-9_]*)/.exec(expression);
+      return Boolean(base && base[1] === expected);
+    });
+  }
+
   function organizerRenderTemplateText(text, values) {
     let missing = false;
     const callPattern = /\.(upper|lower)\(\)|\.replace\(\s*(['"])(.*?)\2\s*,\s*(['"])(.*?)\4\s*\)/g;
@@ -4401,7 +4414,7 @@ const yamlAnalysisTimers = {};
     const currentValue = String(value || "");
     const buttons = tokens
       .map(([token, label, example]) => {
-        const exists = currentValue.includes(token);
+        const exists = organizerTemplateHasToken(currentValue, token);
         return `<button type="button" class="token-chip${exists ? " is-used" : ""}" data-action="insert-rename-token" data-target="${targetId}" data-token="${esc(token)}" data-example="示例：${esc(example)}" title="${exists ? `已存在：${esc(label)}（${esc(token)}）` : `插入${esc(label)}（${esc(token)}）`}" ${exists ? "disabled" : ""}><span class="token-name">${esc(label)}</span><code>${esc(token)}</code><small>${exists ? "已添加" : `示例：${esc(example)}`}</small></button>`;
       })
       .join("");
@@ -4436,7 +4449,7 @@ const yamlAnalysisTimers = {};
     if (!field) return;
     field.querySelectorAll(".token-chip").forEach((button) => {
       const token = button.dataset.token || "";
-      const exists = Boolean(token) && input.value.includes(token);
+      const exists = Boolean(token) && organizerTemplateHasToken(input.value, token);
       button.disabled = exists;
       button.classList.toggle("is-used", exists);
       const label = button.querySelector(".token-name")?.textContent || "";
