@@ -511,6 +511,31 @@ def _guanying_captcha_fetch(
         return False, f"取观影验证码失败：{exc}"
 
 
+def _guanying_captcha_response_ok(payload: object, body: str = "") -> bool:
+    """Accept the response variants used by Guanying/clicaptcha."""
+    if isinstance(payload, bool):
+        return payload
+    if isinstance(payload, (int, float)):
+        return int(payload) == 1
+    if isinstance(payload, dict):
+        for key in ("success", "state", "status", "ok"):
+            if key in payload:
+                value = payload.get(key)
+                if value is True:
+                    return True
+                if str(value).strip().lower() in {"1", "true", "ok", "success", "200"}:
+                    return True
+                if value is False or str(value).strip().lower() in {"0", "false", "fail", "error"}:
+                    return False
+        if str(payload.get("code")) in {"0", "1", "200"}:
+            return True
+        nested = payload.get("data")
+        if isinstance(nested, dict):
+            return _guanying_captcha_response_ok(nested, "")
+        return False
+    return str(body or "").strip().lower() in {"1", "true", "ok", "success"}
+
+
 def _guanying_captcha_check(
     opener: urllib.request.OpenerDirector, base: str, info: str
 ) -> tuple[bool, str]:
@@ -531,12 +556,20 @@ def _guanying_captcha_check(
         try:
             payload = json.loads(body)
         except json.JSONDecodeError:
-            payload = {}
-        if isinstance(payload, dict) and str(payload.get("code")) == "200":
+            payload = None
+        if _guanying_captcha_response_ok(payload, body):
             return True, ""
         if isinstance(payload, dict) and payload.get("N") and payload.get("x") and payload.get("t"):
             return False, "观影验证会话已过期，请点击「换一张」重试"
-        return False, "未点中正确区域，请重试"
+        message = ""
+        if isinstance(payload, dict):
+            message = str(
+                payload.get("msg")
+                or payload.get("message")
+                or payload.get("error")
+                or ""
+            ).strip()
+        return False, message or "未点中正确区域，请重试"
     except Exception as exc:  # noqa: BLE001
         return False, f"观影验证码校验失败：{exc}"
 

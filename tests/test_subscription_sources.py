@@ -224,6 +224,34 @@ class SubscriptionSourceTests(unittest.TestCase):
         self.assertTrue(captcha["image"].startswith("data:image/jpeg;base64,"))
         self.assertTrue(captcha["text_images"][0].startswith("data:image/png;base64,"))
 
+    def test_guanying_captcha_check_accepts_success_formats(self) -> None:
+        for body in (
+            b'{"code":1}',
+            b'{"code":0,"msg":"ok"}',
+            b'{"code":"200","msg":"success"}',
+            b'{"success":true}',
+            b"1",
+        ):
+            with self.subTest(body=body):
+                with patch.object(
+                    subscription_sources, "_get", return_value=(200, body)
+                ):
+                    ok, message = subscription_sources._guanying_captcha_check(
+                        object(), "https://movie.example.com", "1,2-3,4;350;200"
+                    )
+                self.assertTrue(ok)
+                self.assertEqual(message, "")
+        with patch.object(
+            subscription_sources,
+            "_get",
+            return_value=(200, b'{"code":0,"success":false,"msg":"\\u9a8c\\u8bc1\\u7801\\u9519\\u8bef"}'),
+        ):
+            ok, message = subscription_sources._guanying_captcha_check(
+                object(), "https://movie.example.com", "1,2-3,4;350;200"
+            )
+        self.assertFalse(ok)
+        self.assertIn("验证码错误", message)
+
 
 if __name__ == "__main__":
     unittest.main()

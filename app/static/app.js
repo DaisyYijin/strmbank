@@ -2406,21 +2406,11 @@
     if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) return;
     const rect = overlay.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
-    let x;
-    let y;
-    try {
-      const matrix = overlay.getScreenCTM();
-      if (!matrix) return;
-      const svgPoint = overlay.createSVGPoint();
-      svgPoint.x = clientX;
-      svgPoint.y = clientY;
-      const mapped = svgPoint.matrixTransform(matrix.inverse());
-      x = mapped.x;
-      y = mapped.y;
-    } catch (error) {
-      x = ((clientX - rect.left) / rect.width) * 350;
-      y = ((clientY - rect.top) / rect.height) * 200;
-    }
+    // The overlay uses viewBox="0 0 350 200" with preserveAspectRatio="none".
+    // Convert directly from the displayed rectangle to avoid SVG CTM differences
+    // when the modal is scaled by browser zoom or device pixel ratio.
+    let x = ((clientX - rect.left) / rect.width) * 350;
+    let y = ((clientY - rect.top) / rect.height) * 200;
     if (x < -1 || y < -1 || x > 351 || y > 201) {
       state.subscriptionCaptcha = { ...captcha, message: "请在验证码图片内部点击" };
       render();
@@ -2461,9 +2451,15 @@
         return;
       }
       if (data.need_captcha) {
+        const failedCaptchaId = captcha.id;
         state.subscriptionCaptcha = data.captcha
           ? { ...data.captcha, points: [], message: data.message || "验证码校验未通过" }
           : { ...captcha, points: [], message: data.message || "验证码校验未通过" };
+        window.setTimeout(() => {
+          if (state.subscriptionCaptcha?.id === failedCaptchaId) {
+            refreshGuanyingCaptcha();
+          }
+        }, 900);
       } else {
         state.subscriptionCaptcha = null;
       }

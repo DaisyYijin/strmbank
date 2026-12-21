@@ -460,7 +460,9 @@ def guanying_browser_verify_captcha(
             check_payload = json.loads(check_text) if check_text else {}
         except Exception:  # noqa: BLE001
             check_payload = {}
-        if str(check_payload.get("code")) != "200":
+        from .subscription_sources import _guanying_captcha_response_ok
+
+        if not _guanying_captcha_response_ok(check_payload, check_text):
             return {
                 "ok": False,
                 "need_captcha": True,
