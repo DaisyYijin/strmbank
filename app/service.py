@@ -2698,13 +2698,13 @@ class AppService:
                 "cron": "0 * * * *",
             },
             "filters": {
-                "use_wash": False,
+                "use_wash": True,
                 "top_n": 0,
                 "chinese_subs": False,
                 "min_size_gb": 0.0,
                 "max_size_gb": 0.0,
                 "exclude_words": "CAM,TS,TC,HDTC,枪版,抢先版",
-                "custom_priority": "",
+                "custom_priority": "简繁英,中文字幕,中字,简体中文,繁体中文,简中,繁中,双语字幕,中英双字",
             },
             "notify": {
                 "events": ["new_resources", "new_subscription", "manual_transfer", "long_not_found"]
@@ -2834,12 +2834,7 @@ class AppService:
                 "cron": cron_expression,
             },
             "filters": {
-                "use_wash": _automation_bool(
-                    filters.get("use_wash", d_filters["use_wash"]),
-                    d_filters["use_wash"],
-                    "跟随洗版策略",
-                    strict,
-                ),
+                "use_wash": True,
                 "top_n": _automation_int(
                     filters.get("top_n", d_filters["top_n"]),
                     d_filters["top_n"],
@@ -2848,12 +2843,7 @@ class AppService:
                     "只要命中前 N 条",
                     strict,
                 ),
-                "chinese_subs": _automation_bool(
-                    filters.get("chinese_subs", d_filters["chinese_subs"]),
-                    d_filters["chinese_subs"],
-                    "中文字幕",
-                    strict,
-                ),
+                "chinese_subs": False,
                 "min_size_gb": min_size,
                 "max_size_gb": max_size,
                 "exclude_words": _automation_text(
@@ -2869,7 +2859,8 @@ class AppService:
                     500,
                     "自定义优先级",
                     strict,
-                ),
+                )
+                or d_filters["custom_priority"],
             },
             "notify": {"events": events},
             "transfer": {
@@ -7224,18 +7215,14 @@ class AppService:
             sync_config = self.get_sync_config()
         except Exception:  # noqa: BLE001
             sync_config = {}
-        if sync_config.get("saved") and str(sync_config.get("source_path") or "").strip():
-            target = str(sync_config.get("source_path")).strip().replace("\\", "/")
-            return "/" + target.strip("/")
-        return "/影视整理/刮削上传"
+        target = str(sync_config.get("source_path") or "/").strip().replace("\\", "/")
+        return "/" + target.strip("/")
 
     def _upload_scraped_files_to_115(
         self, media_dir: Path, result: dict, options: dict
     ) -> dict:
-        target_root = str(options.get("upload_target") or "").strip().replace("\\", "/")
-        if not target_root:
-            target_root = self._default_scraper_upload_target()
-        target_root = "/" + target_root.strip("/")
+        # Uploaded NFO/images follow the current 115 media-library directory.
+        target_root = self._default_scraper_upload_target()
         summary = {
             "enabled": True,
             "uploaded": 0,

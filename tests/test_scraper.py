@@ -187,6 +187,7 @@ class ScraperServiceTests(unittest.TestCase):
         with (
             patch("app.service.scraper.scrape_directory", return_value=fake_result),
             patch.object(service, "p115_cookies", return_value="cookies"),
+            patch.object(service, "_default_scraper_upload_target", return_value="/媒体库"),
             patch("app.service.transfer.upload_local_file", return_value={}) as upload,
         ):
             service.start_scrape(

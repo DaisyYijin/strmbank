@@ -170,7 +170,8 @@ class TransferServiceTests(unittest.TestCase):
         initial = self.service.get_subscription_automation_settings()
         self.assertFalse(initial["check"]["enabled"])
         self.assertEqual(initial["check"]["cron"], "0 * * * *")
-        self.assertFalse(initial["filters"]["use_wash"])
+        self.assertTrue(initial["filters"]["use_wash"])
+        self.assertIn("中文字幕", initial["filters"]["custom_priority"])
         self.assertNotIn("priority", initial["filters"])
         self.assertEqual(
             initial["notify"]["events"],
@@ -205,7 +206,7 @@ class TransferServiceTests(unittest.TestCase):
         self.assertTrue(updated["check"]["enabled"])
         self.assertEqual(updated["check"]["cron"], "*/30 * * * *")
         self.assertEqual(updated["filters"]["top_n"], 3)
-        self.assertTrue(updated["filters"]["chinese_subs"])
+        self.assertFalse(updated["filters"]["chinese_subs"])
         self.assertEqual(updated["filters"]["min_size_gb"], 2)
         self.assertEqual(updated["filters"]["max_size_gb"], 50)
         self.assertTrue(updated["filters"]["use_wash"])
@@ -283,7 +284,7 @@ class TransferServiceTests(unittest.TestCase):
                 ),
             )
         saved = self.service.get_subscription_automation_settings()
-        self.assertFalse(saved["filters"]["use_wash"])
+        self.assertTrue(saved["filters"]["use_wash"])
         self.assertEqual(saved["filters"]["custom_priority"], "中字")
 
     def test_notification_command_accepts_links_and_lists_tasks(self) -> None:

@@ -208,7 +208,7 @@
       ? subscriptionTabPref
       : "subscriptions";
     state.subscriptionSourceKey = typeof prefs.subscriptionSourceKey === "string" ? prefs.subscriptionSourceKey : "";
-    state.subscriptionAutomationSection = ["check", "filters", "notify", "transfer", "limits"].includes(
+    state.subscriptionAutomationSection = ["check", "filters", "notify", "transfer"].includes(
       prefs.subscriptionAutomationSection
     )
       ? prefs.subscriptionAutomationSection
@@ -1760,14 +1760,12 @@
     const check = automation.check || {};
     const filters = automation.filters || {};
     const transfer = automation.transfer || {};
-    const limits = automation.limits || {};
     const events = new Set(Array.isArray(automation.notify?.events) ? automation.notify.events : []);
     const sections = [
       ["check", "检查计划"],
       ["filters", "资源筛选"],
       ["notify", "通知"],
       ["transfer", "自动转存"],
-      ["limits", "节流与限额"],
     ];
     const section = sections.some(([key]) => key === state.subscriptionAutomationSection)
       ? state.subscriptionAutomationSection
@@ -1831,11 +1829,8 @@
           <div class="automation-row">
             <div class="automation-label">资源优先级</div>
             <div class="automation-control">
-              <div class="automation-chips">
-                <label class="automation-chip"><input type="checkbox" name="use_wash" ${filters.use_wash ? "checked" : ""}><span>跟随洗版策略</span></label>
-              </div>
-              <p class="automation-note">不开启洗版且不填关键词时按基础排序；开启后读取「媒体整理 → 洗版策略」的偏好和优先级。优先关键词始终生效，两者同时时先比较关键词。</p>
-              <label class="automation-text-field"><span>优先关键词</span><input type="text" name="custom_priority" maxlength="500" placeholder="简繁英,中字,FRDS" value="${esc(filters.custom_priority || "")}"></label>
+              <p class="automation-note">默认始终按「媒体整理 → 洗版策略」排序；优先关键词始终生效，两者同时时先比较关键词。</p>
+              <label class="automation-text-field"><span>优先关键词</span><input type="text" name="custom_priority" maxlength="500" placeholder="简繁英,中文字幕,中字,简体中文,FRDS" value="${esc(filters.custom_priority || "简繁英,中文字幕,中字,简体中文,繁体中文,简中,繁中,双语字幕,中英双字")}"></label>
             </div>
           </div>
           <div class="automation-row">
@@ -1845,13 +1840,6 @@
                 <label class="automation-inline-field">${numberField("top_n", filters.top_n ?? 0, 0, 100)}<span>条</span></label>
               </div>
               <p class="automation-note">0 = 不限，规则只用来排先后；设了以后只处理排在前面的 N 条。</p>
-            </div>
-          </div>
-          <div class="automation-row">
-            <div class="automation-label">中文字幕</div>
-            <div class="automation-control">
-              ${toggle("chinese_subs", Boolean(filters.chinese_subs))}
-              <p class="automation-note">开启后只保留标题带中文字幕标记的资源；这是硬过滤，优先关键词只影响排序。</p>
             </div>
           </div>
           <div class="automation-row">
@@ -1912,24 +1900,6 @@
                 </div>
                 <p class="automation-phase-note">超出上限、关闭自动解锁或 115 未登录时只通知，不会扣积分；自动解锁失败会记录原因，该资源不会在后续检查里反复尝试。</p>
               </section>
-              <section class="subscription-provider-card automation-panel" data-automation-section="limits" ${section === "limits" ? "" : "hidden"}>
-                <div class="automation-panel-head"><h3>节流与限额</h3><p>防风控、防一次搜出几百条的保险，平时不用改。</p></div>
-          <div class="automation-row">
-            <div class="automation-label">一轮最多检查</div>
-            <div class="automation-control"><div class="automation-inline-fields"><label class="automation-inline-field">${numberField("max_subscriptions", limits.max_subscriptions ?? 10, 1, 100)}<span>个订阅</span></label></div></div>
-          </div>
-          <div class="automation-row">
-            <div class="automation-label">一轮最多试资源</div>
-            <div class="automation-control"><div class="automation-inline-fields"><label class="automation-inline-field">${numberField("max_resources", limits.max_resources ?? 50, 1, 500)}<span>条资源</span></label></div></div>
-          </div>
-          <div class="automation-row">
-            <div class="automation-label">订阅之间歇</div>
-            <div class="automation-control">
-              <div class="automation-inline-fields"><label class="automation-inline-field">${numberField("resource_delay_seconds", limits.resource_delay_seconds ?? 5, 0, 60)}<span>秒</span></label></div>
-              <p class="automation-note">0 = 不歇；用于两个订阅的检查之间。</p>
-            </div>
-          </div>
-        </section>
               <div class="automation-actions">
                 <span class="automation-note">修改后失焦自动保存并立即生效。自动转存和自动解锁只处理之后新发现的资源；手动解锁不受积分上限限制。</span>
                 <button class="btn btn-primary" type="button" data-action="save-subscription-automation">${icon("save", 15)}保存订阅设置</button>
@@ -1957,9 +1927,7 @@
         cron: String(formData.get("cron") ?? ""),
       },
       filters: {
-        use_wash: checked("use_wash"),
         top_n: number("top_n", 0),
-        chinese_subs: checked("chinese_subs"),
         min_size_gb: number("min_size_gb", 0),
         max_size_gb: number("max_size_gb", 0),
         exclude_words: String(formData.get("exclude_words") ?? ""),
@@ -1970,11 +1938,6 @@
         auto_transfer: checked("auto_transfer"),
         auto_unlock: checked("auto_unlock"),
         max_unlock_points: number("max_unlock_points", 0),
-      },
-      limits: {
-        max_subscriptions: number("max_subscriptions", 10),
-        max_resources: number("max_resources", 50),
-        resource_delay_seconds: number("resource_delay_seconds", 5),
       },
     };
     if (button) setButtonBusy(button, true, "保存中…");
@@ -3700,16 +3663,11 @@ const yamlAnalysisTimers = {};
               </label>
             </div>
             <div class="scraper-option-row scraper-upload-toggle-row">
-              <div class="scraper-option-copy"><strong>刮削后上传到 115 网盘</strong><small>${options.upload_to_115 ? "已启用：刮削生成的 NFO 与图片上传到 115" : "已关闭：刮削完成后只保留在本地媒体目录"}${data.upload_available === false ? " · 请先登录 115 网盘" : ""}</small></div>
+              <div class="scraper-option-copy"><strong>刮削后上传到 115 网盘</strong><small>${options.upload_to_115 ? "已启用：刮削生成的 NFO 与图片按相对路径上传到当前 115 媒体库目录" : "已关闭：刮削完成后只保留在本地媒体目录"}${data.upload_available === false ? " · 请先登录 115 网盘" : ""}</small></div>
               <label class="scraper-auto-switch" title="${options.upload_to_115 ? "关闭刮削后上传" : "启用刮削后上传"}">
                 <input id="scraper-upload-toggle" type="checkbox" ${options.upload_to_115 ? "checked" : ""} ${disabled}>
                 <span class="switch" aria-hidden="true"></span>
               </label>
-            </div>
-            <div class="scraper-upload-target-row ${options.upload_to_115 ? "" : "is-muted"}">
-              <label for="scraper-upload-target">115 上传目标目录</label>
-              <input id="scraper-upload-target" name="upload_target" type="text" value="${esc(options.upload_target || "")}" placeholder="${esc(data.default_upload_target || "/影视整理/刮削上传")}" spellcheck="false" autocomplete="off" ${disabled}>
-              <small>留空使用默认目录 <code>${esc(data.default_upload_target || "/影视整理/刮削上传")}</code>；上传时保留本地媒体目录中的相对路径。需要先登录 115 网盘。</small>
             </div>
             <div class="scraper-option-row">
               <div class="scraper-option-copy"><strong>NFO 元数据</strong><small>写入片名、年份、TMDB 编号、简介、类型、演员和评分。</small></div>
@@ -3789,7 +3747,6 @@ const yamlAnalysisTimers = {};
       write_nfo: Boolean(field("write_nfo")?.checked),
       download_images: Boolean(field("download_images")?.checked),
       upload_to_115: Boolean(field("upload_to_115")?.checked),
-      upload_target: String(field("upload_target")?.value || "").trim(),
     };
   }
 
@@ -3839,7 +3796,6 @@ const yamlAnalysisTimers = {};
           write_nfo: form.elements.write_nfo.checked,
           download_images: form.elements.download_images.checked,
           upload_to_115: Boolean(form.elements.upload_to_115?.checked),
-          upload_target: String(form.elements.upload_target?.value || "").trim(),
         },
       });
       state.scraper = data;
@@ -7864,7 +7820,7 @@ KR 韩国/南朝鲜 · PT 葡萄牙 · MN 蒙古国/蒙古</code></pre></details
         );
         break;
       case "select-subscription-automation": {
-        const nextSection = ["check", "filters", "notify", "transfer", "limits"].includes(
+      const nextSection = ["check", "filters", "notify", "transfer"].includes(
           actionEl.dataset.section
         )
           ? actionEl.dataset.section
@@ -8451,10 +8407,6 @@ KR 韩国/南朝鲜 · PT 葡萄牙 · MN 蒙古国/蒙古</code></pre></details
       render();
       return;
     }
-    if (target instanceof HTMLInputElement && target.id === "scraper-upload-target") {
-      await saveScraperOptions(target.closest("#scraper-form"), Boolean(state.scraper?.enabled));
-      return;
-    }
     if (
       target instanceof HTMLInputElement &&
       target.classList.contains("subscription-provider-enabled")
@@ -8780,7 +8732,18 @@ KR 韩国/南朝鲜 · PT 葡萄牙 · MN 蒙古国/蒙古</code></pre></details
       dirty = true;
     };
     scope.addEventListener("input", markDirty);
-    scope.addEventListener("change", markDirty);
+    scope.addEventListener("change", (event) => {
+      markDirty();
+      const target = event.target;
+      const instant =
+        target instanceof HTMLSelectElement ||
+        (target instanceof HTMLInputElement &&
+          (target.type === "checkbox" || target.type === "radio"));
+      if (instant && scope.isConnected) {
+        dirty = false;
+        save();
+      }
+    });
     scope.addEventListener("click", (event) => {
       const target = event.target instanceof Element ? event.target : null;
       if (target?.closest("button")) markDirty();
