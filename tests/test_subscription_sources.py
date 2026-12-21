@@ -268,6 +268,20 @@ class SubscriptionSourceTests(unittest.TestCase):
         self.assertIn("magnet:?xt=urn:btih:ABCDEF1234567890", item["url"])
         self.assertEqual(item["seeders"], "12")
 
+    def test_javbus_search_extracts_cover_and_code(self) -> None:
+        html = '<a class="movie-box" href="/SSIS-123"><div><img src="https://img.example/cover.jpg" title="SSIS-123 测试标题"></div><div class="photo-info"><span>SSIS-123<br><date>2025-01-02</date></span></div></a>'
+        with patch.object(
+            subscription_sources, "_get", return_value=(200, html.encode("utf-8"))
+        ):
+            result = subscription_sources.search_javbus_adult(
+                "https://www.javbus.com", "SSIS-123"
+            )
+        self.assertEqual(result["status"], "ok")
+        item = result["items"][0]
+        self.assertEqual(item["code"], "SSIS-123")
+        self.assertEqual(item["poster_url"], "https://img.example/cover.jpg")
+        self.assertEqual(item["release_date"], "2025-01-02")
+
 
 if __name__ == "__main__":
     unittest.main()

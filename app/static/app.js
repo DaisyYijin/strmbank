@@ -1526,6 +1526,25 @@
     </section>`;
   }
 
+  function adultSourceSettingsHtml(sources = {}) {
+    return `<form id="adult-sources-form" class="adult-sources-form" novalidate>
+      <label class="subscription-provider-check"><input type="checkbox" name="use_existing_sources" ${sources.use_existing_sources !== false ? "checked" : ""}><span>同时使用已启用的普通订阅源（观影、不太灵、RE0、颠影、盘搜、TG 频道）</span></label>
+      <div class="adult-source-site-row">
+        <label class="subscription-provider-check"><input type="checkbox" name="javbus_enabled" ${sources.javbus_enabled !== false ? "checked" : ""}><span>启用 JavBus 搜索与封面补全</span></label>
+        <input name="javbus_base_url" type="url" value="${esc(sources.javbus_base_url || "https://www.javbus.com")}" placeholder="https://www.javbus.com" spellcheck="false" autocomplete="off">
+      </div>
+      <div class="adult-source-site-row">
+        <label class="subscription-provider-check"><input type="checkbox" name="javdb_enabled" ${sources.javdb_enabled !== false ? "checked" : ""}><span>启用 JavDB 搜索与封面补全</span></label>
+        <input name="javdb_base_url" type="url" value="${esc(sources.javdb_base_url || "https://javdb.com")}" placeholder="https://javdb.com" spellcheck="false" autocomplete="off">
+      </div>
+      <div class="adult-source-site-row">
+        <label class="subscription-provider-check"><input type="checkbox" name="nyaa_enabled" ${sources.nyaa_enabled ? "checked" : ""}><span>启用 Sukebei Nyaa 磁力搜索</span></label>
+        <input name="nyaa_base_url" type="url" value="${esc(sources.nyaa_base_url || "https://sukebei.nyaa.si")}" placeholder="https://sukebei.nyaa.si" spellcheck="false" autocomplete="off">
+      </div>
+      <span class="help">JavBus / JavDB 用于小姐姐搜索和封面补全；Nyaa 用于按番号查找磁力资源。修改后失焦自动保存。</span>
+    </form>`;
+  }
+
   function subscriptionSettingsViewHtml() {
     const data = state.subscriptionSettings;
     if (!data) return loadingPanelHtml("正在读取订阅源…");
@@ -1710,6 +1729,15 @@
           </div>
         </div>
       </form>
+      <section class="adult-source-settings-card">
+        <div class="card-title-row">
+          <div class="card-title">
+            <span class="card-title-icon">${icon("film", 18)}</span>
+            <div><h3>小姐姐订阅源设置</h3><p>配置小姐姐订阅使用的搜索站点、封面来源和磁力来源。</p></div>
+          </div>
+        </div>
+        ${adultSourceSettingsHtml(data.adult_sources || {})}
+      </section>
     </section>`;
   }
 
@@ -2152,33 +2180,6 @@
               ? `<div class="subscription-grid following-grid adult-subscription-grid">${results.map(resultCardHtml).join("")}</div>`
               : `<div class="empty-state compact"><span class="empty-icon">${icon("search", 22)}</span><h3>没有找到匹配的小姐姐影片</h3><p>可以尝试输入完整番号、女优名或片商名。</p></div>`
             : `<div class="empty-state compact"><span class="empty-icon">${icon("search", 22)}</span><h3>搜索小姐姐影片</h3><p>输入番号、女优或片商名称，查看带封面的搜索结果后直接点击订阅。</p></div>`}
-        <details class="adult-add-by-code">
-          <summary>直接按番号添加订阅</summary>
-          <form id="adult-subscription-form" class="subscription-adult-form" novalidate>
-            <div class="field">
-              <label for="adult-subscription-code">影片番号</label>
-              <input id="adult-subscription-code" name="code" type="text" placeholder="SSIS-123 或 FC2-PPV-1234567" autocomplete="off" spellcheck="false">
-            </div>
-            <button class="btn btn-primary" type="submit">${icon("plus", 16)}添加订阅</button>
-          </form>
-        </details>
-        <div class="form-error" id="adult-subscription-error" role="alert" hidden></div>
-        <details class="adult-add-by-code adult-source-settings">
-          <summary>小姐姐订阅源设置</summary>
-          <form id="adult-sources-form" class="adult-sources-form" novalidate>
-            <label class="subscription-provider-check"><input type="checkbox" name="use_existing_sources" ${adultSources.use_existing_sources !== false ? "checked" : ""}><span>同时使用已启用的普通订阅源（观影、不太灵、RE0、颠影、盘搜、TG 频道）</span></label>
-            <label class="subscription-provider-check"><input type="checkbox" name="nyaa_enabled" ${adultSources.nyaa_enabled ? "checked" : ""}><span>启用 Sukebei Nyaa 磁力搜索</span></label>
-            <div class="field">
-              <label for="adult-nyaa-base-url">Sukebei Nyaa 站点地址</label>
-              <input id="adult-nyaa-base-url" name="nyaa_base_url" type="url" value="${esc(adultSources.nyaa_base_url || "https://sukebei.nyaa.si")}" placeholder="https://sukebei.nyaa.si" spellcheck="false" autocomplete="off">
-              <span class="help">启用后会按番号搜索 Nyaa RSS 磁力链接，并通过 115 离线下载；搜索依赖网络是否能访问该站点。</span>
-            </div>
-          </form>
-        </details>
-        <h3 class="adult-subscribed-title">已订阅小姐姐</h3>
-        ${items.length
-          ? `<div class="subscription-grid following-grid adult-subscription-grid">${items.map(cardHtml).join("")}</div>`
-          : `<div class="empty-state compact"><span class="empty-icon">${icon("film", 22)}</span><h3>还没有小姐姐订阅</h3><p>输入一个番号，例如 SSIS-123，系统会通过 MetaTube 补全信息并开始查找资源。</p></div>`}
       </section>
     </div>`;
   }
@@ -2237,6 +2238,10 @@
     if (!form) return;
     const payload = {
       use_existing_sources: Boolean(form.elements.use_existing_sources?.checked),
+      javbus_enabled: Boolean(form.elements.javbus_enabled?.checked),
+      javbus_base_url: String(form.elements.javbus_base_url?.value || "").trim(),
+      javdb_enabled: Boolean(form.elements.javdb_enabled?.checked),
+      javdb_base_url: String(form.elements.javdb_base_url?.value || "").trim(),
       nyaa_enabled: Boolean(form.elements.nyaa_enabled?.checked),
       nyaa_base_url: String(form.elements.nyaa_base_url?.value || "").trim(),
     };
@@ -2292,9 +2297,26 @@
     if (!code) return;
     if (button) setButtonBusy(button, true, "订阅中…");
     try {
+      const selected = (state.adultResults || []).find(
+        (item) => String(item.code || "").toUpperCase() === String(code || "").toUpperCase()
+      );
       const data = await api("/api/subscriptions/adult/add", {
         method: "POST",
-        body: { code },
+        body: {
+          code,
+          metadata: selected
+            ? {
+                title: selected.title || "",
+                poster_url: selected.poster_url || "",
+                actress: selected.actress || "",
+                studio: selected.studio || "",
+                release_date: selected.release_date || "",
+                year: selected.year || "",
+                series: selected.series || "",
+                genres: Array.isArray(selected.genres) ? selected.genres : [],
+              }
+            : {},
+        },
         timeoutMs: 45000,
       });
       state.subscriptions = data;

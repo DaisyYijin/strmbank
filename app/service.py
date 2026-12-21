@@ -65,6 +65,8 @@ from .subscription_sources import (
     search_pansou,
     search_source,
     search_sukebei_nyaa,
+    search_javbus_adult,
+    search_javdb_adult,
     USER_AGENT as GUANYING_USER_AGENT,
 )
 from .source_browser_ops import (
@@ -5928,6 +5930,22 @@ class AppService:
             )
         except Exception:  # noqa: BLE001 - subscription can still be saved by code
             metadata = {}
+        provided = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        for key in (
+            "title",
+            "original_title",
+            "actress",
+            "studio",
+            "series",
+            "release_date",
+            "year",
+            "poster_url",
+            "genres",
+            "adult_censored",
+        ):
+            value = provided.get(key)
+            if value not in (None, "", []) and not metadata.get(key):
+                metadata[key] = value
         title = str(metadata.get("title") or code).strip()
         metadata_found = bool(metadata)
         with self.db() as conn:
@@ -5992,6 +6010,10 @@ class AppService:
     def _adult_subscription_source_defaults() -> dict:
         return {
             "use_existing_sources": True,
+            "javbus_enabled": True,
+            "javbus_base_url": "https://www.javbus.com",
+            "javdb_enabled": True,
+            "javdb_base_url": "https://javdb.com",
             "nyaa_enabled": False,
             "nyaa_base_url": "https://sukebei.nyaa.si",
         }
@@ -6009,9 +6031,15 @@ class AppService:
                 config["use_existing_sources"] = bool(stored.get("use_existing_sources"))
             if "nyaa_enabled" in stored:
                 config["nyaa_enabled"] = bool(stored.get("nyaa_enabled"))
-            base = str(stored.get("nyaa_base_url") or "").strip()
-            if base:
-                config["nyaa_base_url"] = base
+            for key in (
+                "javbus_enabled",
+                "javdb_enabled",
+                "javbus_base_url",
+                "javdb_base_url",
+                "nyaa_base_url",
+            ):
+                if key in stored:
+                    config[key] = stored[key]
         return config
 
     def update_adult_subscription_sources(self, payload: object) -> dict:
@@ -6022,13 +6050,22 @@ class AppService:
             current["use_existing_sources"] = bool(payload.get("use_existing_sources"))
         if "nyaa_enabled" in payload:
             current["nyaa_enabled"] = bool(payload.get("nyaa_enabled"))
-        if "nyaa_base_url" in payload:
-            base = str(payload.get("nyaa_base_url") or "").strip().rstrip("/")
+        for key in ("javbus_enabled", "javdb_enabled"):
+            if key in payload:
+                current[key] = bool(payload.get(key))
+        for key, label in (
+            ("javbus_base_url", "JavBus"),
+            ("javdb_base_url", "JavDB"),
+            ("nyaa_base_url", "Sukebei Nyaa"),
+        ):
+            if key not in payload:
+                continue
+            base = str(payload.get(key) or "").strip().rstrip("/")
             if base:
                 parsed = urllib.parse.urlsplit(base)
                 if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-                    raise ServiceError("Sukebei Nyaa 站点地址格式有误", 400, "invalid_adult_source_url")
-                current["nyaa_base_url"] = base
+                    raise ServiceError(f"{label} 站点地址格式有误", 400, "invalid_adult_source_url")
+                current[key] = base
         with self.db() as conn:
             _set_meta(
                 conn,
@@ -6046,14 +6083,76 @@ class AppService:
         if not query:
             return {"results": [], "query": ""}
         settings = self.get_settings()
-        try:
-            results = organizer.search_metatube(
-                query,
-                settings,
-                str(settings.get("project_proxy") or ""),
+        proxy = str(settings.get("project_proxy") or "")
+        adult_sources = self.get_adult_subscription_sources()
+        jobs: list[tuple[str, Any]] = []
+        if str(settings.get("metatube_server") or "").strip():
+            jobs.append(("metatube", lambda: {"items": organizer.search_metatube(query, settings, proxy)}))
+        if adult_sources.get("javbus_enabled"):
+            jobs.append(
+                (
+                    "javbus",
+                    lambda: search_javbus_adult(
+                        str(adult_sources.get("javbus_base_url") or "https://www.javbus.com"),
+                        query,
+                        proxy,
+                    ),
+                )
             )
-        except organizer.OrganizerError as exc:
-            raise ServiceError(str(exc), 502, "metatube_search_failed") from exc
+        if adult_sources.get("javdb_enabled"):
+            jobs.append(
+                (
+                    "javdb",
+                    lambda: search_javdb_adult(
+                        str(adult_sources.get("javdb_base_url") or "https://javdb.com"),
+                        query,
+                        proxy,
+                    ),
+                )
+            )
+        merged: dict[str, dict] = {}
+        errors: list[str] = []
+        if jobs:
+            with ThreadPoolExecutor(max_workers=min(3, len(jobs))) as pool:
+                futures = [(name, pool.submit(func)) for name, func in jobs]
+                for name, future in futures:
+                    try:
+                        payload_result = future.result()
+                    except Exception as exc:  # noqa: BLE001
+                        errors.append(f"{name}：{exc}")
+                        continue
+                    items = (
+                        payload_result.get("items")
+                        if isinstance(payload_result, dict) and "items" in payload_result
+                        else payload_result
+                    )
+                    if isinstance(payload_result, dict) and payload_result.get("status") == "error":
+                        errors.append(str(payload_result.get("message") or name))
+                    if not isinstance(items, list):
+                        continue
+                    for item in items:
+                        if not isinstance(item, dict):
+                            continue
+                        code_key = str(item.get("code") or "").upper()
+                        if not code_key:
+                            continue
+                        if code_key not in merged:
+                            merged[code_key] = dict(item)
+                            continue
+                        target = merged[code_key]
+                        for key, value in item.items():
+                            if value in (None, "", []):
+                                continue
+                            if key == "poster_url":
+                                if not str(target.get("poster_url") or "").strip():
+                                    target[key] = value
+                            elif key != "code" and not str(target.get(key) or "").strip():
+                                target[key] = value
+        results = list(merged.values())
+        if not results and errors and not jobs:
+            raise ServiceError("请先配置 MetaTube、JavBus 或 JavDB 订阅源", 400, "adult_sources_not_configured")
+        if not results and errors and all("MetaTube 服务地址" in error for error in errors):
+            raise ServiceError(errors[0], 400, "metatube_not_configured")
         existing_codes = {
             str(item.get("code") or "").upper()
             for item in (self.get_subscriptions().get("items") or [])

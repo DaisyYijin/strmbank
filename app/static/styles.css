@@ -6863,3 +6863,12 @@ html[data-theme="dark"] .following-episode-chip.done { color: #86efac; }
 .adult-result-card .subscription-card-actions .btn { min-width: 92px; }
 .adult-result-card .subscription-poster { flex: 0 0 92px; width: 92px; height: 138px; object-fit: cover; background: var(--panel-3); }
 .adult-result-card .subscription-overview { -webkit-line-clamp: 2; }
+/* Adult subscription sources inside the subscription source settings page */
+.adult-source-settings-card { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
+.adult-source-settings-card .card-title { margin-bottom: 10px; }
+.adult-source-settings-card .card-title h3 { margin: 0; font-size: 16px; }
+.adult-source-settings-card .card-title p { margin: 4px 0 0; }
+.adult-source-site-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.adult-source-site-row .subscription-provider-check { flex: 1 1 240px; }
+.adult-source-site-row input { flex: 1 1 260px; height: 36px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); color: var(--text); font-size: 12px; }
+.adult-sources-form > .help { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; line-height: 1.5; }

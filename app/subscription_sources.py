@@ -18,6 +18,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+from html.parser import HTMLParser
 from typing import Any
 
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
@@ -698,6 +699,138 @@ def search_mukaku(base_url: str, token: str, username: str, password: str, query
         return {"status": "ok", "message": f"找到 {len(items)} 部不太灵影视影片，详情链接可查看资源", "items": items}
     except Exception as exc:  # noqa: BLE001
         return {"status": "error", "message": f"不太灵影视搜索失败：{exc}", "items": []}
+
+
+class _AdultCardHtmlParser(HTMLParser):
+    def __init__(self, link_prefix: str = "") -> None:
+        super().__init__()
+        self.link_prefix = link_prefix
+        self.cards: list[dict] = []
+        self.current: dict | None = None
+        self.depth = 0
+        self.text_parts: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = {key: value or "" for key, value in attrs}
+        classes = values.get("class", "").split()
+        href = values.get("href", "")
+        if tag == "a" and self.current is None and (
+            "movie-box" in classes or (self.link_prefix and href.startswith(self.link_prefix))
+        ):
+            self.current = {
+                "href": href,
+                "title": values.get("title", ""),
+                "image": "",
+            }
+            self.depth = 1
+            self.text_parts = []
+            return
+        if self.current is None:
+            return
+        if tag == "a":
+            self.depth += 1
+        if tag == "img":
+            src = values.get("src", "") or values.get("data-src", "")
+            if src and not self.current["image"]:
+                self.current["image"] = src
+            if values.get("title") and not self.current["title"]:
+                self.current["title"] = values["title"]
+            if values.get("alt") and not self.current["title"]:
+                self.current["title"] = values["alt"]
+
+    def handle_data(self, data: str) -> None:
+        if self.current is not None:
+            self.text_parts.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if self.current is None or tag != "a":
+            return
+        self.depth -= 1
+        if self.depth > 0:
+            return
+        self.current["text"] = " ".join(" ".join(self.text_parts).split())
+        self.cards.append(self.current)
+        self.current = None
+        self.text_parts = []
+
+
+def _adult_web_cards(base: str, query: str, proxy: str, site: str) -> dict:
+    base = _normalize_base(base, "https://www.javbus.com" if site == "javbus" else "https://javdb.com")
+    text = str(query or "").strip()
+    if not base or not text:
+        return {"status": "empty", "message": "缺少搜索关键词", "items": []}
+    if site == "javbus":
+        url = f"{base}/search/{urllib.parse.quote(text, safe='')}"
+        link_prefix = ""
+    else:
+        url = f"{base}/search?{urllib.parse.urlencode({'q': text, 'f': 'all'})}"
+        link_prefix = "/v/"
+    try:
+        _, raw = _get(url, proxy=proxy, timeout=20)
+        if raw[:2] == b"\x1f\x8b":
+            raw = gzip.decompress(raw)
+        html_text = raw.decode("utf-8", errors="replace")
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": f"{site.upper()} 搜索失败：{exc}", "items": []}
+    parser = _AdultCardHtmlParser(link_prefix)
+    try:
+        parser.feed(html_text)
+    except Exception:  # noqa: BLE001
+        pass
+    results: list[dict] = []
+    seen: set[str] = set()
+    for card in parser.cards:
+        title_text = str(card.get("title") or "").strip()
+        body_text = str(card.get("text") or "").strip()
+        source_text = f"{title_text} {body_text}".strip()
+        number_match = re.search(r"(?i)\b([A-Z]{2,10}[-_ ]?\d{2,6}|FC2[-_ ]?PPV[-_ ]?\d{5,8})\b", source_text)
+        if not number_match:
+            continue
+        code = re.sub(r"[^A-Z0-9]+", "-", number_match.group(1).upper()).strip("-")
+        if code in seen:
+            continue
+        seen.add(code)
+        image = str(card.get("image") or "").strip()
+        if image.startswith("//"):
+            image = "https:" + image
+        elif image.startswith("/"):
+            image = base + image
+        date_match = re.search(r"(\d{4})[-/](\d{1,2})[-/](\d{1,2})", body_text)
+        release_date = (
+            f"{date_match.group(1)}-{int(date_match.group(2)):02d}-{int(date_match.group(3)):02d}"
+            if date_match
+            else ""
+        )
+        display_title = title_text or body_text or code
+        results.append(
+            {
+                "code": code,
+                "title": display_title,
+                "actress": "",
+                "actresses": [],
+                "studio": "",
+                "release_date": release_date,
+                "year": release_date[:4],
+                "poster_url": image,
+                "series": "",
+                "genres": [],
+                "provider": site,
+                "source_url": urllib.parse.urljoin(base + "/", card.get("href") or ""),
+            }
+        )
+    return {
+        "status": "ok" if results else "empty",
+        "message": f"{site.upper()} 找到 {len(results)} 条结果" if results else f"{site.upper()} 没有找到匹配结果",
+        "items": results,
+    }
+
+
+def search_javbus_adult(base_url: str, query: str, proxy: str = "") -> dict:
+    return _adult_web_cards(base_url, query, proxy, "javbus")
+
+
+def search_javdb_adult(base_url: str, query: str, proxy: str = "") -> dict:
+    return _adult_web_cards(base_url, query, proxy, "javdb")
 
 
 def search_sukebei_nyaa(base_url: str, query: str, proxy: str = "") -> dict:
