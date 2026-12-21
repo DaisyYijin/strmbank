@@ -1,37 +1,15 @@
 services:
   strmbank:
-    image: ${STRMBANK_IMAGE:-ghcr.io/daisyyijin/strmbank:latest}
-    build:
-      context: .
+    image: ghcr.io/daisyyijin/strmbank:latest
     container_name: strmbank
     restart: unless-stopped
     ports:
       - "6060:6060"
       - "6086:6086"
     environment:
-      PUID: ${PUID:-1000}
-      PGID: ${PGID:-1000}
-      TZ: ${TZ:-Asia/Shanghai}
-      STRMBANK_CONFIG_DIR: ${STRMBANK_CONFIG_DIR:-/config}
-      STRMBANK_MEDIA_ROOT: ${STRMBANK_MEDIA_ROOT:-/media}
-      STRMBANK_DB_DIR: ${STRMBANK_DB_DIR:-/database}
-      STRMBANK_LOG_DIR: ${STRMBANK_LOG_DIR:-/logs}
-      STRMBANK_ADMIN_USERNAME: ${STRMBANK_ADMIN_USERNAME:-admin}
-      STRMBANK_ADMIN_PASSWORD: ${STRMBANK_ADMIN_PASSWORD:-}
-      STRMBANK_GATEWAY_PUBLIC_URL: ${STRMBANK_GATEWAY_PUBLIC_URL:-}
-      STRMBANK_COOKIE_SECURE: ${STRMBANK_COOKIE_SECURE:-false}
+      TZ: Asia/Shanghai
     volumes:
       - ./config:/config
       - ./media:/media
       - ./database:/database
       - ./logs:/logs
-    healthcheck:
-      test:
-        - CMD
-        - python
-        - -c
-        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:6060/healthz', timeout=3)"
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 12s
