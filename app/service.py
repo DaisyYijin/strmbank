@@ -2286,6 +2286,7 @@ class AppService:
             "defaults": {
                 "category_yaml": organizer.DEFAULT_CATEGORY_YAML,
                 "wash_yaml": organizer.DEFAULT_WASH_YAML,
+                "rename": organizer.DEFAULT_ORGANIZER_CONFIG["rename"],
             },
         }
 

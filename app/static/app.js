@@ -4462,7 +4462,8 @@ const yamlAnalysisTimers = {};
   function resetOrganizerRenameTemplate(button) {
     const target = document.getElementById(button.dataset.target || "");
     if (!target) return;
-    target.value = ORGANIZER_RENAME_DEFAULTS[target.id] || "";
+    const key = String(button.dataset.target || "").replace(/^organizer-/, "");
+    target.value = state.organizer?.defaults?.rename?.[key] || ORGANIZER_RENAME_DEFAULTS[target.id] || "";
     target.focus();
     target.dispatchEvent(new Event("input", { bubbles: true }));
   }

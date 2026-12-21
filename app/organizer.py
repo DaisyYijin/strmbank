@@ -391,7 +391,12 @@ def load_organizer_config(raw: str | dict | None) -> dict:
                 if key in config[section]:
                     config[section][key] = item
     for key, legacy_templates in LEGACY_DEFAULT_RENAME_TEMPLATES.items():
-        if config["rename"].get(key) in legacy_templates:
+        current_template = str(config["rename"].get(key) or "")
+        normalized_current = re.sub(r"\s+", "", current_template)
+        if any(
+            normalized_current == re.sub(r"\s+", "", template)
+            for template in legacy_templates
+        ):
             config["rename"][key] = DEFAULT_ORGANIZER_CONFIG["rename"][key]
     raw_category = raw.get("category")
     if isinstance(raw_category, dict) and "yaml" not in raw_category and raw_category.get("rules"):
