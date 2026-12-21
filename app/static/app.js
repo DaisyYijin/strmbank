@@ -4189,10 +4189,10 @@ const yamlAnalysisTimers = {};
   };
 
   const ORGANIZER_RENAME_DEFAULTS = {
-    "organizer-movie-folder": "{first_letter}-{title} - {year} - [(tmdb = {tmdb_id})]",
-    "organizer-movie-file": "{title}.{year}<.{resource_pix}><.{fps}><.{resource_version}><.{resource_source}><.{resource_type}><.{resource_effect}><.{video_encode}><.{audio_encode}><-{resource_team}>",
-    "organizer-tv-folder": "{title}.{year}<.[[tmdbid={tmdb_id}]]>/Season {season_num}",
-    "organizer-tv-file": "{title}<.{en_title.replace('.', ' ')}>.{season_episode}<.{resource_pix}><.{fps}><.{resource_version}><.{resource_source}><.{resource_type}><.{resource_effect}><.{video_encode}><.{audio_encode}>{ext}",
+    "organizer-movie-folder": "{title} ({year})",
+    "organizer-movie-file": "{title} ({year})< - {resource_pix}>{ext}",
+    "organizer-tv-folder": "{title} ({year})/Season {season_num:02d}",
+    "organizer-tv-file": "{title} - {season_episode}< - 第 {episode} 集>< - {resource_pix}>{ext}",
     "organizer-adult-folder": "{code}",
     "organizer-adult-file": "{code}<.{title}><.{resource_type}><.{resource_pix}><.{video_encode}>{ext}",
   };
@@ -4595,10 +4595,10 @@ const yamlAnalysisTimers = {};
         <section><h3>变量写法</h3><p>在模板中输入 <code>{变量名}</code>，整理时会替换成识别结果。季号和集号可以写成 <code>{season:02d}</code>、<code>{episode:02d}</code> 保留两位数字。</p><p>「插入变量」菜单以中文名称显示用途，点击中文名称会插入等价的模板变量；电影和剧集共用一套变量，小姐姐使用独立的一套番号、女优和片商变量。点击菜单外的空白处会关闭菜单；输入框支持 Ctrl+Z 撤销，Ctrl+Y 或 Ctrl+Shift+Z 重做。</p>
         <h3>电影与剧集变量</h3><div class="rule-token-table">${ORGANIZER_RENAME_TOKENS.map(([token, label, example]) => `<div><code>${esc(token)}</code><span>${esc(label)}</span><em>${esc(example)}</em></div>`).join("")}</div>
         <h3>小姐姐专用变量</h3><div class="rule-token-table">${ORGANIZER_ADULT_RENAME_TOKENS.map(([token, label, example]) => `<div><code>${esc(token)}</code><span>${esc(label)}</span><em>${esc(example)}</em></div>`).join("")}</div></section>
-        <section><h3>可选块与字面花括号</h3><ul><li><code>&lt;...&gt;</code> 是可选块：块内变量全部有值时保留，任一变量缺失时整块省略。</li><li>例如 <code>{title}.{year}&lt;.[[tmdbid={tmdb_id}]]&gt;</code>：变量都有值时输出 <code>钢铁侠.2008.{tmdbid=1726}</code>；年份或 TMDB ID 缺失时输出 <code>钢铁侠</code>。</li><li><code>[[</code> 和 <code>]]</code> 用于在最终名称中保留字面花括号，必须包在可选块里使用也可以直接书写。</li></ul></section>
+        <section><h3>可选块与字面花括号</h3><ul><li><code>&lt;...&gt;</code> 是可选块：块内变量全部有值时保留，任一变量缺失时整块省略。</li><li>例如 <code>{title} ({year})&lt; [[tmdbid={tmdb_id}]]&gt;</code>：变量都有值时输出 <code>钢铁侠 (2008) [tmdbid=1726]</code>；年份或 TMDB ID 缺失时只保留可用部分。</li><li><code>[[</code> 和 <code>]]</code> 用于在最终名称中保留字面花括号，必须包在可选块里使用也可以直接书写。</li></ul></section>
         <section><h3>函数写法</h3><p>函数可以直接接在变量后面，也可以连续使用多个函数，例如 <code>{title.lower().replace(' ', '.')}</code>。</p>
         <ul><li><code>.upper()</code>：转成大写。</li><li><code>.lower()</code>：转成小写。</li><li><code>.replace('旧', '新')</code>：替换字符，例如把空格换成点。</li></ul></section>
-        <section><h3>电影与剧集方案</h3><ul><li>电影、剧集和小姐姐分别有文件夹规则与文件规则；文件扩展名由 <code>{ext}</code> 输出。</li><li>电影和剧集使用 TMDB 识别片名、年份、季集、国家和题材；模板会自动清理缺失变量留下的重复点、空括号和首尾分隔符。</li><li>文件夹模板可以用 <code>/</code> 创建子目录；文件模板只填写文件名。</li><li>示例：<code>{title}.{year}</code> → <code>钢铁侠.2008</code>；<code>{season_episode}</code> → <code>S01E01</code>。</li></ul></section>
+        <section><h3>电影与剧集方案</h3><ul><li>电影、剧集和小姐姐分别有文件夹规则与文件规则；文件扩展名由 <code>{ext}</code> 输出。</li><li>默认采用 MoviePilot 风格：电影 <code>{title} ({year})</code>；剧集目录按年份和季号分层，文件使用 <code>{title} - {season_episode}</code>；清晰度使用 <code> - {resource_pix}</code> 附加。</li><li>模板会自动清理缺失变量留下的重复点、空括号和首尾分隔符；文件夹模板可以用 <code>/</code> 创建子目录，文件模板只填写文件名。</li><li>示例：<code>{title} ({year})</code> → <code>钢铁侠 (2008)</code>；<code>{season_episode}</code> → <code>S01E01</code>。</li></ul></section>
         <section><h3>小姐姐方案</h3><p>正常影视用 TMDB 识别最合适；小姐姐内容使用文件名里的番号识别最稳定，不需要 TMDB 或 AI。支持 <code>SSIS-123</code>、<code>IPX-456</code>、<code>FC2-PPV-1234567</code>、<code>300MIUM-123</code> 等格式；番号统一大写并去掉尾号前导零，用作同一部作品的比较和洗版依据。</p><pre><code>文件夹：{code}
 文件：  {code}&lt;.{title}&gt;&lt;.{resource_type}&gt;&lt;.{resource_pix}&gt;&lt;.{video_encode}&gt;{ext}</code></pre><p>示例：<code>SSIS-123.三上悠亚.作品名.1080p.WEB-DL.x264.mkv</code> 会识别出番号 <code>SSIS-123</code>、标题文字「三上悠亚 作品名」和清晰度、片源信息；默认整理为 <code>SSIS-123/SSIS-123.三上悠亚 作品名.WEB-DL.1080p.x264.mkv</code>。标题缺失时可选块自动省略，只保留番号。</p><p>文件名广告多或命名混乱时，可在「设置 → MetaTube」页填写自建 MetaTube Server 的服务地址和 Token 并启用：会用识别出的番号查询 MetaTube 搜索与详情接口，用返回结果补全标题、女优、片商、发行日期和标签；接口失败或没有匹配时自动退回文件名方案。</p></section>
       </div>`;

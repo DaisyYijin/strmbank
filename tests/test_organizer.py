@@ -283,16 +283,50 @@ class OrganizerModuleTests(unittest.TestCase):
         file_template = organizer.DEFAULT_ORGANIZER_CONFIG["rename"]["movie_file"]
         self.assertEqual(
             organizer._render_template(folder_template, values),
-            "G-钢铁侠 - 2008 - [(tmdb = 1726)]",
+            "钢铁侠 (2008)",
         )
         self.assertEqual(
             organizer._render_template(file_template, values),
-            "钢铁侠.2008.2160p.BluRay.DV HDR.H265.TrueHD.7.1",
+            "钢铁侠 (2008) - 2160p.mkv",
         )
         values["year"] = ""
         values["tmdb_id"] = ""
-        self.assertIn("G-钢铁侠", organizer._render_template(folder_template, values))
+        self.assertEqual(organizer._render_template(folder_template, values), "钢铁侠")
         self.assertEqual(values["first_letter"], "G")
+        tv_values = organizer._rename_values(
+            organizer.parse_media_filename(
+                "长安的荔枝.2025.S01E02.2160p.WEB-DL.H265.mkv"
+            )
+        )
+        self.assertEqual(
+            organizer._render_template(
+                organizer.DEFAULT_ORGANIZER_CONFIG["rename"]["tv_folder"], tv_values
+            ),
+            "长安的荔枝 (2025)/Season 01",
+        )
+        self.assertEqual(
+            organizer._render_template(
+                organizer.DEFAULT_ORGANIZER_CONFIG["rename"]["tv_file"], tv_values
+            ),
+            "长安的荔枝 - S01E02 - 第 2 集 - 2160p.mkv",
+        )
+
+    def test_legacy_default_templates_migrate_but_custom_templates_remain(self) -> None:
+        legacy = organizer.load_organizer_config(
+            {
+                "rename": {
+                    "movie_folder": "{first_letter}-{title} - {year} - [(tmdb = {tmdb_id})]",
+                    "movie_file": "{title}.{year}<.{resource_pix}><.{fps}><.{resource_version}><.{resource_source}><.{resource_type}><.{resource_effect}><.{video_encode}><.{audio_encode}><-{resource_team}>",
+                    "tv_file": "{custom}",
+                }
+            }
+        )
+        self.assertEqual(legacy["rename"]["movie_folder"], "{title} ({year})")
+        self.assertEqual(
+            legacy["rename"]["movie_file"],
+            "{title} ({year})< - {resource_pix}>{ext}",
+        )
+        self.assertEqual(legacy["rename"]["tv_file"], "{custom}")
 
     def test_duplicate_english_title_is_omitted_from_rename(self) -> None:
         values = organizer._rename_values(
@@ -1350,7 +1384,7 @@ class OrganizerRunTests(unittest.TestCase):
         self.assertFalse(episode.exists())
         self.assertTrue((self.target / "电影" / "未分类" / "钢铁侠.2008" / "钢铁侠.2008.BluRay.1080p.x264.mkv").exists())
         self.assertTrue((self.target / "电影" / "未分类" / "钢铁侠.2008" / "钢铁侠.2008.BluRay.1080p.x264.srt").exists())
-        self.assertTrue((self.target / "电视剧" / "未分类" / "绝命毒师" / "Season 1" / "绝命毒师.S01E01.1080p.WEB-DL.mkv").exists())
+        self.assertTrue((self.target / "电视剧" / "未分类" / "绝命毒师" / "Season 01" / "绝命毒师 - S01E01 - 第 1 集 - 1080p.mkv").exists())
         self.assertTrue((self.redundant / "S01E01.mkv").exists())
         movie_target = (
             self.target / "电影" / "未分类" / "钢铁侠.2008" / "钢铁侠.2008.BluRay.1080p.x264.mkv"
@@ -1369,8 +1403,8 @@ class OrganizerRunTests(unittest.TestCase):
                 / "电视剧"
                 / "未分类"
                 / "绝命毒师"
-                / "Season 1"
-                / "绝命毒师.S01E01.1080p.WEB-DL.strm"
+                / "Season 01"
+                / "绝命毒师 - S01E01 - 第 1 集 - 1080p.strm"
             ).exists()
         )
 

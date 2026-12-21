@@ -121,10 +121,10 @@ DEFAULT_ORGANIZER_CONFIG = {
         "min_video_size_mb": 0,
     },
     "rename": {
-        "movie_folder": "{first_letter}-{title} - {year} - [(tmdb = {tmdb_id})]",
-        "movie_file": "{title}.{year}<.{resource_pix}><.{fps}><.{resource_version}><.{resource_source}><.{resource_type}><.{resource_effect}><.{video_encode}><.{audio_encode}><-{resource_team}>",
-        "tv_folder": "{title}.{year}<.[[tmdbid={tmdb_id}]]>/Season {season_num}",
-        "tv_file": "{title}<.{en_title.replace('.', ' ')}>.{season_episode}<.{resource_pix}><.{fps}><.{resource_version}><.{resource_source}><.{resource_type}><.{resource_effect}><.{video_encode}><.{audio_encode}>{ext}",
+        "movie_folder": "{title} ({year})",
+        "movie_file": "{title} ({year})< - {resource_pix}>{ext}",
+        "tv_folder": "{title} ({year})/Season {season_num:02d}",
+        "tv_file": "{title} - {season_episode}< - 第 {episode} 集>< - {resource_pix}>{ext}",
         "adult_folder": "{code}",
         "adult_file": "{code}<.{title}><.{resource_type}><.{resource_pix}><.{video_encode}>{ext}",
     },
@@ -144,6 +144,23 @@ DEFAULT_ORGANIZER_CONFIG = {
         "api_key": "",
         "model": "deepseek-flash",
     },
+}
+
+LEGACY_DEFAULT_RENAME_TEMPLATES = {
+    "movie_folder": (
+        "{first_letter}-{title} - {year} - [(tmdb = {tmdb_id})]",
+    ),
+    "movie_file": (
+        "{title}.{year}<.{resource_pix}><.{fps}><.{resource_version}><.{resource_source}><.{resource_type}><.{resource_effect}><.{video_encode}><.{audio_encode}><-{resource_team}>",
+        "{title}<.{en_title.replace('.', ' ')}>.{year}<.{resource_type}><.{resource_effect.replace('.', ' ')}><.{resource_pix}><.{video_encode}><.{audio_encode}>{ext}",
+    ),
+    "tv_folder": (
+        "{title}.{year}<.[[tmdbid={tmdb_id}]]>/Season {season_num}",
+    ),
+    "tv_file": (
+        "{title}<.{en_title.replace('.', ' ')}>.{season_episode}<.{resource_pix}><.{fps}><.{resource_version}><.{resource_source}><.{resource_type}><.{resource_effect}><.{video_encode}><.{audio_encode}>{ext}",
+        "{title}<.{en_title.replace('.', ' ')}>.{season_episode}<.{resource_pix}><.{fps}><.{resource_version}><.{resource_source}><.{resource_type}><.{resource_effect}><.{video_encode}><.{audio_encode}>",
+    ),
 }
 
 SIDECAR_EXTENSIONS = {
@@ -368,6 +385,9 @@ def load_organizer_config(raw: str | dict | None) -> dict:
             for key, item in value.items():
                 if key in config[section]:
                     config[section][key] = item
+    for key, legacy_templates in LEGACY_DEFAULT_RENAME_TEMPLATES.items():
+        if config["rename"].get(key) in legacy_templates:
+            config["rename"][key] = DEFAULT_ORGANIZER_CONFIG["rename"][key]
     raw_category = raw.get("category")
     if isinstance(raw_category, dict) and "yaml" not in raw_category and raw_category.get("rules"):
         config["category"]["yaml"] = ""
