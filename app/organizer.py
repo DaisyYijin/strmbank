@@ -2804,6 +2804,10 @@ def _decide_wash(
             return "replace" if new_size > old_size else "skip"
         if mode == "min_size":
             return "replace" if new_size < old_size else "skip"
+        if new_score > old_score:
+            return "replace"
+        if new_score < old_score:
+            return "skip"
         preference = wash.get("tie_size") or "any"
         if preference == "small":
             return "replace" if new_size < old_size else "skip"

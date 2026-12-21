@@ -4815,7 +4815,7 @@ const yamlAnalysisTimers = {};
           <li>建议最后保留一条不限定 <code>media_type</code> 和 <code>category</code> 的兜底策略，避免新分类没有规则可用。</li>
         </ul></section>
         <section><h3>三、mode 洗版模式</h3><div class="rule-token-table">
-          <div><code>replace</code><span>默认模式。有优先级时按优先级；没有优先级时按内置画质评分；再相同则按 <code>prefer.size</code></span><em>replace 或省略 mode</em></div>
+          <div><code>replace</code><span>默认模式。有优先级时先按优先级；优先级相同或没有优先级时按内置画质评分；评分仍相同则按 <code>prefer.size</code></span><em>replace 或省略 mode</em></div>
           <div><code>better</code><span>旧版兼容写法，按内置画质评分洗版；等价于没有优先级的 replace</span><em>better</em></div>
           <div><code>always</code><span>不考虑画质，新版总是替换旧版</span><em>always</em></div>
           <div><code>coexist</code><span>保留多个版本，自动处理重名并共存入库</span><em>coexist</em></div>
@@ -4842,7 +4842,7 @@ const yamlAnalysisTimers = {};
         <section><h3>五、prefer 画质与体积偏好</h3><div class="rule-token-table">
           <div><code>prefer.max_pix</code><span>分辨率偏好；默认 max。设为 1080p 时最高按 1080p 评分，2160p 反而降到最低档</span><em>max / 1080p / 1080 / 4k / 2160 / 2160p</em></div>
           <div><code>prefer.dv</code><span>杜比视界偏好；默认 prefer 加分，any 不加不减，avoid 出现 DV 时减分</span><em>prefer / any / avoid</em></div>
-          <div><code>prefer.size</code><span>同分、同优先级时的体积偏好；默认 any，此时同分保留旧版</span><em>small / large / any</em></div>
+          <div><code>prefer.size</code><span>优先级和画质评分都相同时的体积偏好；默认 any，此时同分保留旧版</span><em>small / large / any</em></div>
           <div><code>old_version_target</code><span>落选版本去向；默认 existing</span><em>existing：存在目录 / redundant：冗余目录</em></div>
         </div><p>内置画质评分只看分辨率、片源和是否杜比视界：分辨率权重高于片源，片源高于 DV 加减分。编码、音频和帧率不会被内置评分直接加权，如需严格比较请写进 <code>priority_level</code>。</p></section>
         <section><h3>六、scope 比较范围</h3><ul>

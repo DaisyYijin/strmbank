@@ -636,6 +636,18 @@ class OrganizerModuleTests(unittest.TestCase):
             ),
             "skip",
         )
+        self.assertEqual(
+            organizer._decide_wash(
+                400, 300, 50, 100, strategies[1], new_rank=1, old_rank=1
+            ),
+            "replace",
+        )
+        self.assertEqual(
+            organizer._decide_wash(
+                300, 400, 50, 100, strategies[1], new_rank=1, old_rank=1
+            ),
+            "skip",
+        )
         coexist = {**max_wash, "mode": "coexist"}
         self.assertEqual(
             organizer._decide_wash(0, 0, 1, 1, coexist), "coexist"
