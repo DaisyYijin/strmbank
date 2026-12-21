@@ -544,6 +544,33 @@ class OrganizerModuleTests(unittest.TestCase):
             strategies, {"media_type": "tv"}, "电视剧/国产剧"
         )
         self.assertEqual(selected_tv["mode"], "better")
+        defaults = organizer.parse_wash_yaml(organizer.DEFAULT_WASH_YAML)
+        self.assertEqual(
+            [item["name"] for item in defaults],
+            [
+                "电影洗版策略",
+                "剧集洗版策略",
+                "小姐姐洗版策略",
+                "小姐姐兜底策略",
+                "电影兜底策略",
+                "剧集兜底策略",
+            ],
+        )
+        movie_strategy = defaults[0]
+        self.assertGreater(
+            organizer._wash_priority_rank(
+                movie_strategy,
+                organizer.parse_media_filename(
+                    "测试电影.2024.1080p.BluRay.H265.mkv"
+                ),
+            ),
+            organizer._wash_priority_rank(
+                movie_strategy,
+                organizer.parse_media_filename(
+                    "测试电影.2024.2160p.WEB-DL.H265.mkv"
+                ),
+            ),
+        )
 
     def test_wash_priority_levels_scope_and_modes(self) -> None:
         yaml_text = """电影1080P:
@@ -822,10 +849,10 @@ class OrganizerModuleTests(unittest.TestCase):
         selected = organizer._select_wash_strategy(
             strategies, parsed, category
         )
-        self.assertEqual(selected["name"], "小姐姐高清优先")
+        self.assertEqual(selected["name"], "小姐姐洗版策略")
         self.assertEqual(selected["media_type"], "adult")
-        self.assertEqual(selected["mode"], "better")
-        self.assertEqual(selected["prefer_dv"], "prefer")
+        self.assertEqual(selected["mode"], "replace")
+        self.assertTrue(selected["priority_level"])
         normal = organizer.parse_media_filename(
             "The.Movie.2024.1080p.BluRay.mkv"
         )
@@ -1677,7 +1704,7 @@ class OrganizerServiceTests(unittest.TestCase):
         self.assertTrue(category_file.is_file())
         self.assertTrue(wash_file.is_file())
         self.assertIn("/电影/动画电影:", category_file.read_text(encoding="utf-8"))
-        self.assertIn("小姐姐高清优先:", wash_file.read_text(encoding="utf-8"))
+        self.assertIn("小姐姐洗版策略:", wash_file.read_text(encoding="utf-8"))
         updated = self.service.update_organizer(
             {
                 "category": {

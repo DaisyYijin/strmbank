@@ -4869,13 +4869,25 @@ const yamlAnalysisTimers = {};
           <li>旧版兼容字段 <code>prefer_resolution</code>、<code>prefer_dv</code>、<code>tie_size</code> 来自历史配置，新配置推荐统一使用 <code>prefer</code> 映射。</li>
           <li>非法 mode、scope、media_type、prefer 值或空优先级条件会阻止保存；未知字段会在规则检查中提示。</li>
           <li>点击「恢复默认」只会把编辑器恢复为内置洗版 YAML，仍需点击「保存洗版策略」后才生效。之前的自定义策略在恢复默认时会被替换，请先备份需要保留的规则。</li>
-        </ul><pre><code>默认洗版:
+        </ul><p>默认配置按电影、剧集、小姐姐分别提供画质优先级策略，并各自配有 <code>max_size</code> 兜底策略。下面以电影为例：</p><pre><code>电影洗版策略:
   mode: replace
-  prefer:
-    max_pix: max
-    dv: prefer
-    size: small
-  old_version_target: existing</code></pre></section>
+  media_type: movie
+  priority_level:
+    - resource_team: "WiKi"
+      resource_effect: "!DV"
+    - resource_pix: "2160p,4k"
+      resource_type: "BluRay"
+      resource_effect: "!DV"
+    - resource_pix: "1080p"
+      resource_type: "BluRay"
+    - resource_pix: "2160p,4k"
+      resource_type: "WEB-DL"
+      resource_effect: "!DV"
+    - resource_pix: "1080p"
+
+电影兜底策略:
+  media_type: movie
+  mode: max_size</code></pre></section>
       </div>`;
     } else {
       title = "二级分类 YAML 说明";

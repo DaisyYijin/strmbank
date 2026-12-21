@@ -86,7 +86,74 @@ LEGACY_DEFAULT_CATEGORY_YAML = DEFAULT_CATEGORY_YAML.replace(
     1,
 )
 
-DEFAULT_ADULT_WASH_YAML = """# 小姐姐方案：按番号识别同一部作品，再比较清晰度、片源、特效和体积
+DEFAULT_ADULT_WASH_YAML = """# 小姐姐洗版策略：第一级为策略别名，可自定义
+小姐姐洗版策略:
+  mode: replace
+  media_type: adult
+  priority_level:
+    - resource_pix: "2160p,4k"
+      resource_type: "BluRay"
+      resource_effect: "!DV"
+    - resource_pix: "1080p"
+      resource_type: "BluRay"
+    - resource_pix: "2160p,4k"
+      resource_type: "WEB-DL"
+      resource_effect: "!DV"
+    - resource_pix: "1080p"
+小姐姐兜底策略:
+  media_type: adult
+  mode: max_size
+"""
+
+DEFAULT_WASH_YAML = """# 洗版策略按媒体类型分别配置；priority_level 从上到下优先级递减
+# mode 支持 replace / always / coexist / skip / max_size / min_size
+# resource_effect 的 !DV 表示排除杜比视界；旧版规则变量写在优先级中
+电影洗版策略:
+  mode: replace
+  media_type: movie
+  priority_level:
+    - resource_team: "WiKi"
+      resource_effect: "!DV"
+    - resource_pix: "2160p,4k"
+      resource_type: "BluRay"
+      resource_effect: "!DV"
+    - resource_pix: "1080p"
+      resource_type: "BluRay"
+    - resource_pix: "2160p,4k"
+      resource_type: "WEB-DL"
+      resource_effect: "!DV"
+    - resource_pix: "1080p"
+
+剧集洗版策略:
+  mode: replace
+  media_type: tv
+  priority_level:
+    - resource_pix: "2160p,4k"
+      resource_type: "BluRay"
+      resource_effect: "!DV"
+    - resource_pix: "1080p"
+      resource_type: "BluRay"
+    - resource_pix: "2160p,4k"
+      resource_type: "WEB-DL"
+      resource_effect: "!DV"
+    - resource_pix: "1080p"
+
+""" + DEFAULT_ADULT_WASH_YAML + """
+电影兜底策略:
+  media_type: movie
+  mode: max_size
+
+剧集兜底策略:
+  media_type: tv
+  mode: max_size
+"""
+
+LEGACY_DEFAULT_WASH_YAMLS = (
+    """# 洗版策略使用 YAML；按从上到下顺序匹配第一条策略
+# mode 支持 replace / always / coexist / skip；max_pix 支持 max / 1080p
+# dv 支持 prefer / any / avoid；size 支持 small / large / any
+# old_version_target 支持 existing（存在目录）或 redundant（冗余目录）
+# 小姐姐方案：按番号识别同一部作品，再比较清晰度、片源、特效和体积
 小姐姐高清优先:
   media_type: adult
   mode: replace
@@ -95,13 +162,7 @@ DEFAULT_ADULT_WASH_YAML = """# 小姐姐方案：按番号识别同一部作品�
     dv: prefer
     size: small
   old_version_target: existing
-"""
 
-DEFAULT_WASH_YAML = """# 洗版策略使用 YAML；按从上到下顺序匹配第一条策略
-# mode 支持 replace / always / coexist / skip；max_pix 支持 max / 1080p
-# dv 支持 prefer / any / avoid；size 支持 small / large / any
-# old_version_target 支持 existing（存在目录）或 redundant（冗余目录）
-""" + DEFAULT_ADULT_WASH_YAML + """
 默认洗版:
   mode: replace
   prefer:
@@ -109,7 +170,16 @@ DEFAULT_WASH_YAML = """# 洗版策略使用 YAML；按从上到下顺序匹配�
     dv: prefer
     size: small
   old_version_target: existing
-"""
+""",
+    """默认洗版:
+  mode: replace
+  prefer:
+    max_pix: max
+    dv: prefer
+    size: small
+  old_version_target: existing
+""",
+)
 
 
 DEFAULT_ORGANIZER_CONFIG = {
@@ -429,6 +499,14 @@ def load_organizer_config(raw: str | dict | None) -> dict:
             category_yaml.rstrip() + "\n\n" + DEFAULT_ADULT_CATEGORY_YAML
         )
     wash_yaml = str(config["wash"].get("yaml") or "")
+    normalized_wash = wash_yaml.replace("\r\n", "\n").strip()
+    if any(
+        normalized_wash == legacy.replace("\r\n", "\n").strip()
+        for legacy in LEGACY_DEFAULT_WASH_YAMLS
+    ):
+        wash_yaml = DEFAULT_WASH_YAML
+        normalized_wash = wash_yaml.strip()
+        config["wash"]["yaml"] = wash_yaml
     if (
         wash_yaml.strip()
         and not re.search(r"(?m)^\s*media_type:\s*adult\s*$", wash_yaml)
