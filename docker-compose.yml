@@ -8,8 +8,9 @@ services:
       - "6086:6086"
     environment:
       TZ: Asia/Shanghai
+      STRMBANK_DB_DIR: /data
     volumes:
       - ./config:/config
       - ./media:/media
-      - ./database:/database
+      - ./database:/data
       - ./logs:/logs

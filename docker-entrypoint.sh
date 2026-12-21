@@ -19,7 +19,7 @@ case "$PGID" in
 esac
 
 if [ "$(id -u)" = "0" ]; then
-  for dir in /config /media /database /logs; do
+  for dir in /config /media /data /logs; do
     mkdir -p "$dir"
     current_owner="$(stat -c '%u:%g' "$dir" 2>/dev/null || true)"
     if [ "$current_owner" != "$PUID:$PGID" ]; then

@@ -58,7 +58,7 @@
 ```text
 浏览器 ───────▶ 6060  管理后台 / API
                         │
-├─ 读取数据库 /database/strmbank.db 与 115 凭据 config/p115_account.json
+├─ 读取数据库 /data/strmbank.db 与 115 凭据 config/p115_account.json
                         ├─ 调用 OpenList API、WebDAV PROPFIND 或 p115client 列目录
                         └─ 写入 /media/**/*.strm
                                   │
@@ -168,7 +168,7 @@ docker logs -f strmbank
 | --- | --- | --- | --- | --- |
 | `./config` | `/config` | 读写 | 必需 | 配置文件、浏览器会话、115 登录凭据以及可选的自定义站点 Logo。 |
 | `./media` | `/media` | 读写 | 必需 | 生成的 `.strm` 文件，以及媒体同步下载的图片与数据文件。媒体库输出目录需位于此根目录内，例如 `/media/Movies`；媒体同步的本地媒体目录可选择容器内其他可写目录。**请勿只读挂载。** |
-| `./database` | `/database` | 读写 | 必需 | SQLite 数据库 `strmbank.db`（管理员、会话、媒体库配置、同步状态、任务记录）以及 WAL/SHM 文件。 |
+| `./database` | `/data` | 读写 | 必需 | SQLite 数据库 `strmbank.db`（管理员、会话、媒体库配置、同步状态、任务记录）以及 WAL/SHM 文件。 |
 | `./logs` | `/logs` | 读写 | 建议 | 运行日志 `strmbank.log`，自动按 5 MB 轮转并保留最近 5 个历史文件。 |
 
 **不需要额外映射的目录：**
@@ -179,7 +179,7 @@ docker logs -f strmbank
 
 ### 关于 PUID / PGID
 
-容器入口脚本会在需要时把 `/config`、`/media`、`/database`、`/logs` 的属主调整为 `PUID:PGID`，再以该用户身份启动服务。Linux 常用 `1000:1000`，NAS 上可设成拥有数据目录的账号。
+容器入口脚本会在需要时把 `/config`、`/media`、`/data`、`/logs` 的属主调整为 `PUID:PGID`，再以该用户身份启动服务。Linux 常用 `1000:1000`，NAS 上可设成拥有数据目录的账号。
 
 ## 添加第一个媒体库
 
@@ -270,7 +270,7 @@ docker logs -f strmbank
 4. 点击「保存设置」，再点击「开始全量同步」；也可以直接点击「开始全量同步」，页面会先保存当前设置。
 5. 全量同步成功后切换到「增量同步」，填写 Cron 表达式并保存即可。后续由调度器自动执行，不需要重复点击。
 
-来源路径和本地媒体目录旁都提供「浏览」按钮：115 来源路径浏览当前 115 账号的网盘目录，本地媒体目录浏览容器内全部本地目录，默认从根目录 `/` 开始，可直接看到 `/media`、`/config`、`/database`、`/logs` 等目录。115 目录逐级按目录标识导航；填写的路径不存在或当前账号无权访问时，会自动打开 115 根目录继续选择。
+来源路径和本地媒体目录旁都提供「浏览」按钮：115 来源路径浏览当前 115 账号的网盘目录，本地媒体目录浏览容器内全部本地目录，默认从根目录 `/` 开始，可直接看到 `/media`、`/config`、`/data`、`/logs` 等目录。115 目录逐级按目录标识导航；填写的路径不存在或当前账号无权访问时，会自动打开 115 根目录继续选择。
 
 目录弹窗会立即打开并显示加载状态。目录列表支持搜索，每批显示 200 个子文件夹，滚动到底部后可点击「显示更多」；已访问的目录和返回上级时使用页面会话缓存，避免重复请求。目录里的符号链接目录会正常显示。
 
@@ -391,7 +391,7 @@ Location: http://192.168.1.10:5244/d/aliyun/Movies/...?sign=movies
 | `STRMBANK_GATEWAY_PORT` | `6086` | 播放网关监听端口。 |
 | `STRMBANK_CONFIG_DIR` | `/config` | 配置目录。 |
 | `STRMBANK_MEDIA_ROOT` | `/media` | 媒体根目录；媒体库输出目录必须位于此目录内，媒体同步的本地媒体目录可选择任意本地目录。 |
-| `STRMBANK_DB_DIR` | 与配置目录同级的 `database` | 数据库目录，存放 `strmbank.db`。 |
+| `STRMBANK_DB_DIR` | 与配置目录同级的 `database` | 数据库目录，容器内默认 `/data`，存放 `strmbank.db`。 |
 | `STRMBANK_LOG_DIR` | 与配置目录同级的 `logs` | 日志目录，存放 `strmbank.log`。 |
 | `STRMBANK_LOG_LEVEL` | `INFO` | 日志级别，可选 `DEBUG`、`INFO`、`WARNING`。 |
 
@@ -420,7 +420,7 @@ docker compose pull
 docker compose up -d
 ```
 
-> 容器内持久化目录为 `/config`、`/media`、`/database`、`/logs`。旧版 `docker-compose.yml` 如果仍映射 `./logo:/logo`，可改为 `./database:/database` 和 `./logs:/logs`；旧数据库会自动迁移，无需手动复制。
+> 容器内持久化目录为 `/config`、`/media`、`/data`、`/logs`。旧版 `docker-compose.yml` 如果仍映射 `./logo:/logo`，可改为 `./database:/data` 和 `./logs:/logs`；旧数据库会自动迁移，无需手动复制。
 
 ## GitHub Actions 自动构建
 
