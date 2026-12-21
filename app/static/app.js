@@ -1585,6 +1585,21 @@
                 })
                 .join("")}
             </nav>
+            <section class="subscription-browser-card">
+              <div class="subscription-provider-head">
+                <div>
+                  <span class="eyebrow">BROWSER RUNTIME</span>
+                  <h3>内置浏览器</h3>
+                  <span class="badge ${download.state === "ready" ? "badge-success" : "badge-muted"}">${esc(downloadLabels[download.state] || "未下载")}</span>
+                </div>
+              </div>
+              <p class="subscription-browser-status">${esc(downloadDetail)}</p>
+              <progress class="p115-progress" max="100" value="${percent}" aria-label="内置浏览器下载进度">${percent}%</progress>
+              <div class="subscription-browser-actions">
+                <button class="btn btn-primary btn-sm" type="button" data-action="download-subscription-browser" ${downloadBusy || download.state === "unsupported" ? "disabled" : ""}>${icon("download", 15)}${downloadBusy ? "下载中…" : download.state === "ready" ? "重新下载" : "下载内置浏览器"}</button>
+                <button class="btn btn-secondary btn-sm" type="button" data-action="check-subscription-browser">${icon("refresh", 15)}检查状态</button>
+              </div>
+            </section>
           </aside>
           <div class="subscription-source-detail">
             <div class="subscription-source-grid ${["RE0", "颠影"].includes(selectedName) ? "has-checkin" : ""}">
@@ -1604,21 +1619,6 @@
                 <div class="subscription-provider-fields">${fieldsHtml}</div>
                 ${subscriptionSourceHealthHtml(selectedName, sourceHealth, selected.enabled)}
               </section>` : `<div class="subscription-source-empty">暂无可配置的资源来源</div>`}
-              <section class="subscription-browser-card">
-                <div class="subscription-provider-head">
-                  <div>
-                    <span class="eyebrow">BROWSER RUNTIME</span>
-                    <h3>内置浏览器</h3>
-                    <span class="badge ${download.state === "ready" ? "badge-success" : "badge-muted"}">${esc(downloadLabels[download.state] || "未下载")}</span>
-                  </div>
-                </div>
-                <p class="subscription-browser-status">${esc(downloadDetail)}</p>
-                <progress class="p115-progress" max="100" value="${percent}" aria-label="内置浏览器下载进度">${percent}%</progress>
-                <div class="subscription-browser-actions">
-                  <button class="btn btn-primary btn-sm" type="button" data-action="download-subscription-browser" ${downloadBusy || download.state === "unsupported" ? "disabled" : ""}>${icon("download", 15)}${downloadBusy ? "下载中…" : download.state === "ready" ? "重新下载" : "下载内置浏览器"}</button>
-                  <button class="btn btn-secondary btn-sm" type="button" data-action="check-subscription-browser">${icon("refresh", 15)}检查状态</button>
-                </div>
-              </section>
               ${(() => {
                 const sourceKey = selectedName === "RE0" ? "re0" : selectedName === "颠影" ? "dian" : "";
                 const checkin = state.sourceCheckins?.[sourceKey];

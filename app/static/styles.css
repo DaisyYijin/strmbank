@@ -6792,3 +6792,8 @@ html[data-theme="dark"] .following-episode-chip.done { color: #86efac; }
 .p115-checkin-time-field input#p115-checkin-cron { width: 138px; font-family: var(--mono); }
 .p115-checkin-cron-next { flex: 1 1 auto; color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 560px) { .p115-checkin-cron-next { flex-basis: 100%; white-space: normal; } .p115-checkin-time-field { flex: 1 1 100%; } .p115-checkin-time-field input#p115-checkin-cron { flex: 1; width: auto; } }
+/* Built-in browser runtime under the subscription source list */
+.subscription-source-sidebar > .subscription-browser-card { margin-top: 12px; padding: 12px; gap: 9px; background: var(--panel); }
+.subscription-source-sidebar .subscription-browser-actions { display: grid; grid-template-columns: 1fr; gap: 7px; }
+.subscription-source-sidebar .subscription-browser-actions .btn { width: 100%; justify-content: center; }
+.subscription-source-sidebar .subscription-browser-status { font-size: 11px; line-height: 1.5; }
