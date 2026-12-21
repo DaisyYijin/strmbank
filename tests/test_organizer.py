@@ -283,15 +283,36 @@ class OrganizerModuleTests(unittest.TestCase):
         file_template = organizer.DEFAULT_ORGANIZER_CONFIG["rename"]["movie_file"]
         self.assertEqual(
             organizer._render_template(folder_template, values),
-            "钢铁侠 (2008)",
+            "G-钢铁侠-2008-(tmdb = 1726)",
         )
         self.assertEqual(
             organizer._render_template(file_template, values),
-            "钢铁侠 (2008) - DV HDR - 2160p - BluRay - H265 - TrueHD.7.1.mkv",
+            "钢铁侠.2008.2160p.BluRay.DV HDR.H265.TrueHD.7.1.mkv",
+        )
+        rich_movie = organizer._rename_values(
+            {
+                "title": "钢铁侠",
+                "year": 2008,
+                "media_type": "movie",
+                "resolution": "2160p",
+                "source": "bluray",
+                "codec": "H265",
+                "audio": "TrueHD.7.1",
+                "group": "TnT",
+                "fps": "60FPS",
+                "resource_version": "IMAX",
+                "dv": True,
+                "hdr": True,
+                "ext": ".mkv",
+            }
+        )
+        self.assertEqual(
+            organizer._render_template(file_template, rich_movie),
+            "钢铁侠.2008.2160p.60FPS.IMAX.TnT.BluRay.DV HDR.H265.TrueHD.7.1-TnT.mkv",
         )
         values["year"] = ""
         values["tmdb_id"] = ""
-        self.assertEqual(organizer._render_template(folder_template, values), "钢铁侠")
+        self.assertEqual(organizer._render_template(folder_template, values), "G-钢铁侠")
         self.assertEqual(values["first_letter"], "G")
         tv_values = organizer._rename_values(
             organizer.parse_media_filename(
@@ -302,13 +323,38 @@ class OrganizerModuleTests(unittest.TestCase):
             organizer._render_template(
                 organizer.DEFAULT_ORGANIZER_CONFIG["rename"]["tv_folder"], tv_values
             ),
-            "长安的荔枝 (2025)/Season 01",
+            "C-长安的荔枝-2025",
         )
         self.assertEqual(
             organizer._render_template(
                 organizer.DEFAULT_ORGANIZER_CONFIG["rename"]["tv_file"], tv_values
             ),
-            "长安的荔枝 - S01E02 - 第 2 集 - 2160p - WEB-DL - H265.mkv",
+            "长安的荔枝.2025.S01E02.2160p.WEB-DL.H265.mkv",
+        )
+        rich_tv = organizer._rename_values(
+            {
+                "title": "长安的荔枝",
+                "year": 2025,
+                "media_type": "tv",
+                "season": 1,
+                "episode": 2,
+                "resolution": "2160p",
+                "source": "web-dl",
+                "codec": "H265",
+                "audio": "TrueHD.7.1",
+                "group": "TnT",
+                "fps": "60FPS",
+                "resource_version": "IMAX",
+                "dv": True,
+                "hdr": True,
+                "ext": ".mkv",
+            }
+        )
+        self.assertEqual(
+            organizer._render_template(
+                organizer.DEFAULT_ORGANIZER_CONFIG["rename"]["tv_file"], rich_tv
+            ),
+            "长安的荔枝.2025.S01E02.2160p.60FPS.IMAX.TnT.WEB-DL.DV HDR.H265.TrueHD.7.1-TnT.mkv",
         )
 
     def test_legacy_default_templates_migrate_but_custom_templates_remain(self) -> None:
@@ -321,10 +367,10 @@ class OrganizerModuleTests(unittest.TestCase):
                 }
             }
         )
-        self.assertEqual(legacy["rename"]["movie_folder"], "{title} ({year})")
+        self.assertEqual(legacy["rename"]["movie_folder"], "{first_letter}-{title}-{year}-(tmdb = {tmdb_id})")
         self.assertEqual(
             legacy["rename"]["movie_file"],
-            "{title} ({year})< - {resource_effect.replace('.', ' ')}>< - {resource_version}>< - {resource_pix}>< - {fps}>< - {resource_type}>< - {video_encode}>< - {audio_encode}>< - {resource_team}>{ext}",
+            "{title}<.{year}>.{resource_pix}<.{fps}><.{resource_version}><.{resource_source}><.{resource_type}><.{resource_effect.replace('.', ' ')}><.{video_encode}><.{audio_encode}><-{resource_team}>{ext}",
         )
         self.assertEqual(legacy["rename"]["tv_file"], "{custom}")
 
@@ -1417,7 +1463,7 @@ class OrganizerRunTests(unittest.TestCase):
         self.assertFalse(episode.exists())
         self.assertTrue((self.target / "电影" / "未分类" / "钢铁侠.2008" / "钢铁侠.2008.BluRay.1080p.x264.mkv").exists())
         self.assertTrue((self.target / "电影" / "未分类" / "钢铁侠.2008" / "钢铁侠.2008.BluRay.1080p.x264.srt").exists())
-        self.assertTrue((self.target / "电视剧" / "未分类" / "绝命毒师" / "Season 01" / "绝命毒师 - S01E01 - 第 1 集 - 1080p - WEB-DL.mkv").exists())
+        self.assertTrue((self.target / "电视剧" / "未分类" / "J-绝命毒师" / "绝命毒师.S01E01.1080p.WEB-DL.mkv").exists())
         self.assertTrue((self.redundant / "S01E01.mkv").exists())
         movie_target = (
             self.target / "电影" / "未分类" / "钢铁侠.2008" / "钢铁侠.2008.BluRay.1080p.x264.mkv"
@@ -1435,9 +1481,8 @@ class OrganizerRunTests(unittest.TestCase):
                 self.strm
                 / "电视剧"
                 / "未分类"
-                / "绝命毒师"
-                / "Season 01"
-                / "绝命毒师 - S01E01 - 第 1 集 - 1080p - WEB-DL.strm"
+                / "J-绝命毒师"
+                / "绝命毒师.S01E01.1080p.WEB-DL.strm"
             ).exists()
         )
 

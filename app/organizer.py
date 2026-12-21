@@ -126,10 +126,10 @@ DEFAULT_ORGANIZER_CONFIG = {
         "min_video_size_mb": 0,
     },
     "rename": {
-        "movie_folder": "{title} ({year})",
-        "movie_file": "{title} ({year})< - {resource_effect.replace('.', ' ')}>< - {resource_version}>< - {resource_pix}>< - {fps}>< - {resource_type}>< - {video_encode}>< - {audio_encode}>< - {resource_team}>{ext}",
-        "tv_folder": "{title} ({year})/Season {season_num:02d}",
-        "tv_file": "{title} - {season_episode}< - 第 {episode} 集>< - {resource_effect.replace('.', ' ')}>< - {resource_version}>< - {resource_pix}>< - {fps}>< - {resource_type}>< - {video_encode}>< - {audio_encode}>< - {resource_team}>{ext}",
+        "movie_folder": "{first_letter}-{title}-{year}-(tmdb = {tmdb_id})",
+        "movie_file": "{title}<.{year}>.{resource_pix}<.{fps}><.{resource_version}><.{resource_source}><.{resource_type}><.{resource_effect.replace('.', ' ')}><.{video_encode}><.{audio_encode}><-{resource_team}>{ext}",
+        "tv_folder": "{first_letter}-{title}-{year}-(tmdb = {tmdb_id})",
+        "tv_file": "{title}<.{year}>.{season_episode}<.{resource_pix}><.{fps}><.{resource_version}><.{resource_source}><.{resource_type}><.{resource_effect.replace('.', ' ')}><.{video_encode}><.{audio_encode}><-{resource_team}>{ext}",
         "adult_folder": "{code}",
         "adult_file": "{code}<.{title}><.{resource_type}><.{resource_pix}><.{video_encode}>{ext}",
     },
@@ -154,19 +154,23 @@ DEFAULT_ORGANIZER_CONFIG = {
 LEGACY_DEFAULT_RENAME_TEMPLATES = {
     "movie_folder": (
         "{first_letter}-{title} - {year} - [(tmdb = {tmdb_id})]",
+        "{title} ({year})",
     ),
     "movie_file": (
         "{title}.{year}<.{resource_pix}><.{fps}><.{resource_version}><.{resource_source}><.{resource_type}><.{resource_effect}><.{video_encode}><.{audio_encode}><-{resource_team}>",
         "{title}<.{en_title.replace('.', ' ')}>.{year}<.{resource_type}><.{resource_effect.replace('.', ' ')}><.{resource_pix}><.{video_encode}><.{audio_encode}>{ext}",
         "{title} ({year})< - {resource_pix}>{ext}",
+        "{title} ({year})< - {resource_effect.replace('.', ' ')}>< - {resource_version}>< - {resource_pix}>< - {fps}>< - {resource_type}>< - {video_encode}>< - {audio_encode}>< - {resource_team}>{ext}",
     ),
     "tv_folder": (
         "{title}.{year}<.[[tmdbid={tmdb_id}]]>/Season {season_num}",
+        "{title} ({year})/Season {season_num:02d}",
     ),
     "tv_file": (
         "{title}<.{en_title.replace('.', ' ')}>.{season_episode}<.{resource_pix}><.{fps}><.{resource_version}><.{resource_source}><.{resource_type}><.{resource_effect}><.{video_encode}><.{audio_encode}>{ext}",
         "{title}<.{en_title.replace('.', ' ')}>.{season_episode}<.{resource_pix}><.{fps}><.{resource_version}><.{resource_source}><.{resource_type}><.{resource_effect}><.{video_encode}><.{audio_encode}>",
         "{title} - {season_episode}< - 第 {episode} 集>< - {resource_pix}>{ext}",
+        "{title} - {season_episode}< - 第 {episode} 集>< - {resource_effect.replace('.', ' ')}>< - {resource_version}>< - {resource_pix}>< - {fps}>< - {resource_type}>< - {video_encode}>< - {audio_encode}>< - {resource_team}>{ext}",
     ),
 }
 
@@ -1724,6 +1728,7 @@ def _render_template(template: str, values: dict[str, Any]) -> str:
     # [[...]] 用来转义需要在最终文件名中保留的花括号。
     rendered = rendered.replace("[[", "{").replace("]]", "}")
     rendered = re.sub(r"\(\s*\)|\[\s*\]", "", rendered)
+    rendered = re.sub(r"-?\(\s*tmdb\s*=\s*\)", "", rendered)
     rendered = re.sub(r"\s*/\s*", "/", rendered)
     rendered = re.sub(r"[ \t]+", " ", rendered)
     while ".." in rendered:
