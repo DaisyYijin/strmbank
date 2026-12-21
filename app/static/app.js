@@ -5692,18 +5692,17 @@ KR 韩国/南朝鲜 · PT 葡萄牙 · MN 蒙古国/蒙古</code></pre></details
         <span class="p115-checkin-compact-last">上次：${esc(lastStatus)} · ${esc(lastTime)}${esc(extraMessage)}</span>
       </div>
       <form id="p115-checkin-form" class="p115-checkin-form" novalidate>
-        <label class="p115-checkin-toggle" title="每天到达设置时间自动签到一次">
+        <label class="p115-checkin-toggle" title="开启后按 Cron 计划自动签到">
           <input id="p115-checkin-enabled" name="enabled" type="checkbox" ${config.enabled ? "checked" : ""}>
           <span class="switch" aria-hidden="true"></span>
           <span>每日自动签到</span>
         </label>
-        <label class="p115-checkin-time-field" for="p115-checkin-time">
-          <span>签到时间</span>
-          <input id="p115-checkin-time" name="time" type="time" value="${esc(config.time || "08:00")}" autocomplete="off" title="使用服务器本地时区">
+        <label class="p115-checkin-time-field" for="p115-checkin-cron">
+          <span>签到 Cron</span>
+          <input id="p115-checkin-cron" name="cron" type="text" value="${esc(config.cron || "0 8 * * *")}" placeholder="0 8 * * *" autocomplete="off" spellcheck="false" title="标准 5 位 Cron，使用服务器本地时区">
         </label>
-        <span class="p115-checkin-spacer"></span>
+        <span class="p115-checkin-cron-next">${config.cron_next_runs?.length ? `下次：${esc(formatDateTime(config.cron_next_runs[0], true))}` : "Cron：分 时 日 月 周"}</span>
         <button class="btn btn-secondary btn-sm" type="button" data-action="run-p115-checkin">${icon("check", 14)}手动签到</button>
-        <button class="btn btn-primary btn-sm" type="submit">保存</button>
       </form>
       <div class="form-error" id="p115-checkin-error" role="alert" hidden></div>
     </div>`;
@@ -6249,21 +6248,19 @@ KR 韩国/南朝鲜 · PT 葡萄牙 · MN 蒙古国/蒙古</code></pre></details
 
   async function saveP115CheckinConfig(form) {
     const enabled = Boolean(form.querySelector("#p115-checkin-enabled")?.checked);
-    const time = form.querySelector("#p115-checkin-time")?.value || "08:00";
+    const cron = String(form.querySelector("#p115-checkin-cron")?.value || "").trim() || "0 8 * * *";
     const errorEl = document.getElementById("p115-checkin-error");
     if (errorEl) {
       errorEl.textContent = "";
       errorEl.hidden = true;
     }
-    const button = form.querySelector('button[type="submit"]');
-    if (button) setButtonBusy(button, true, "保存中…");
     try {
       const data = await api("/api/p115/checkin/config", {
         method: "POST",
-        body: { enabled, time },
+        body: { enabled, cron },
       });
       state.p115Checkin = data;
-      showToast("115 签到设置已保存", "success");
+      showToast(enabled ? "115 每日签到已开启" : "115 每日签到已关闭", "success");
       render();
     } catch (error) {
       if (error.status === 401) return;
@@ -6274,7 +6271,7 @@ KR 韩国/南朝鲜 · PT 葡萄牙 · MN 蒙古国/蒙古</code></pre></details
       } else {
         showToast(message, "error");
       }
-      if (button && document.body.contains(button)) setButtonBusy(button, false);
+      render();
     }
   }
 
@@ -8279,6 +8276,13 @@ KR 韩国/南朝鲜 · PT 葡萄牙 · MN 蒙古国/蒙古</code></pre></details
     }
     if (target instanceof HTMLInputElement && target.id === "source-health-cron") {
       await saveSourceHealth(target.dataset.source || "", { cron: target.value.trim() }, target);
+      return;
+    }
+    if (
+      target instanceof HTMLInputElement &&
+      (target.id === "p115-checkin-enabled" || target.id === "p115-checkin-cron")
+    ) {
+      await saveP115CheckinConfig(target.closest("#p115-checkin-form"));
       return;
     }
     if (target instanceof HTMLInputElement && target.id === "scraper-enabled-toggle") {

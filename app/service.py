@@ -296,6 +296,7 @@ class AppService:
         self._post_transfer_retry_interval = 3.0
         self._post_transfer_retry_count = 20
         self._p115_checkin_lock = threading.Lock()
+        self._p115_checkin_last_attempt = 0.0
         self._subscription_captcha_lock = threading.Lock()
         self._subscription_captcha_sessions: dict[str, dict] = {}
         self._subscription_check_lock = threading.Lock()
@@ -6692,7 +6693,7 @@ class AppService:
     def _p115_checkin_defaults() -> dict:
         return {
             "enabled": False,
-            "time": "08:00",
+            "cron": "0 8 * * *",
             "last_run_date": "",
             "last_run_at": "",
             "last_status": "",
@@ -6713,8 +6714,13 @@ class AppService:
         for key in config:
             if key in stored:
                 config[key] = stored[key]
+        if "cron" not in stored and "time" in stored:
+            legacy_time = str(stored.get("time") or "").strip()
+            match = re.fullmatch(r"(\d{1,2}):(\d{2})", legacy_time)
+            if match:
+                config["cron"] = f"{int(match.group(2))} {int(match.group(1))} * * *"
         config["enabled"] = bool(config.get("enabled"))
-        config["time"] = str(config.get("time") or "08:00")
+        config["cron"] = str(config.get("cron") or "0 8 * * *")
         return config
 
     def get_p115_checkin_config(self) -> dict:
@@ -6725,7 +6731,10 @@ class AppService:
         return {
             "config": {
                 "enabled": bool(config.get("enabled")),
-                "time": str(config.get("time") or "08:00"),
+                "cron": str(config.get("cron") or "0 8 * * *"),
+                "cron_next_runs": self._checkin_cron_next_runs(
+                    str(config.get("cron") or "0 8 * * *")
+                ),
                 "last_run_date": str(config.get("last_run_date") or ""),
                 "last_run_at": str(config.get("last_run_at") or ""),
                 "last_status": str(config.get("last_status") or ""),
@@ -6743,15 +6752,24 @@ class AppService:
             )
             if "enabled" in payload:
                 current["enabled"] = bool(payload.get("enabled"))
-            if "time" in payload:
-                time_text = str(payload.get("time") or "").strip()
-                if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", time_text):
+            if "cron" not in payload and "time" in payload:
+                raise ServiceError(
+                    "签到时间已改为 Cron 表达式，请刷新页面后重试",
+                    400,
+                    "invalid_p115_checkin_cron",
+                )
+            if "cron" in payload:
+                try:
+                    cron = normalize_cron_expression(payload.get("cron"))
+                except CronError as exc:
                     raise ServiceError(
-                        "签到时间格式需为 HH:MM，例如 08:00",
+                        f"签到 Cron 表达式格式有误：{exc}",
                         400,
-                        "invalid_p115_checkin_time",
-                    )
-                current["time"] = time_text
+                        "invalid_p115_checkin_cron",
+                    ) from exc
+                if not cron:
+                    raise ServiceError("签到 Cron 表达式不能为空", 400, "invalid_p115_checkin_cron")
+                current["cron"] = cron
             _set_meta(
                 conn,
                 "p115_checkin_config",
@@ -6859,9 +6877,13 @@ class AppService:
             today = now_local.strftime("%Y-%m-%d")
             if str(config.get("last_run_date") or "") == today:
                 return False
-            target_time = str(config.get("time") or "08:00")
-            if now_local.strftime("%H:%M") < target_time:
+            if not self._checkin_due_now(
+                {"enabled": True, "cron": str(config.get("cron") or "0 8 * * *")},
+                now_local,
+                self._p115_checkin_last_attempt,
+            ):
                 return False
+            self._p115_checkin_last_attempt = now_local.timestamp()
             result = self._perform_p115_checkin_locked("schedule")
             return bool(result.get("success"))
         finally:

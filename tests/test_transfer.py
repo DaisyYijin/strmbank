@@ -334,14 +334,17 @@ class TransferServiceTests(unittest.TestCase):
     def test_p115_checkin_config_and_manual_run(self) -> None:
         initial = self.service.get_p115_checkin_config()
         self.assertFalse(initial["config"]["enabled"])
-        self.assertEqual(initial["config"]["time"], "08:00")
+        self.assertEqual(initial["config"]["cron"], "0 8 * * *")
         saved = self.service.update_p115_checkin_config(
-            {"enabled": True, "time": "07:30"}
+            {"enabled": True, "cron": "30 7 * * *"}
         )
         self.assertTrue(saved["config"]["enabled"])
-        self.assertEqual(saved["config"]["time"], "07:30")
+        self.assertEqual(saved["config"]["cron"], "30 7 * * *")
+        self.assertTrue(saved["config"]["cron_next_runs"])
         with self.assertRaises(ServiceError):
-            self.service.update_p115_checkin_config({"time": "25:99"})
+            self.service.update_p115_checkin_config({"cron": "25 99 * * *"})
+        with self.assertRaises(ServiceError):
+            self.service.update_p115_checkin_config({"time": "08:00"})
 
         class FakeSignClient:
             def user_points_sign_post(self, app="android"):
@@ -373,7 +376,7 @@ class TransferServiceTests(unittest.TestCase):
         self.assertTrue(result["already_signed"])
         self.assertEqual(result["status"], "already")
 
-        self.service.update_p115_checkin_config({"enabled": True, "time": "00:00"})
+        self.service.update_p115_checkin_config({"enabled": True, "cron": "0 0 * * *"})
         with self.service.db() as conn:
             raw = json.loads(conn.execute("SELECT value FROM meta WHERE key = 'p115_checkin_config'").fetchone()[0])
             raw["last_run_date"] = ""
