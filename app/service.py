@@ -2560,7 +2560,7 @@ class AppService:
                 "description": "观影站内账号登录；站点更换域名后更新站点地址并重新登录。",
                 "browser_mode": True,
                 "fields": [
-                    {"key": "base_url", "label": "站点地址", "type": "url", "default": "", "placeholder": "观影站点地址", "help": "观影经常更换域名，搜索失败时到站点首页查看最新地址。"},
+            {"key": "base_url", "label": "站点地址", "type": "url", "default": "https://教父.com", "placeholder": "https://教父.com", "help": "观影经常更换域名，搜索失败时到站点首页查看最新地址。"},
                     {"key": "username", "label": "账号 / 邮箱", "type": "text", "default": "", "placeholder": "用户名 / 邮箱", "help": "观影站内账号，搜索和详情需要登录态。"},
                     {"key": "password", "label": "密码", "type": "password", "secret": True, "default": "", "placeholder": "密码", "help": "观影站内账号密码。"},
                 ],
@@ -3769,6 +3769,8 @@ class AppService:
                 key = field["key"]
                 secret = bool(field.get("secret"))
                 value = item.get(key, field.get("default", ""))
+                if not secret and not str(value or "").strip() and field.get("default"):
+                    value = field["default"]
                 fields.append(
                     {
                         "key": key,
@@ -4538,6 +4540,8 @@ class AppService:
                 "username": username,
                 "password": password,
                 "created_at": now,
+                "image_width": int(captcha.get("width") or 350),
+                "image_height": int(captcha.get("height") or 200),
             }
         captcha = dict(result.get("captcha") or {})
         captcha["id"] = captcha_id
@@ -4874,6 +4878,8 @@ class AppService:
                 session["password"],
                 points,
                 browser_config,
+                session.get("image_width") or 350,
+                session.get("image_height") or 200,
             )
             if result.get("ok"):
                 with self._subscription_captcha_lock:
@@ -4891,7 +4897,11 @@ class AppService:
                     },
                 )
             return result
-        info = _guanying_captcha_info(points)
+        info = _guanying_captcha_info(
+            points,
+            int(session.get("image_width") or 350),
+            int(session.get("image_height") or 200),
+        )
         ok, message = _guanying_captcha_check(session["opener"], session["base"], info)
         if not ok:
             return {"ok": False, "need_captcha": True, "message": message}

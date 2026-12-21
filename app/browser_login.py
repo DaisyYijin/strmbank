@@ -414,20 +414,16 @@ def guanying_browser_verify_captcha(
     password: str,
     points: list,
     browser_config: dict,
+    image_width: int = 350,
+    image_height: int = 200,
 ) -> dict:
     """Validate captcha and submit login in a direct-CDP browser session."""
     base = str(base_url or "").rstrip("/")
-    coords = []
-    for point in points or []:
-        try:
-            x = max(0, min(350, int(round(float(point[0])))))
-            y = max(0, min(200, int(round(float(point[1])))))
-        except (TypeError, ValueError, IndexError):
-            continue
-        coords.append(f"{x},{y}")
-    if not coords:
+    from .subscription_sources import _guanying_captcha_info
+
+    info = _guanying_captcha_info(points or [], int(image_width), int(image_height))
+    if not info.split(";", 1)[0]:
         return {"ok": False, "need_captcha": True, "message": "请先点击验证码文字"}
-    info = "-".join(coords) + ";350;200"
     browser = None
     try:
         from .cdp_client import CDPBrowser

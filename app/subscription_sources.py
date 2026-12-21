@@ -6,6 +6,7 @@ are reported per source so one slow source never blocks the others.
 
 from __future__ import annotations
 
+import base64
 import html
 import http.cookiejar
 import http.cookies
@@ -453,6 +454,51 @@ def _guanying_search(base: str, username: str, password: str, query: str) -> dic
         return {"status": "error", "message": f"观影搜索失败：{exc}", "items": []}
 
 
+def _guanying_image_dimensions(data: bytes) -> tuple[int, int]:
+    """Read raster dimensions without pulling in an image dependency."""
+    try:
+        if data.startswith(b"\x89PNG\r\n\x1a\n") and len(data) >= 24:
+            return int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+        if data[:6] in {b"GIF87a", b"GIF89a"} and len(data) >= 10:
+            return int.from_bytes(data[6:8], "little"), int.from_bytes(data[8:10], "little")
+        if data.startswith(b"\xff\xd8"):
+            index = 2
+            while index + 4 <= len(data):
+                if data[index] != 0xFF:
+                    index += 1
+                    continue
+                marker = data[index + 1]
+                index += 2
+                if marker in {0xD8, 0xD9}:
+                    continue
+                if marker == 0xDA or index + 2 > len(data):
+                    break
+                length = int.from_bytes(data[index:index + 2], "big")
+                if length < 2 or index + length > len(data):
+                    break
+                if marker in {0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF} and length >= 7:
+                    height = int.from_bytes(data[index + 3:index + 5], "big")
+                    width = int.from_bytes(data[index + 5:index + 7], "big")
+                    if width > 0 and height > 0:
+                        return width, height
+                index += length
+        if data[:4] == b"RIFF" and data[8:12] == b"WEBP" and len(data) >= 30:
+            chunk = data[12:16]
+            if chunk == b"VP8X":
+                width = int.from_bytes(data[24:27], "little") + 1
+                height = int.from_bytes(data[27:30], "little") + 1
+                if width > 0 and height > 0:
+                    return width, height
+            if chunk == b"VP8 " and len(data) >= 30:
+                width = int.from_bytes(data[26:28], "little") & 0x3FFF
+                height = int.from_bytes(data[28:30], "little") & 0x3FFF
+                if width > 0 and height > 0:
+                    return width, height
+    except (IndexError, ValueError):
+        pass
+    return 0, 0
+
+
 def _guanying_captcha_fetch(
     opener: urllib.request.OpenerDirector, base: str
 ) -> tuple[bool, dict | str]:
@@ -494,6 +540,11 @@ def _guanying_captcha_fetch(
             if not text and not text_images:
                 return False, f"取观影验证码失败（HTTP {status}）：验证码缺少文字提示"
             image_type = str(payload.get("type") or "jpeg")
+            try:
+                image_bytes = base64.b64decode(str(payload["img"]))
+            except Exception:  # noqa: BLE001
+                image_bytes = b""
+            width, height = _guanying_image_dimensions(image_bytes)
             return True, {
                 "image": f"data:image/{image_type};base64,{payload['img']}",
                 "text": text,
@@ -503,8 +554,8 @@ def _guanying_captcha_fetch(
                     if str(item).strip()
                 ],
                 "count": len(text) or len(text_images),
-                "width": 350,
-                "height": 200,
+                "width": width or 350,
+                "height": height or 200,
             }
         return False, "观影验证码获取失败"
     except Exception as exc:  # noqa: BLE001
@@ -574,16 +625,20 @@ def _guanying_captcha_check(
         return False, f"观影验证码校验失败：{exc}"
 
 
-def _guanying_captcha_info(points: list) -> str:
+def _guanying_captcha_info(points: list, width: int = 350, height: int = 200) -> str:
+    width = max(1, int(width or 350))
+    height = max(1, int(height or 200))
+    scale_x = width / 350
+    scale_y = height / 200
     coords = []
     for point in points:
         try:
-            x = max(0, min(350, int(round(float(point[0])))))
-            y = max(0, min(200, int(round(float(point[1])))))
+            x = max(0, min(width, int(round(float(point[0]) * scale_x))))
+            y = max(0, min(height, int(round(float(point[1]) * scale_y))))
         except (TypeError, ValueError, IndexError):
             continue
         coords.append(f"{x},{y}")
-    return "-".join(coords) + ";350;200"
+    return "-".join(coords) + f";{width};{height}"
 
 
 def search_mukaku(base_url: str, token: str, username: str, password: str, query: str) -> dict:
