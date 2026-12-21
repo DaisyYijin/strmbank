@@ -1787,7 +1787,7 @@
         <div class="card-title-row">
           <div class="card-title">
             <span class="card-title-icon">${icon("sliders", 19)}</span>
-            <div><h2>订阅设置</h2><p>选择左侧设置项，在右侧修改；保存后对全部订阅全局生效。</p></div>
+            <div><h2>订阅设置</h2><p>选择左侧设置项，在右侧修改；失焦后自动保存并对全部订阅全局生效。</p></div>
           </div>
         </div>
         <form id="subscription-automation-form" class="form-stack" novalidate>
@@ -1931,7 +1931,7 @@
           </div>
         </section>
               <div class="automation-actions">
-                <span class="automation-note">保存后立即生效。自动转存和自动解锁只处理之后新发现的资源；手动解锁不受积分上限限制。</span>
+                <span class="automation-note">修改后失焦自动保存并立即生效。自动转存和自动解锁只处理之后新发现的资源；手动解锁不受积分上限限制。</span>
                 <button class="btn btn-primary" type="button" data-action="save-subscription-automation">${icon("save", 15)}保存订阅设置</button>
               </div>
             </div>
@@ -2798,7 +2798,7 @@
           <button class="btn btn-secondary" type="button" data-action="save-sync-config" ${saveDisabled ? "disabled" : ""}>${icon("save", 16)}保存设置</button>
           <button class="btn btn-primary" type="button" data-action="start-sync-run" data-mode="full" ${startDisabled ? "disabled" : ""}>${icon("play", 16)}开始全量同步</button>
         </div>
-        <span class="help">修改来源路径、本地媒体目录或后缀并保存后，需要重新执行一次全量同步；定时增量同步会在全量同步成功后可用。</span>
+        <span class="help">修改来源路径、本地媒体目录或后缀并失焦自动保存后，需要重新执行一次全量同步；定时增量同步会在全量同步成功后可用。</span>
       </div>
     </form>`;
   }
@@ -3882,7 +3882,7 @@ const yamlAnalysisTimers = {};
               <button type="button" class="cron-preset" data-action="apply-cron-preset" data-cron="0 3 * * 1">每周一 03:00</button>
               <button type="button" class="cron-preset" data-action="apply-cron-preset" data-cron="0 3 1 * *">每月 1 日 03:00</button>
             </div>
-            <span class="help">快捷方式只会填入 Cron 表达式，点击「保存定时设置」后生效。</span>
+            <span class="help">快捷方式只会填入 Cron 表达式，离开定时设置区域后自动保存生效。</span>
             ${
               config.saved
                 ? ""
@@ -4667,7 +4667,7 @@ const yamlAnalysisTimers = {};
   target.value = kind === "wash" ? defaults.wash_yaml || "" : defaults.category_yaml || "";
   target.focus();
   target.dispatchEvent(new Event("input", { bubbles: true }));
-  showToast(kind === "wash" ? "已恢复默认洗版策略，请点击保存" : "已恢复默认二级分类，请点击保存", "success");
+    showToast(kind === "wash" ? "已恢复默认洗版策略，离开后自动保存" : "已恢复默认二级分类，离开后自动保存", "success");
   }
 
   function yamlAnalysisHtml(result) {
@@ -4807,7 +4807,7 @@ const yamlAnalysisTimers = {};
           <p><b>剧集文件：</b></p><pre><code>{title}&lt;.{year}&gt;.{season_episode}&lt;.{resource_pix}&gt;&lt;.{fps}&gt;&lt;.{resource_version}&gt;&lt;.{resource_source}&gt;&lt;.{resource_type}&gt;&lt;.{resource_effect.replace('.', ' ')}&gt;&lt;.{video_encode}&gt;&lt;.{audio_encode}&gt;&lt;-{resource_team}&gt;{ext}</code></pre><p>示例：<code>长安的荔枝.2025.S01E02.2160p.60FPS.IMAX.TnT.WEB-DL.DV HDR.H265.TrueHD.7.1-TnT.mkv</code>。</p>
           <ul><li>文件各技术片段用点号分隔；只有制作组前使用连字符，例如 <code>-TnT</code>。</li><li>剧集用 <code>{season_episode}</code> 表示第几集，例如 <code>S01E02</code>，不再额外输出「第几集」文字。</li><li>可选标签缺失时自动省略，不会留下多余的点号或空格；<code>DV HDR</code> 这类画面特效本身的空格会保留。</li></ul></section>
         <section><h3>七、小姐姐命名方案</h3><p>小姐姐内容不查询 TMDB，先按番号识别，例如 <code>SSIS-123</code>、<code>IPX-456</code>、<code>FC2-PPV-1234567</code>。番号统一大写并去掉数字前导零，作为判重和洗版依据。启用 MetaTube 后可用女优、片商、标题、标签等信息补全名称。</p><p><b>默认文件夹：</b><code>{code}</code></p><p><b>默认文件：</b></p><pre><code>{code}&lt;.{title}&gt;&lt;.{resource_type}&gt;&lt;.{resource_pix}&gt;&lt;.{video_encode}&gt;{ext}</code></pre><p>示例：<code>SSIS-123/SSIS-123.三上悠亚 作品名.WEB-DL.1080p.x264.mkv</code>。标题为空时可选块自动省略；文件夹和文件规则均可在本页自定义。</p></section>
-        <section><h3>八、恢复默认与保存</h3><ul><li>每项规则旁都有「恢复默认」，点击后会把输入框替换为当前版本的内置规则，并立即刷新示例。</li><li>恢复默认不会自动写入配置，需要点击页面底部「保存重命名规则」后才生效。</li><li>之前版本的内置默认规则会在读取配置时自动迁移；自定义模板不会被覆盖。</li><li>修改只影响之后整理的文件，不会批量重命名已经入库的文件。</li></ul></section>
+        <section><h3>八、恢复默认与保存</h3><ul><li>每项规则旁都有「恢复默认」，点击后会把输入框替换为当前版本的内置规则，并立即刷新示例。</li><li>修改规则或恢复默认后，离开表单区域即自动保存。</li><li>之前版本的内置默认规则会在读取配置时自动迁移；自定义模板不会被覆盖。</li><li>修改只影响之后整理的文件，不会批量重命名已经入库的文件。</li></ul></section>
       </div>`;
     } else if (rule === "wash") {
       title = "洗版策略说明";
@@ -4880,7 +4880,7 @@ const yamlAnalysisTimers = {};
           <li>默认规则使用 <code>replace</code>、最高分辨率优先、优先杜比视界、同分优先更小体积，落选版本进入存在目录。</li>
           <li>旧版兼容字段 <code>prefer_resolution</code>、<code>prefer_dv</code>、<code>tie_size</code> 来自历史配置，新配置推荐统一使用 <code>prefer</code> 映射。</li>
           <li>非法 mode、scope、media_type、prefer 值或空优先级条件会阻止保存；未知字段会在规则检查中提示。</li>
-          <li>点击「恢复默认」只会把编辑器恢复为内置洗版 YAML，仍需点击「保存洗版策略」后才生效。之前的自定义策略在恢复默认时会被替换，请先备份需要保留的规则。</li>
+        <li>点击「恢复默认」会把编辑器恢复为内置洗版 YAML，离开编辑器后自动保存。之前的自定义策略在恢复默认时会被替换，请先备份需要保留的规则。</li>
         </ul><p>默认配置按电影、剧集、小姐姐分别提供画质优先级策略，并各自配有 <code>max_size</code> 兜底策略。下面以电影为例：</p><pre><code>电影洗版策略:
   mode: replace
   media_type: movie
@@ -5016,7 +5016,7 @@ KR 韩国/南朝鲜 · PT 葡萄牙 · MN 蒙古国/蒙古</code></pre></details
           <li>同一媒体类型内从上到下匹配，命中第一条后停止；不同媒体类型之间互不影响。</li>
           <li>同一分类多个字段为 AND；同一字段多个值为 OR；值前 <code>!</code> 表示排除。</li>
           <li>未知字段不会生效；空值、错误年份、非法 genre_id 和 YAML 格式错误会在右侧规则检查中提示，需要修正后才能保存。</li>
-          <li>点击标题右侧「恢复默认」会填入当前内置的 MoviePilot 风格默认分类；保存二级分类后生效。旧版内置默认分类会自动迁移，自定义分类不会被覆盖；已有文件不会自动移动。</li>
+        <li>点击标题右侧「恢复默认」会填入当前内置的 MoviePilot 风格默认分类；失焦后自动保存生效。旧版内置默认分类会自动迁移，自定义分类不会被覆盖；已有文件不会自动移动。</li>
         </ul></section>
       </div>`;
     }
@@ -8624,6 +8624,74 @@ KR 韩国/南朝鲜 · PT 葡萄牙 · MN 蒙古国/蒙古</code></pre></details
     }
   }
 
+  const AUTO_SAVE_SUBMIT_FORMS = new Set([
+    "tmdb-form",
+    "metatube-form",
+    "proxy-form",
+    "strm-form",
+    "emby-form",
+    "telegram-form",
+    "wecom-form",
+    "qq-form",
+    "emby-notify-form",
+    "organizer-directories-form",
+    "organizer-rename-form",
+    "organizer-category-form",
+    "organizer-wash-form",
+    "organizer-ai-form",
+    "subscription-settings-form",
+    "aliyun-config-form",
+  ]);
+
+  function wireAutoSaveScope(scope, save) {
+    if (!scope || scope.dataset.autosaveBound === "1") return;
+    scope.dataset.autosaveBound = "1";
+    let dirty = false;
+    const markDirty = () => {
+      dirty = true;
+    };
+    scope.addEventListener("input", markDirty);
+    scope.addEventListener("change", markDirty);
+    scope.addEventListener("click", (event) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest("button")) markDirty();
+    });
+    scope.addEventListener("focusout", (event) => {
+      const next = event.relatedTarget;
+      if (next instanceof Node && scope.contains(next)) return;
+      window.setTimeout(() => {
+        if (!dirty || !scope.isConnected) return;
+        dirty = false;
+        save();
+      }, 0);
+    });
+  }
+
+  function setupAutoSaveForms(root) {
+    root.querySelectorAll("form").forEach((form) => {
+      if (AUTO_SAVE_SUBMIT_FORMS.has(form.id)) {
+        form.querySelectorAll('button[type="submit"]').forEach((button) => button.remove());
+        wireAutoSaveScope(form, () => form.requestSubmit());
+        return;
+      }
+      if (form.id === "subscription-automation-form") {
+        form.querySelector('[data-action="save-subscription-automation"]')?.remove();
+        wireAutoSaveScope(form, () => saveSubscriptionAutomation(null));
+        return;
+      }
+      if (form.id === "sync-config-form") {
+        form.querySelector('[data-action="save-sync-config"]')?.remove();
+        wireAutoSaveScope(form, () => saveSyncConfig({ showSuccess: true, rerender: true }));
+      }
+    });
+    const cronButton = root.querySelector('[data-action="save-sync-cron"]');
+    if (cronButton) {
+      const scope = cronButton.closest(".sync-config-panel") || cronButton.parentElement;
+      cronButton.remove();
+      if (scope) wireAutoSaveScope(scope, () => saveSyncCron());
+    }
+  }
+
   function render() {
     const app = document.getElementById("app");
     if (!app) return;
@@ -8641,6 +8709,7 @@ KR 韩国/南朝鲜 · PT 葡萄牙 · MN 蒙古国/蒙古</code></pre></details
       return;
     }
     app.innerHTML = renderApp();
+    setupAutoSaveForms(app);
     if (document.getElementById("subscription-check-cron")) {
       window.setTimeout(() => refreshSubscriptionCronPreview(), 0);
     }
