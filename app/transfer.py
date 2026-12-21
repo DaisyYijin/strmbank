@@ -5,6 +5,7 @@ import re
 import json
 import urllib.parse
 import urllib.request
+from pathlib import Path
 from typing import Any
 
 from . import cloud
@@ -234,6 +235,26 @@ def create_cloud_task(
         "info_hash": info_hash,
         "response": response,
     }
+
+
+def upload_local_file(
+    cookies: str,
+    local_path: object,
+    target_path: str,
+) -> dict:
+    """Upload a generated local file into a 115 directory."""
+    path = Path(str(local_path or ""))
+    if not path.is_file():
+        raise TransferError(f"待上传文件不存在：{path}")
+    client, cid = _client_and_target(cookies, target_path)
+    try:
+        response = client.upload_file(str(path), pid=cid)
+    except Exception as exc:  # noqa: BLE001
+        raise TransferError(f"上传文件到 115 失败：{exc}") from exc
+    error = _response_error(response)
+    if error:
+        raise TransferError(f"上传文件到 115 失败：{error}")
+    return response if isinstance(response, dict) else {}
 
 
 def _task_matches(item: dict, task_id: str, info_hash: str) -> bool:

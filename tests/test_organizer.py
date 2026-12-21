@@ -1953,6 +1953,8 @@ class OrganizerServiceTests(unittest.TestCase):
                 "overwrite": False,
                 "download_images": True,
                 "write_nfo": False,
+                "upload_to_115": False,
+                "upload_target": "",
             },
         )
         self.assertFalse(self.service.get_scraper()["options"]["write_nfo"])

@@ -6853,6 +6853,8 @@ class AppService:
                 "overwrite": True,
                 "download_images": True,
                 "write_nfo": True,
+                "upload_to_115": False,
+                "upload_target": "",
             },
         }
 
@@ -6884,9 +6886,11 @@ class AppService:
         config["enabled"] = bool(stored.get("enabled"))
         incoming = stored.get("options") if isinstance(stored.get("options"), dict) else stored
         options = config["options"]
-        for key in ("overwrite", "download_images", "write_nfo"):
+        for key in ("overwrite", "download_images", "write_nfo", "upload_to_115"):
             if key in incoming:
                 options[key] = cls._scraper_bool(incoming.get(key), options[key])
+        if "upload_target" in incoming:
+            options["upload_target"] = str(incoming.get("upload_target") or "").strip()[:300]
         return config
 
     def update_scraper_config(self, payload: object) -> dict:
@@ -6898,9 +6902,11 @@ class AppService:
             current["enabled"] = bool(payload.get("enabled"))
         incoming = payload.get("options") if isinstance(payload.get("options"), dict) else payload
         options = current["options"]
-        for key in ("overwrite", "download_images", "write_nfo"):
+        for key in ("overwrite", "download_images", "write_nfo", "upload_to_115"):
             if key in incoming:
                 options[key] = self._scraper_bool(incoming.get(key), options[key])
+        if "upload_target" in incoming:
+            options["upload_target"] = str(incoming.get("upload_target") or "").strip()[:300]
         with self.db() as conn:
             _set_meta(conn, "scraper_config", json.dumps(current, ensure_ascii=False))
         return self.get_scraper()
@@ -6930,10 +6936,92 @@ class AppService:
             "progress": state.get("progress") or {},
             "enabled": bool(scraper_config["enabled"]),
             "options": scraper_config["options"],
+            "default_upload_target": self._default_scraper_upload_target(),
+            "upload_available": bool(self.p115_account_state().get("logged_in")),
             "error": state.get("error") or "",
             "last_run": last_run,
             "tmdb_configured": bool(str(settings.get("tmdb_api_key") or "").strip()),
         }
+
+    def _default_scraper_upload_target(self) -> str:
+        try:
+            sync_config = self.get_sync_config()
+        except Exception:  # noqa: BLE001
+            sync_config = {}
+        if sync_config.get("saved") and str(sync_config.get("source_path") or "").strip():
+            target = str(sync_config.get("source_path")).strip().replace("\\", "/")
+            return "/" + target.strip("/")
+        return "/影视整理/刮削上传"
+
+    def _upload_scraped_files_to_115(
+        self, media_dir: Path, result: dict, options: dict
+    ) -> dict:
+        target_root = str(options.get("upload_target") or "").strip().replace("\\", "/")
+        if not target_root:
+            target_root = self._default_scraper_upload_target()
+        target_root = "/" + target_root.strip("/")
+        summary = {
+            "enabled": True,
+            "uploaded": 0,
+            "failed": 0,
+            "total": 0,
+            "target": target_root,
+            "errors": [],
+        }
+        files: list[Path] = []
+        seen: set[str] = set()
+        for item in result.get("items") or []:
+            if not isinstance(item, dict) or item.get("status") != "scraped":
+                continue
+            candidates = [item.get("nfo")] + list(item.get("images") or [])
+            for raw in candidates:
+                if not raw:
+                    continue
+                path = Path(str(raw))
+                key = str(path.resolve())
+                if key not in seen and path.is_file():
+                    seen.add(key)
+                    files.append(path)
+        summary["total"] = len(files)
+        if not files:
+            return summary
+        cookies = self.p115_cookies()
+        if not cookies:
+            summary["failed"] = len(files)
+            summary["errors"] = ["请先登录 115 网盘"]
+            self.add_log(
+                f"刮削后上传跳过：未登录 115 网盘（{len(files)} 个文件）",
+                "warning",
+                "scraper",
+            )
+            return summary
+        root = media_dir.resolve()
+        for path in files:
+            try:
+                relative = path.resolve().relative_to(root)
+            except ValueError:
+                relative = Path(path.name)
+            parent = relative.parent.as_posix()
+            target_dir = target_root if parent in {"", "."} else f"{target_root}/{parent}"
+            try:
+                transfer.upload_local_file(cookies, path, target_dir)
+                summary["uploaded"] += 1
+            except Exception as exc:  # noqa: BLE001
+                summary["failed"] += 1
+                if len(summary["errors"]) < 5:
+                    summary["errors"].append(f"{relative.as_posix()}：{exc}")
+        level = "success" if not summary["failed"] else "warning"
+        message = (
+            f"刮削结果上传到 115：成功 {summary['uploaded']} / {summary['total']}，"
+            f"失败 {summary['failed']}，目标 {target_root}"
+        )
+        self.add_log(
+            message,
+            level,
+            "scraper",
+            "；".join(summary["errors"]) if summary["errors"] else "",
+        )
+        return summary
 
     def _maybe_start_scraper_after_sync(self) -> None:
         try:
@@ -7004,11 +7092,23 @@ class AppService:
                         return False
                 return bool(value)
 
+            with self.db() as conn:
+                saved_options = self._load_scraper_config(
+                    _meta(conn).get("scraper_config", "")
+                )["options"]
             limit = 0
             options = {
                 "overwrite": flag("overwrite", True),
                 "download_images": flag("download_images", True),
                 "write_nfo": flag("write_nfo", True),
+                "upload_to_115": flag(
+                    "upload_to_115", bool(saved_options.get("upload_to_115"))
+                ),
+                "upload_target": str(
+                    payload.get("upload_target")
+                    if payload.get("upload_target") is not None
+                    else saved_options.get("upload_target") or ""
+                ).strip()[:300],
             }
             now = utc_now()
             with self._scraper_state_lock:
@@ -7034,6 +7134,7 @@ class AppService:
                 f"{'覆盖' if options['overwrite'] else '仅补缺'}，"
                 f"生成 NFO {'是' if options['write_nfo'] else '否'}，"
                 f"下载图片 {'是' if options['download_images'] else '否'}，"
+                f"上传 115 {'是' if options['upload_to_115'] else '否'}，"
                 f"数量上限 {limit or '全部'}）",
                 "info",
                 "scraper",
@@ -7088,6 +7189,21 @@ class AppService:
                 limit=int(options.get("limit") or 0),
                 progress=report,
             )
+            if options.get("upload_to_115"):
+                try:
+                    result["upload"] = self._upload_scraped_files_to_115(
+                        media_dir, result, options
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    message = str(exc).strip() or exc.__class__.__name__
+                    result["upload"] = {
+                        "enabled": True,
+                        "uploaded": 0,
+                        "failed": 0,
+                        "total": 0,
+                        "errors": [message],
+                    }
+                    self.add_log(f"刮削结果上传到 115 失败：{message}", "warning", "scraper")
             with self.db() as conn:
                 _set_meta(
                     conn,

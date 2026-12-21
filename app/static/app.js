@@ -3491,6 +3491,18 @@ const yamlAnalysisTimers = {};
                 <span class="switch" aria-hidden="true"></span>
               </label>
             </div>
+            <div class="scraper-option-row scraper-upload-toggle-row">
+              <div class="scraper-option-copy"><strong>刮削后上传到 115 网盘</strong><small>${options.upload_to_115 ? "已启用：刮削生成的 NFO 与图片上传到 115" : "已关闭：刮削完成后只保留在本地媒体目录"}${data.upload_available === false ? " · 请先登录 115 网盘" : ""}</small></div>
+              <label class="scraper-auto-switch" title="${options.upload_to_115 ? "关闭刮削后上传" : "启用刮削后上传"}">
+                <input id="scraper-upload-toggle" type="checkbox" ${options.upload_to_115 ? "checked" : ""} ${disabled}>
+                <span class="switch" aria-hidden="true"></span>
+              </label>
+            </div>
+            <div class="scraper-upload-target-row ${options.upload_to_115 ? "" : "is-muted"}">
+              <label for="scraper-upload-target">115 上传目标目录</label>
+              <input id="scraper-upload-target" name="upload_target" type="text" value="${esc(options.upload_target || "")}" placeholder="${esc(data.default_upload_target || "/影视整理/刮削上传")}" spellcheck="false" autocomplete="off" ${disabled}>
+              <small>留空使用默认目录 <code>${esc(data.default_upload_target || "/影视整理/刮削上传")}</code>；上传时保留本地媒体目录中的相对路径。需要先登录 115 网盘。</small>
+            </div>
             <div class="scraper-option-row">
               <div class="scraper-option-copy"><strong>NFO 元数据</strong><small>写入片名、年份、TMDB 编号、简介、类型、演员和评分。</small></div>
               ${segmentHtml("write_nfo", checked("write_nfo", true), "生成", "跳过")}
@@ -3548,7 +3560,11 @@ const yamlAnalysisTimers = {};
         } else {
           render();
           if (data.last_run?.finished_at && !data.error) {
-            showToast("影视刮削已完成", data.last_run.failed ? "warning" : "success");
+            const upload = data.last_run?.upload;
+            const message = upload
+              ? `影视刮削已完成，115 上传成功 ${upload.uploaded || 0} / ${upload.total || 0}`
+              : "影视刮削已完成";
+            showToast(message, data.last_run.failed || upload?.failed ? "warning" : "success");
           }
         }
       } catch (error) {
@@ -3564,6 +3580,8 @@ const yamlAnalysisTimers = {};
       overwrite: Boolean(field("overwrite")?.checked),
       write_nfo: Boolean(field("write_nfo")?.checked),
       download_images: Boolean(field("download_images")?.checked),
+      upload_to_115: Boolean(field("upload_to_115")?.checked),
+      upload_target: String(field("upload_target")?.value || "").trim(),
     };
   }
 
@@ -3612,6 +3630,8 @@ const yamlAnalysisTimers = {};
           overwrite: form.elements.overwrite.checked,
           write_nfo: form.elements.write_nfo.checked,
           download_images: form.elements.download_images.checked,
+          upload_to_115: Boolean(form.elements.upload_to_115?.checked),
+          upload_target: String(form.elements.upload_target?.value || "").trim(),
         },
       });
       state.scraper = data;
@@ -8187,6 +8207,17 @@ KR 韩国/南朝鲜 · PT 葡萄牙 · MN 蒙古国/蒙古</code></pre></details
     }
     if (target instanceof HTMLInputElement && target.id === "scraper-enabled-toggle") {
       await saveScraperOptions(target.closest("#scraper-form"), target.checked, null, true);
+      return;
+    }
+    if (target instanceof HTMLInputElement && target.id === "scraper-upload-toggle") {
+      const form = target.closest("#scraper-form");
+      await saveScraperOptions(form, Boolean(state.scraper?.enabled));
+      showToast(target.checked ? "已启用刮削后上传到 115" : "已关闭刮削后上传到 115", "success");
+      render();
+      return;
+    }
+    if (target instanceof HTMLInputElement && target.id === "scraper-upload-target") {
+      await saveScraperOptions(target.closest("#scraper-form"), Boolean(state.scraper?.enabled));
       return;
     }
     if (

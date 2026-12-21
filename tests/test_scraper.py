@@ -142,6 +142,73 @@ class ScraperServiceTests(unittest.TestCase):
         self.assertEqual(state["last_run"]["media_dir"], str(media_dir))
         self.assertFalse(state["running"])
 
+    def test_scrape_uploads_generated_sidecars_to_115_when_enabled(self) -> None:
+        tmp = tempfile.TemporaryDirectory(prefix="strmbank-scraper-upload-")
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        config = load_config({
+            "STRMBANK_CONFIG_DIR": str(root / "config"),
+            "STRMBANK_MEDIA_ROOT": str(root / "media"),
+            "STRMBANK_LOGO_DIR": str(root / "logo"),
+        })
+        service = AppService(config)
+        self.addCleanup(service.close)
+        service.update_settings({"tmdb_api_key": "key"})
+        saved = service.update_scraper_config(
+            {"options": {"upload_to_115": True, "upload_target": "/媒体库"}}
+        )
+        self.assertTrue(saved["options"]["upload_to_115"])
+        self.assertEqual(saved["options"]["upload_target"], "/媒体库")
+        media_dir = root / "media" / "scratch"
+        movie_dir = media_dir / "电影"
+        movie_dir.mkdir(parents=True)
+        nfo = movie_dir / "测试电影.nfo"
+        poster = movie_dir / "poster.jpg"
+        nfo.write_text("nfo", encoding="utf-8")
+        poster.write_bytes(b"jpg")
+        fake_result = {
+            "media_dir": str(media_dir),
+            "scanned": 1,
+            "scraped": 1,
+            "skipped": 0,
+            "failed": 0,
+            "videos_found": 1,
+            "items": [
+                {
+                    "title": "测试电影",
+                    "status": "scraped",
+                    "nfo": str(nfo),
+                    "images": [str(poster)],
+                }
+            ],
+            "issues": [],
+            "progress": {"scanned": 1, "scraped": 1, "skipped": 0, "failed": 0},
+        }
+        with (
+            patch("app.service.scraper.scrape_directory", return_value=fake_result),
+            patch.object(service, "p115_cookies", return_value="cookies"),
+            patch("app.service.transfer.upload_local_file", return_value={}) as upload,
+        ):
+            service.start_scrape(
+                {
+                    "media_dir": str(media_dir),
+                    "upload_to_115": True,
+                    "upload_target": "/媒体库",
+                }
+            )
+            deadline = time.time() + 5
+            while time.time() < deadline:
+                state = service.get_scraper()
+                if not state["running"]:
+                    break
+                time.sleep(0.02)
+            else:
+                self.fail("刮削上传任务未完成")
+        self.assertEqual(state["last_run"]["upload"]["uploaded"], 2)
+        self.assertEqual(state["last_run"]["upload"]["failed"], 0)
+        self.assertEqual(upload.call_count, 2)
+        self.assertEqual(upload.call_args_list[0].args[2], "/媒体库/电影")
+
 
 if __name__ == "__main__":
     unittest.main()
