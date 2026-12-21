@@ -2343,6 +2343,78 @@ def _metatube_lookup(metadata: dict, settings: dict, proxy: str) -> dict:
     return result
 
 
+def search_metatube(query: str, settings: dict, proxy: str = "") -> list[dict]:
+    """Search MetaTube by code, performer, studio or free-text keyword."""
+    text = str(query or "").strip()
+    if not text:
+        return []
+    server = str(settings.get("metatube_server") or "").strip().rstrip("/")
+    if not server:
+        raise OrganizerError("请先在核心设置中配置 MetaTube 服务地址")
+    if server.lower().endswith("/v1"):
+        server = server[:-3].rstrip("/")
+    token = str(settings.get("metatube_token") or "").strip()
+    headers = {"Accept": "application/json", "User-Agent": "Strmbank"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    request = urllib.request.Request(
+        f"{server}/v1/movies/search?{urllib.parse.urlencode({'q': text, 'fallback': 'true'})}",
+        headers=headers,
+    )
+    payload = _request_json(
+        request,
+        proxy=proxy,
+        label="MetaTube 搜索",
+        timeout=20,
+    )
+    raw_items = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(raw_items, list):
+        return []
+    results: list[dict] = []
+    seen: set[str] = set()
+    for item in raw_items[:80]:
+        if not isinstance(item, dict):
+            continue
+        code = _normalize_adult_code(
+            str(item.get("number") or item.get("code") or "")
+        )
+        title = str(item.get("title") or "").strip()
+        if not code:
+            continue
+        key = code.upper()
+        if key in seen:
+            continue
+        seen.add(key)
+        actors = item.get("actors") or []
+        if not isinstance(actors, list):
+            actors = []
+        performers = [str(actor).strip() for actor in actors if str(actor).strip()]
+        studio = str(item.get("maker") or item.get("label") or "").strip()
+        cover = ""
+        for cover_key in ("cover_url", "poster_url", "cover", "thumb", "image", "img"):
+            value = item.get(cover_key)
+            if isinstance(value, str) and value.strip():
+                cover = value.strip()
+                if cover.startswith("/"):
+                    cover = server + cover
+                break
+        release_date = str(item.get("release_date") or "").strip()
+        results.append(
+            {
+                "code": code,
+                "title": title or code,
+                "actress": " ".join(performers),
+                "studio": studio,
+                "release_date": release_date,
+                "year": release_date[:4] if release_date[:4].isdigit() else "",
+                "poster_url": cover,
+                "series": str(item.get("series") or "").strip(),
+                "provider": str(item.get("provider") or "").strip(),
+            }
+        )
+    return results
+
+
 def test_metatube(server: str, token: str = "", proxy: str = "") -> dict:
     base = str(server or "").strip().rstrip("/")
     if not base:

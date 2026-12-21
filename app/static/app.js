@@ -132,6 +132,11 @@
     subscriptionGenre: "",
     subscriptionCountry: "",
     subscriptionYear: "",
+    subscriptionLanguage: "",
+    adultResults: null,
+    adultQuery: "",
+    adultLoading: false,
+    adultSearched: false,
     subscriptionSort: "popularity",
     subscriptionSettings: null,
     subscriptionBrowserStatus: null,
@@ -185,7 +190,8 @@
           subscriptionMediaType: state.subscriptionMediaType,
           subscriptionGenre: state.subscriptionGenre,
           subscriptionCountry: state.subscriptionCountry,
-          subscriptionYear: state.subscriptionYear,
+      subscriptionYear: state.subscriptionYear,
+      subscriptionLanguage: state.subscriptionLanguage,
           subscriptionSort: state.subscriptionSort,
           scrollPositions: state.scrollPositions || {},
         })
@@ -217,6 +223,7 @@
     state.subscriptionGenre = typeof prefs.subscriptionGenre === "string" ? prefs.subscriptionGenre : "";
     state.subscriptionCountry = typeof prefs.subscriptionCountry === "string" ? prefs.subscriptionCountry : "";
     state.subscriptionYear = typeof prefs.subscriptionYear === "string" ? prefs.subscriptionYear : "";
+    state.subscriptionLanguage = typeof prefs.subscriptionLanguage === "string" ? prefs.subscriptionLanguage : "";
     state.subscriptionSort = ["popularity", "rating", "newest"].includes(prefs.subscriptionSort) ? prefs.subscriptionSort : "popularity";
     state.scrollPositions = prefs.scrollPositions && typeof prefs.scrollPositions === "object" ? prefs.scrollPositions : {};
   }
@@ -1694,19 +1701,34 @@
     const mediaType = ["all", "movie", "tv"].includes(state.subscriptionMediaType) ? state.subscriptionMediaType : "all";
     const mediaOptions = [["all", "全部"], ["movie", "电影"], ["tv", "剧集"]];
     const genreOptions = [
-      ["", "全部类型"], ["action", "动作"], ["adventure", "冒险"], ["animation", "动画"],
-      ["comedy", "喜剧"], ["crime", "犯罪"], ["documentary", "纪录片"], ["drama", "剧情"],
-      ["family", "家庭"], ["fantasy", "奇幻"], ["history", "历史"], ["horror", "恐怖"],
-      ["mystery", "悬疑"], ["romance", "爱情"], ["scifi", "科幻"], ["thriller", "惊悚"], ["war", "战争"],
+      ["", "全部"], ["drama", "剧情"], ["scifi", "科幻"], ["action", "动作"], ["comedy", "喜剧"],
+      ["romance", "爱情"], ["adventure", "冒险"], ["family", "家庭"], ["children", "儿童"], ["music", "音乐"],
+      ["fantasy", "奇幻"], ["animation", "动画"], ["horror", "恐怖"], ["thriller", "惊悚"], ["war", "战争"],
+      ["documentary", "纪录"], ["crime", "犯罪"], ["mystery", "悬疑"], ["western", "西部"], ["history", "历史"],
+      ["reality", "真人秀"], ["talk", "脱口秀"],
     ];
     const countryOptions = [
-      ["", "全部地区"], ["CN", "中国大陆"], ["HK", "中国香港"], ["TW", "中国台湾"],
-      ["JP", "日本"], ["KR", "韩国"], ["US", "美国"], ["GB", "英国"], ["FR", "法国"],
-      ["DE", "德国"], ["IN", "印度"], ["TH", "泰国"],
+      ["", "全部"], ["overseas", "海外"], ["west", "欧美"], ["asia", "亚洲"], ["US", "美国"], ["JP", "日本"],
+      ["KR", "韩国"], ["GB", "英国"], ["FR", "法国"], ["DE", "德国"], ["IN", "印度"], ["TH", "泰国"],
+      ["CN", "大陆"], ["HK", "香港"], ["TW", "台湾"], ["CA", "加拿大"], ["AU", "澳大利亚"],
+      ["RU", "俄罗斯"], ["IT", "意大利"], ["ES", "西班牙"], ["BR", "巴西"], ["SE", "瑞典"],
     ];
+    const currentYear = new Date().getFullYear();
     const yearOptions = [
-      ["", "全部年份"], ["2026", "2026"], ["2025", "2025"], ["2024", "2024"],
-      ["2020-2024", "2020-2024"], ["2010-2019", "2010-2019"], ["2000-2009", "2000-2009"], ["1990-1999", "1990-1999"],
+      ["", "全部"], [`${currentYear - 2}-${currentYear}`, "近三年"],
+      ...Array.from({ length: Math.max(0, currentYear - 2009) }, (_, index) => {
+        const value = String(currentYear - index);
+        return [value, value];
+      }),
+      ["2020-2029", "20年代"], ["2010-2019", "10年代"], ["2000-2009", "00年代"],
+      ["1990-1999", "90年代"], ["1980-1989", "80年代"], ["1970-1979", "70年代"],
+      ["1960-1969", "60年代"], ["1900-1959", "更早"],
+    ];
+    const languageOptions = [
+      ["", "全部"], ["en", "英语"], ["fr", "法语"], ["zh", "国语"], ["cn", "粤语"], ["ja", "日语"],
+      ["ko", "韩语"], ["th", "泰语"], ["de", "德语"], ["ru", "俄语"], ["hi", "印地语"],
+      ["es", "西班牙语"], ["it", "意大利语"], ["pt", "葡萄牙语"], ["da", "丹麦语"], ["sv", "瑞典语"],
+      ["no", "挪威语"], ["pl", "波兰语"],
     ];
     const sortOptions = [["popularity", "热门优先"], ["rating", "评分优先"], ["newest", "最新上线"]];
     const optionsHtml = (options, selected) =>
@@ -1729,18 +1751,23 @@
           <button type="submit" class="cinema-search-button">搜索</button>
         </form>
         <form id="subscription-filter-form" class="subscription-filter-form" novalidate>
-          <div class="subscription-media-tabs">
-            ${mediaOptions
-              .map(([value, label]) => `<button type="button" class="subscription-media-tab ${mediaType === value ? "active" : ""}" data-action="subscription-filter" data-filter="${value}">${label}</button>`)
-              .join("")}
+          <div class="subscription-filter-toolbar">
+            <div class="subscription-media-tabs">
+              ${mediaOptions
+                .map(([value, label]) => `<button type="button" class="subscription-media-tab ${mediaType === value ? "active" : ""}" data-action="subscription-filter" data-filter="${value}" data-value="${value}">${label}</button>`)
+                .join("")}
+            </div>
+            <label class="subscription-sort-inline"><span>排序</span><select name="sort">${optionsHtml(sortOptions, state.subscriptionSort || "popularity")}</select></label>
           </div>
-          <div class="subscription-filter-selects">
-            <label><span>地区</span><select name="country">${optionsHtml(countryOptions, state.subscriptionCountry || "")}</select></label>
-            <label><span>类型</span><select name="genre">${optionsHtml(genreOptions, state.subscriptionGenre || "")}</select></label>
-            <label><span>年份</span><select name="year">${optionsHtml(yearOptions, state.subscriptionYear || "")}</select></label>
-            <label><span>排序</span><select name="sort">${optionsHtml(sortOptions, state.subscriptionSort || "popularity")}</select></label>
-            <button class="btn btn-secondary" type="submit">${icon("sliders", 15)}应用筛选</button>
-          </div>
+          ${[
+            ["种类", "genre", genreOptions, state.subscriptionGenre || ""],
+            ["年代", "year", yearOptions, state.subscriptionYear || ""],
+            ["地区", "country", countryOptions, state.subscriptionCountry || ""],
+            ["语言", "language", languageOptions, state.subscriptionLanguage || ""],
+          ].map(([label, key, options, selected]) => `<div class="subscription-chip-row">
+            <span class="subscription-chip-label">${label}：</span>
+            <div class="subscription-chip-list">${options.map(([value, text]) => `<button type="button" class="subscription-chip ${String(selected) === value ? "active" : ""}" data-action="subscription-filter" data-filter="${key}" data-value="${esc(value)}">${esc(text)}</button>`).join("")}</div>
+          </div>`).join("")}
         </form>
         <div class="form-error" id="subscription-search-error" role="alert" hidden></div>
         ${data.tmdb_configured === false ? `<div class="inline-note">${icon("info", 15)}<span>还没有配置 TMDB API Key，请先到「核心设置 → TMDB」填写。</span></div>` : ""}
@@ -1956,6 +1983,23 @@
     const items = (Array.isArray(data.items) ? data.items : []).filter(
       (item) => item.media_type === "adult"
     );
+    const results = Array.isArray(state.adultResults) ? state.adultResults : [];
+    const resultCardHtml = (item) => {
+      const code = item.code || "";
+      const details = [item.actress, item.studio, item.release_date].filter(Boolean).join(" · ");
+      const cover = String(item.poster_url || "").trim();
+      return `<article class="subscription-card following-card adult-result-card">
+        ${cover ? `<img class="subscription-poster" src="${esc(cover)}" alt="" referrerpolicy="no-referrer" loading="lazy">` : `<div class="subscription-poster subscription-poster-empty">${icon("film", 28)}</div>`}
+        <div class="subscription-card-main">
+          <span class="eyebrow">番号 ${esc(code)}</span>
+          <h3>${esc(item.title || code)}</h3>
+          ${details ? `<p class="subscription-original">${esc(details)}</p>` : ""}
+          <div class="subscription-card-actions">
+            <button class="btn btn-primary btn-sm" type="button" data-action="adult-subscribe-result" data-code="${esc(code)}" ${item.subscribed ? "disabled" : ""}>${icon(item.subscribed ? "check" : "plus", 14)}${item.subscribed ? "已订阅" : "订阅"}</button>
+          </div>
+        </div>
+      </article>`;
+    };
     const cardHtml = (item) => {
       const progress = item.progress || {};
       const code = item.code || item.title || "";
@@ -1994,20 +2038,89 @@
             <div><h2>小姐姐订阅</h2><p>输入番号订阅；MetaTube 自动补全标题、女优、片商和封面，资源检查复用已启用的订阅源。</p></div>
           </div>
         </div>
-        <form id="adult-subscription-form" class="subscription-adult-form" novalidate>
-          <div class="field">
-            <label for="adult-subscription-code">影片番号</label>
-            <input id="adult-subscription-code" name="code" type="text" placeholder="SSIS-123 或 FC2-PPV-1234567" autocomplete="off" spellcheck="false">
-            <span class="help">支持普通番号和 FC2 番号。订阅后可在「我的订阅」查看进度，或在这里检查更新、查看资源和转存。</span>
-          </div>
-          <button class="btn btn-primary" type="submit">${icon("plus", 16)}添加订阅</button>
+        <form id="adult-search-form" class="adult-search-form" novalidate>
+          <input name="query" type="search" value="${esc(state.adultQuery || "")}" placeholder="搜索番号、女优、片商或关键词，例如 SSIS-123" autocomplete="off" aria-label="搜索小姐姐影片">
+          <button type="submit" class="btn btn-primary">${icon("search", 15)}搜索</button>
         </form>
+        ${state.adultLoading
+          ? `<div class="empty-state compact"><span class="spinner"></span><h3>正在搜索小姐姐影片…</h3></div>`
+          : state.adultSearched
+            ? results.length
+              ? `<div class="subscription-grid following-grid adult-subscription-grid">${results.map(resultCardHtml).join("")}</div>`
+              : `<div class="empty-state compact"><span class="empty-icon">${icon("search", 22)}</span><h3>没有找到匹配的小姐姐影片</h3><p>可以尝试输入完整番号、女优名或片商名。</p></div>`
+            : `<div class="empty-state compact"><span class="empty-icon">${icon("search", 22)}</span><h3>搜索小姐姐影片</h3><p>输入番号、女优或片商名称，查看带封面的搜索结果后直接点击订阅。</p></div>`}
+        <details class="adult-add-by-code">
+          <summary>直接按番号添加订阅</summary>
+          <form id="adult-subscription-form" class="subscription-adult-form" novalidate>
+            <div class="field">
+              <label for="adult-subscription-code">影片番号</label>
+              <input id="adult-subscription-code" name="code" type="text" placeholder="SSIS-123 或 FC2-PPV-1234567" autocomplete="off" spellcheck="false">
+            </div>
+            <button class="btn btn-primary" type="submit">${icon("plus", 16)}添加订阅</button>
+          </form>
+        </details>
         <div class="form-error" id="adult-subscription-error" role="alert" hidden></div>
+        <h3 class="adult-subscribed-title">已订阅小姐姐</h3>
         ${items.length
           ? `<div class="subscription-grid following-grid adult-subscription-grid">${items.map(cardHtml).join("")}</div>`
           : `<div class="empty-state compact"><span class="empty-icon">${icon("film", 22)}</span><h3>还没有小姐姐订阅</h3><p>输入一个番号，例如 SSIS-123，系统会通过 MetaTube 补全信息并开始查找资源。</p></div>`}
       </section>
     </div>`;
+  }
+
+  async function searchAdultSubscriptions(form, button = null) {
+    const input = form.querySelector('input[name="query"]');
+    const query = String(input?.value || "").trim();
+    if (!query) {
+      showToast("请输入番号、女优、片商或关键词", "warning");
+      return;
+    }
+    if (button) setButtonBusy(button, true, "搜索中…");
+    state.adultQuery = query;
+    state.adultLoading = true;
+    state.adultSearched = false;
+    render();
+    try {
+      const data = await api("/api/subscriptions/adult/search", {
+        method: "POST",
+        body: { query },
+        timeoutMs: 45000,
+      });
+      state.adultResults = Array.isArray(data.results) ? data.results : [];
+      state.adultSearched = true;
+    } catch (error) {
+      state.adultResults = [];
+      state.adultSearched = true;
+      if (error.status !== 401) showToast(error.message || "搜索小姐姐影片失败", "error");
+    } finally {
+      state.adultLoading = false;
+      render();
+    }
+  }
+
+  async function subscribeAdultCode(button, code) {
+    if (!code) return;
+    if (button) setButtonBusy(button, true, "订阅中…");
+    try {
+      const data = await api("/api/subscriptions/adult/add", {
+        method: "POST",
+        body: { code },
+        timeoutMs: 45000,
+      });
+      state.subscriptions = data;
+      if (Array.isArray(state.adultResults)) {
+        state.adultResults = state.adultResults.map((item) =>
+          String(item.code || "").toUpperCase() === String(code || "").toUpperCase()
+            ? { ...item, subscribed: true }
+            : item
+        );
+      }
+      showToast(data.already_subscribed ? "这个番号已经订阅过了" : "小姐姐订阅已添加", data.already_subscribed ? "warning" : "success");
+      render();
+    } catch (error) {
+      if (error.status !== 401) showToast(error.message || "订阅失败", "error");
+      if (button && document.body.contains(button)) setButtonBusy(button, false);
+    }
   }
 
   async function addAdultSubscription(form) {
@@ -2221,6 +2334,7 @@
           genre: state.subscriptionGenre || "",
           country: state.subscriptionCountry || "",
           year: state.subscriptionYear || "",
+          language: state.subscriptionLanguage || "",
           sort: state.subscriptionSort || "popularity",
           page,
         },
@@ -2282,11 +2396,7 @@
 
   async function applySubscriptionFilters(form) {
     if (!form) return;
-    const value = (name) => form.querySelector(`[name="${name}"]`)?.value || "";
-    state.subscriptionCountry = value("country");
-    state.subscriptionGenre = value("genre");
-    state.subscriptionYear = value("year");
-    state.subscriptionSort = value("sort") || "popularity";
+    state.subscriptionSort = form.querySelector('select[name="sort"]')?.value || "popularity";
     await runSubscriptionDiscover();
   }
 
@@ -7791,10 +7901,19 @@ KR 韩国/南朝鲜 · PT 葡萄牙 · MN 蒙古国/蒙古</code></pre></details
         await removeSubscription(actionEl);
         break;
       case "subscription-filter": {
-        const nextFilter = ["all", "movie", "tv"].includes(actionEl.dataset.filter)
-          ? actionEl.dataset.filter
-          : "all";
-        state.subscriptionMediaType = nextFilter;
+        const filterKey = actionEl.dataset.filter || "all";
+        const filterValue = actionEl.dataset.value || "";
+        if (["all", "movie", "tv"].includes(filterKey)) {
+          state.subscriptionMediaType = filterKey;
+        } else if (["genre", "country", "year", "language"].includes(filterKey)) {
+          const stateKey = {
+            genre: "subscriptionGenre",
+            country: "subscriptionCountry",
+            year: "subscriptionYear",
+            language: "subscriptionLanguage",
+          }[filterKey];
+          state[stateKey] = filterValue;
+        }
         await runSubscriptionDiscover();
         break;
       }
@@ -7818,6 +7937,9 @@ KR 韩国/南朝鲜 · PT 葡萄牙 · MN 蒙古国/蒙古</code></pre></details
           actionEl.dataset.id || "",
           actionEl.dataset.completed === "true"
         );
+        break;
+      case "adult-subscribe-result":
+        await subscribeAdultCode(actionEl, actionEl.dataset.code || "");
         break;
       case "select-subscription-automation": {
       const nextSection = ["check", "filters", "notify", "transfer"].includes(
@@ -8250,6 +8372,8 @@ KR 韩国/南朝鲜 · PT 葡萄牙 · MN 蒙古国/蒙古</code></pre></details
       await saveSubscriptionSettings(form);
     else if (form.id === "adult-subscription-form")
       await addAdultSubscription(form);
+    else if (form.id === "adult-search-form")
+      await searchAdultSubscriptions(form, form.querySelector('button[type="submit"]'));
     else if (form.id === "aliyun-config-form")
       await saveAliyunConfig(form);
     else if (form.id === "p115-checkin-form")
@@ -8368,6 +8492,15 @@ KR 韩国/南朝鲜 · PT 葡萄牙 · MN 蒙古国/蒙古</code></pre></details
 
   document.addEventListener("change", async (event) => {
     const target = event.target;
+    if (
+      target instanceof HTMLSelectElement &&
+      target.closest("#subscription-filter-form") &&
+      target.name === "sort"
+    ) {
+      state.subscriptionSort = target.value || "popularity";
+      await runSubscriptionDiscover();
+      return;
+    }
     if (target instanceof HTMLSelectElement && target.id === "logs-source-filter") {
       state.logFilters.source = target.value;
       updateLogsDom(state.logs || { logs: [], total: 0 });

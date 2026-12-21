@@ -5510,6 +5510,11 @@ class AppService:
         genre = str(payload.get("genre") or "").strip().lower()
         country = str(payload.get("country") or "").strip().upper()
         year = str(payload.get("year") or "").strip()
+        original_language = str(payload.get("language") or "").strip().lower()
+        if genre and genre != genre.lower():
+            genre = genre.lower()
+        if country in {"OVERSEAS", "WEST", "ASIA"}:
+            country = country.lower()
         sort = str(payload.get("sort") or "popularity").strip().lower()
         settings, language, proxy, image_base = self._subscription_tmdb_context()
         genre_map = {
@@ -5529,6 +5534,16 @@ class AppService:
             "scifi": {"movie": "878", "tv": "10765"},
             "thriller": {"movie": "53", "tv": "80"},
             "war": {"movie": "10752", "tv": "10768"},
+            "music": {"movie": "10402", "tv": "10767"},
+            "western": {"movie": "37", "tv": "37"},
+            "children": {"movie": "10751", "tv": "10762"},
+            "reality": {"movie": "", "tv": "10764"},
+            "talk": {"movie": "", "tv": "10767"},
+        }
+        country_groups = {
+            "overseas": ["US", "GB", "FR", "DE", "IT", "ES", "CA", "AU", "RU", "IN", "TH", "KR", "JP", "BR", "SE"],
+            "west": ["US", "GB", "FR", "DE", "IT", "ES", "CA", "AU", "SE"],
+            "asia": ["CN", "HK", "TW", "JP", "KR", "IN", "TH"],
         }
         sort_map = {
             "popularity": {
@@ -5564,10 +5579,13 @@ class AppService:
             }
             if sort == "rating":
                 params["vote_count.gte"] = 50
-            if genre and genre in genre_map:
-                params["with_genres"] = genre_map[genre][item_type]
+            genre_id = genre_map.get(genre, {}).get(item_type, "") if genre else ""
+            if genre_id:
+                params["with_genres"] = genre_id
+            if original_language and re.fullmatch(r"[a-z]{2,3}", original_language):
+                params["with_original_language"] = original_language
             if country:
-                params["with_origin_country"] = country
+                params["with_origin_country"] = "|".join(country_groups.get(country, [country]))
             if year:
                 if re.fullmatch(r"(?:19|20)\d{2}-(?:19|20)\d{2}", year):
                     start, end = year.split("-", 1)
@@ -5922,6 +5940,30 @@ class AppService:
         result["already_subscribed"] = already
         result["metadata_found"] = metadata_found
         return result
+
+    def search_adult_subscriptions(self, payload: object) -> dict:
+        if not isinstance(payload, dict):
+            payload = {}
+        query = str(payload.get("query") or payload.get("q") or "").strip()
+        if not query:
+            return {"results": [], "query": ""}
+        settings = self.get_settings()
+        try:
+            results = organizer.search_metatube(
+                query,
+                settings,
+                str(settings.get("project_proxy") or ""),
+            )
+        except organizer.OrganizerError as exc:
+            raise ServiceError(str(exc), 502, "metatube_search_failed") from exc
+        existing_codes = {
+            str(item.get("code") or "").upper()
+            for item in (self.get_subscriptions().get("items") or [])
+            if item.get("media_type") == "adult"
+        }
+        for item in results:
+            item["subscribed"] = str(item.get("code") or "").upper() in existing_codes
+        return {"results": results, "query": query}
 
     def add_subscription(self, payload: object) -> dict:
         if not isinstance(payload, dict):

@@ -1003,6 +1003,32 @@ class OrganizerModuleTests(unittest.TestCase):
                 {},
             )
 
+    def test_metatube_search_returns_result_cards(self) -> None:
+        payload = {
+            "data": [
+                {
+                    "number": "ssis-123",
+                    "title": "测试标题",
+                    "actors": ["三上悠亚", "测试女优"],
+                    "maker": "S1 NO.1 STYLE",
+                    "release_date": "2025-01-02",
+                    "cover": "https://image.example/cover.jpg",
+                }
+            ]
+        }
+        with patch.object(organizer, "_request_json", return_value=payload) as request:
+            results = organizer.search_metatube(
+                "SSIS-123", {"metatube_server": "http://metatube.local:8080"}, ""
+            )
+        self.assertEqual(len(results), 1)
+        item = results[0]
+        self.assertEqual(item["code"], "SSIS-123")
+        self.assertEqual(item["title"], "测试标题")
+        self.assertEqual(item["actress"], "三上悠亚 测试女优")
+        self.assertEqual(item["studio"], "S1 NO.1 STYLE")
+        self.assertEqual(item["poster_url"], "https://image.example/cover.jpg")
+        self.assertIn("/v1/movies/search?", request.call_args.args[0].full_url)
+
     def test_metatube_censored_flag_drives_adult_category(self) -> None:
         parsed = organizer.parse_media_filename("IDPC-018CH.1080p.mp4")
         self.assertEqual(parsed["adult_censored"], "有码")
