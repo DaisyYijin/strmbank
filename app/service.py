@@ -307,6 +307,8 @@ class AppService:
         self.stop_event = threading.Event()
         self._scheduler_thread: threading.Thread | None = None
         self._notification_thread: threading.Thread | None = None
+        self._callback_seen: dict[str, float] = {}
+        self._callback_seen_lock = threading.Lock()
         self._emby_delete_queue: queue.Queue[dict] = queue.Queue()
         self._emby_delete_worker_lock = threading.Lock()
         self._emby_delete_thread: threading.Thread | None = None
@@ -1915,6 +1917,22 @@ class AppService:
         except Exception:  # noqa: BLE001
             logger.exception("企业微信互动回复发送失败")
 
+    def _claim_callback_message(self, key: str, ttl: float = 600.0) -> bool:
+        if not key:
+            return True
+        now = time.monotonic()
+        with self._callback_seen_lock:
+            expired = [item for item, seen_at in self._callback_seen.items() if now - seen_at > ttl]
+            for item in expired:
+                self._callback_seen.pop(item, None)
+            if key in self._callback_seen:
+                return False
+            self._callback_seen[key] = now
+            while len(self._callback_seen) > 2000:
+                oldest = next(iter(self._callback_seen))
+                self._callback_seen.pop(oldest, None)
+        return True
+
     def handle_wecom_callback(
         self, method: str, query: dict[str, str], body: bytes
     ) -> str:
@@ -1928,16 +1946,22 @@ class AppService:
         except notifications.NotificationError as exc:
             raise ServiceError(str(exc), 400, "wecom_callback_failed") from exc
         text = str(message.get("content") or "").strip()
-        if not text and message.get("msg_type") == "event" and message.get(
-            "event"
-        ) in {"subscribe", "enter_agent"}:
-            text = "帮助"
-        if text and message.get("from_user"):
+        if not text:
+            return ""
+        from_user = str(message.get("from_user") or "").strip()
+        if from_user:
+            message_key = str(message.get("msg_id") or "").strip()
+            if not message_key and message.get("create_time"):
+                message_key = f"{message.get('create_time')}:{text}"
+            if message_key and not self._claim_callback_message(
+                f"wecom:{from_user}:{message_key}"
+            ):
+                return ""
             reply = self.notification_command_reply(text)
             if reply:
                 threading.Thread(
                     target=self._send_wecom_reply,
-                    args=(config, str(message["from_user"]), reply),
+                    args=(config, from_user, reply),
                     name="strmbank-wecom-reply",
                     daemon=True,
                 ).start()
@@ -1970,6 +1994,13 @@ class AppService:
         admin = str(config.get("admin") or "").strip()
         if not admin or str(message.get("user_id") or "") != admin:
             return {"ok": True, "ignored": True}
+        message_id = str(message.get("message_id") or "").strip()
+        if message_id:
+            target_key = str(message.get("group_id") or "") if message.get("message_type") == "group" else "private"
+            if not self._claim_callback_message(
+                f"onebot:{message.get('message_type')}:{target_key}:{message.get('user_id')}:{message_id}"
+            ):
+                return {"ok": True, "ignored": True, "duplicate": True}
         reply = self.notification_command_reply(str(message.get("text") or ""))
         if reply:
             target_type = str(message.get("message_type") or "private")

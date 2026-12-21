@@ -326,6 +326,89 @@ class NotificationServiceTests(unittest.TestCase):
         self.addCleanup(self.service.close)
         self.addCleanup(self._tmp.cleanup)
 
+    def test_wecom_enter_agent_event_does_not_send_unsolicited_help(self) -> None:
+        with (
+            patch.object(
+                self.service,
+                "get_notifications",
+                return_value={"notifications": {"wecom": {"enabled": True}}},
+            ),
+            patch(
+                "app.service.notifications.wecom_parse_message",
+                return_value={
+                    "from_user": "user-1",
+                    "msg_type": "event",
+                    "content": "",
+                    "event": "enter_agent",
+                    "msg_id": "",
+                    "create_time": "1710000000",
+                },
+            ),
+            patch.object(self.service, "notification_command_reply") as reply,
+        ):
+            result = self.service.handle_wecom_callback("POST", {}, b"<xml/>")
+        self.assertEqual(result, "")
+        reply.assert_not_called()
+
+    def test_wecom_duplicate_msg_id_replies_only_once(self) -> None:
+        message = {
+            "from_user": "user-1",
+            "msg_type": "text",
+            "content": "帮助",
+            "event": "",
+            "msg_id": "msg-1",
+            "create_time": "1710000000",
+        }
+        with (
+            patch.object(
+                self.service,
+                "get_notifications",
+                return_value={"notifications": {"wecom": {"enabled": True}}},
+            ),
+            patch(
+                "app.service.notifications.wecom_parse_message",
+                return_value=message,
+            ),
+            patch.object(
+                self.service, "notification_command_reply", return_value="帮助内容"
+            ) as reply,
+            patch.object(self.service, "_send_wecom_reply"),
+            patch("app.service.threading.Thread") as thread,
+        ):
+            self.service.handle_wecom_callback("POST", {}, b"<xml/>")
+            self.service.handle_wecom_callback("POST", {}, b"<xml/>")
+        self.assertEqual(reply.call_count, 1)
+        self.assertEqual(thread.call_count, 1)
+
+    def test_onebot_duplicate_message_id_is_ignored(self) -> None:
+        message = {
+            "message_type": "private",
+            "message_id": "onebot-1",
+            "user_id": "10001",
+            "group_id": "",
+            "text": "帮助",
+        }
+        with (
+            patch.object(
+                self.service,
+                "get_notifications",
+                return_value={
+                    "notifications": {
+                        "qq": {"enabled": True, "event_token": "token", "admin": "10001"}
+                    }
+                },
+            ),
+            patch("app.service.notifications.parse_onebot_message", return_value=message),
+            patch.object(self.service, "notification_command_reply", return_value="帮助内容"),
+            patch.object(self.service, "_send_qq_reply"),
+            patch("app.service.threading.Thread") as thread,
+        ):
+            first = self.service.handle_onebot_event("token", {})
+            second = self.service.handle_onebot_event("token", {})
+        self.assertFalse(first.get("ignored", False))
+        self.assertTrue(second.get("ignored"))
+        self.assertEqual(thread.call_count, 1)
+
     def test_notification_settings_and_emby_webhook(self) -> None:
         saved = self.service.update_notifications(
             {

@@ -614,6 +614,8 @@ def wecom_parse_message(
         "msg_type": (root.findtext("MsgType") or "").lower(),
         "content": (root.findtext("Content") or "").strip(),
         "event": (root.findtext("Event") or "").strip(),
+        "msg_id": (root.findtext("MsgId") or "").strip(),
+        "create_time": (root.findtext("CreateTime") or "").strip(),
     }
 
 
@@ -638,6 +640,7 @@ def parse_onebot_message(payload: object) -> dict | None:
     group_id = payload.get("group_id")
     return {
         "message_type": message_type,
+        "message_id": str(payload.get("message_id") or ""),
         "user_id": str(user_id or ""),
         "group_id": str(group_id or ""),
         "text": text,
