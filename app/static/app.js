@@ -1991,14 +1991,13 @@
 
   function subscriptionFollowingViewHtml(data) {
     const items = Array.isArray(data.items) ? data.items : [];
-    const tvItems = items.filter((item) => item.media_type === "tv");
-    const tracking = items.filter((item) => item.progress?.status === "tracking").length;
-    const errors = items.filter((item) => item.progress?.status === "error").length;
+    const activeItems = items.filter((item) => !item.completed);
+    const completedItems = items.filter((item) => item.completed);
     const summary = [
-      ["我的订阅", items.length, "film"],
-      ["追更 / 监控中", tracking, "bell"],
-      ["剧集订阅", tvItems.length, "play"],
-      ["检查异常", errors, "alert"],
+      ["订阅中 · 剧集", activeItems.filter((item) => item.media_type === "tv").length, "play"],
+      ["订阅中 · 电影", activeItems.filter((item) => item.media_type === "movie").length, "film"],
+      ["已完成 · 剧集", completedItems.filter((item) => item.media_type === "tv").length, "check"],
+      ["已完成 · 电影", completedItems.filter((item) => item.media_type === "movie").length, "check"],
     ];
     const cardHtml = (item) => {
       const progress = item.progress || {};
@@ -2019,19 +2018,20 @@
         <div class="subscription-card-main">
           <div class="following-card-top">
             <span class="eyebrow">${isTv ? "剧集" : "电影"}${item.year ? ` · ${esc(item.year)}` : ""}</span>
-            <span class="following-status-pill tone-${esc(progress.tone || "muted")}">${esc(progress.status_label || "等待检查")}</span>
+            <span class="following-status-pill tone-${item.completed ? "green" : esc(progress.tone || "muted")}">${item.completed ? "已完成" : "订阅中"}</span>
           </div>
           <h3>${esc(item.title || "")}</h3>
           ${item.original_title && item.original_title !== item.title ? `<p class="subscription-original">${esc(item.original_title)}</p>` : ""}
           <div class="following-meta">
             <span class="following-subscribed-badge">${icon("check", 12)}已订阅</span>
             <span>${item.last_check_at ? `上次检查 ${esc(formatDateTime(item.last_check_at, true))}` : "尚未检查过"}</span>
+            <button class="btn btn-ghost btn-sm following-complete-toggle" type="button" data-action="toggle-subscription-complete" data-id="${esc(item.id)}" data-completed="${item.completed ? "false" : "true"}">${item.completed ? "恢复订阅中" : "标记已完成"}</button>
           </div>
           ${item.last_check_message ? `<p class="following-message">${esc(item.last_check_message)}</p>` : ""}
           ${progressHtml}
           <div class="subscription-card-actions">
             <span class="badge badge-muted">TMDB ${esc(item.tmdb_id)}</span>
-            <button class="btn btn-primary btn-sm" type="button" data-action="check-subscription-now" data-id="${esc(item.id)}">${icon("refresh", 14)}检查更新</button>
+            ${item.completed ? "" : `<button class="btn btn-primary btn-sm" type="button" data-action="check-subscription-now" data-id="${esc(item.id)}">${icon("refresh", 14)}检查更新</button>`}
             <button class="btn btn-secondary btn-sm" type="button" data-action="view-subscription-detail" ${subscriptionDetailAttrs(item, item.id)}>${icon("search", 14)}查看详情</button>
             <button class="btn btn-ghost btn-danger-ghost btn-sm" type="button" data-action="remove-subscription" data-id="${esc(item.id)}">${icon("trash", 14)}取消订阅</button>
           </div>
@@ -2081,6 +2081,23 @@
       render();
     } catch (error) {
       if (error.status !== 401) showToast(error.message || "订阅检查失败", "error");
+      if (button && document.body.contains(button)) setButtonBusy(button, false);
+    }
+  }
+
+  async function toggleSubscriptionCompleted(button, id, completed) {
+    if (!id) return;
+    if (button) setButtonBusy(button, true, completed ? "标记中…" : "恢复中…");
+    try {
+      const data = await api("/api/subscriptions/complete", {
+        method: "POST",
+        body: { id, completed: Boolean(completed) },
+      });
+      state.subscriptions = data;
+      showToast(completed ? "订阅已标记为已完成" : "订阅已恢复为订阅中", "success");
+      render();
+    } catch (error) {
+      if (error.status !== 401) showToast(error.message || "更新订阅状态失败", "error");
       if (button && document.body.contains(button)) setButtonBusy(button, false);
     }
   }
@@ -7729,6 +7746,13 @@ KR 韩国/南朝鲜 · PT 葡萄牙 · MN 蒙古国/蒙古</code></pre></details
         break;
       case "check-subscription-now":
         await checkSubscriptionNow(actionEl, actionEl.dataset.id || "");
+        break;
+      case "toggle-subscription-complete":
+        await toggleSubscriptionCompleted(
+          actionEl,
+          actionEl.dataset.id || "",
+          actionEl.dataset.completed === "true"
+        );
         break;
       case "select-subscription-automation": {
         const nextSection = ["check", "filters", "notify", "transfer", "limits"].includes(

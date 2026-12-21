@@ -1876,6 +1876,16 @@ class OrganizerServiceTests(unittest.TestCase):
         again = self.service.add_subscription(payload)
         self.assertTrue(again["already_subscribed"])
         self.assertEqual(again["total"], 1)
+        completed = self.service.set_subscription_completed(
+            {"id": "movie-1713529", "completed": True}
+        )
+        self.assertTrue(completed["items"][0]["completed"])
+        self.assertTrue(completed["items"][0]["completed_at"])
+        resumed = self.service.set_subscription_completed(
+            {"id": "movie-1713529", "completed": False}
+        )
+        self.assertFalse(resumed["items"][0]["completed"])
+        self.assertEqual(resumed["items"][0]["completed_at"], "")
         removed = self.service.remove_subscription({"id": "movie-1713529"})
         self.assertEqual(removed["total"], 0)
 

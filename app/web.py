@@ -681,6 +681,8 @@ class WebHandler(BaseHTTPRequestHandler):
             return allow({"POST": WebHandler._api_subscriptions_health_update})
         if path == "/api/subscriptions/add":
             return allow({"POST": WebHandler._api_subscriptions_add})
+        if path == "/api/subscriptions/complete":
+            return allow({"POST": WebHandler._api_subscriptions_complete})
         if path == "/api/subscriptions/remove":
             return allow({"POST": WebHandler._api_subscriptions_remove})
         if path == "/api/aliyun/config":
@@ -1190,6 +1192,11 @@ class WebHandler(BaseHTTPRequestHandler):
         self, service, session, token, method, path, query
     ) -> None:
         self._send_json(200, service.remove_subscription(self._read_json()))
+
+    def _api_subscriptions_complete(
+        self, service, session, token, method, path, query
+    ) -> None:
+        self._send_json(200, service.set_subscription_completed(self._read_json()))
 
     def _api_aliyun_config_get(
         self, service, session, token, method, path, query

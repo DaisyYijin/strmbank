@@ -3660,7 +3660,11 @@ class AppService:
             return
         try:
             now = datetime.now(timezone.utc)
-            subscriptions = self.get_subscriptions().get("items") or []
+            subscriptions = [
+                item
+                for item in (self.get_subscriptions().get("items") or [])
+                if not item.get("completed")
+            ]
             states = self._load_subscription_states()
             subscriptions.sort(
                 key=lambda item: (
@@ -5761,6 +5765,8 @@ class AppService:
                         "overview": str(item.get("overview") or "").strip(),
                         "poster_url": str(item.get("poster_url") or "").strip(),
                         "subscribed_at": str(item.get("subscribed_at") or "").strip(),
+                        "completed": bool(item.get("completed")),
+                        "completed_at": str(item.get("completed_at") or "").strip(),
                         "last_check_at": str(state.get("last_check_at") or ""),
                         "last_check_result": str(state.get("last_result") or ""),
                         "last_check_message": str(state.get("last_message") or ""),
@@ -5875,6 +5881,41 @@ class AppService:
         result["already_subscribed"] = already
         result["subscription_id"] = subscription_id
         return result
+
+    def set_subscription_completed(self, payload: object) -> dict:
+        if not isinstance(payload, dict):
+            raise ServiceError("订阅状态参数格式有误", 400, "invalid_subscription_state")
+        subscription_id = str(payload.get("id") or "").strip()
+        if not subscription_id:
+            raise ServiceError("缺少订阅编号", 400, "invalid_subscription_id")
+        completed = bool(payload.get("completed"))
+        with self.db() as conn:
+            meta = _meta(conn)
+            try:
+                items = json.loads(meta.get("media_subscriptions", "[]"))
+            except (TypeError, json.JSONDecodeError):
+                items = []
+            if not isinstance(items, list):
+                items = []
+            found = False
+            for item in items:
+                if not isinstance(item, dict) or str(item.get("id") or "") != subscription_id:
+                    continue
+                found = True
+                item["completed"] = completed
+                if completed:
+                    item["completed_at"] = datetime.now(timezone.utc).isoformat()
+                else:
+                    item.pop("completed_at", None)
+                break
+            if not found:
+                raise ServiceError("订阅不存在或已经取消", 404, "subscription_not_found")
+            _set_meta(
+                conn,
+                "media_subscriptions",
+                json.dumps(items, ensure_ascii=False),
+            )
+        return self.get_subscriptions()
 
     def remove_subscription(self, payload: object) -> dict:
         if not isinstance(payload, dict):
