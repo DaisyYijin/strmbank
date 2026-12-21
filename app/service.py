@@ -4527,6 +4527,7 @@ class AppService:
     def _store_guanying_browser_captcha(
         self, result: dict, base: str, username: str, password: str
     ) -> dict:
+        captcha = dict(result.get("captcha") or {})
         captcha_id = secrets.token_urlsafe(18)
         now = time.time()
         with self._subscription_captcha_lock:
@@ -4543,7 +4544,6 @@ class AppService:
                 "image_width": int(captcha.get("width") or 350),
                 "image_height": int(captcha.get("height") or 200),
             }
-        captcha = dict(result.get("captcha") or {})
         captcha["id"] = captcha_id
         return {
             "ok": False,
@@ -4692,6 +4692,8 @@ class AppService:
                 "username": username,
                 "password": password,
                 "created_at": now,
+                "image_width": int(captcha.get("width") or 350),
+                "image_height": int(captcha.get("height") or 200),
             }
         captcha = dict(captcha)
         captcha["id"] = captcha_id

@@ -1066,7 +1066,7 @@ class TransferServiceTests(unittest.TestCase):
         )
         with patch(
             "app.service._guanying_captcha_fetch",
-            return_value=(True, {"image": "data:image/jpeg;base64,abc", "text": "验证码", "width": 350, "height": 200}),
+            return_value=(True, {"image": "data:image/jpeg;base64,abc", "text": "验证码", "width": 420, "height": 240}),
         ):
             started = self.service.start_guanying_captcha({"fields": {}})
         self.assertTrue(started["need_captcha"])
@@ -1083,7 +1083,7 @@ class TransferServiceTests(unittest.TestCase):
         self.assertTrue(verified["ok"])
         self.assertEqual(verified["message"], "观影账号登录通过")
         passed_info = check.call_args.args[2]
-        self.assertEqual(passed_info, "20,30-40,50-60,70;350;200")
+        self.assertEqual(passed_info, "24,36-48,60-72,84;420;240")
 
     def test_discover_subscriptions_builds_tmdb_filters(self) -> None:
         class FakeSettings(dict):
