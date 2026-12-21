@@ -2335,7 +2335,12 @@ def _metatube_lookup(metadata: dict, settings: dict, proxy: str) -> dict:
     for cover_key in ("cover_url", "big_cover_url", "poster_url", "thumb_url", "big_thumb_url", "cover", "thumb", "image"):
         cover_value = detail.get(cover_key) or chosen.get(cover_key)
         if isinstance(cover_value, str) and cover_value.strip():
-            result["poster_url"] = cover_value.strip()
+            cover_text = cover_value.strip()
+            if cover_text.startswith("//"):
+                cover_text = "https:" + cover_text
+            elif cover_text.startswith("/"):
+                cover_text = server + cover_text
+            result["poster_url"] = cover_text
             break
     if provider:
         result["meta_provider"] = provider
@@ -2425,7 +2430,9 @@ def search_metatube(query: str, settings: dict, proxy: str = "") -> list[dict]:
             value = item.get(cover_key)
             if isinstance(value, str) and value.strip():
                 cover = value.strip()
-                if cover.startswith("/"):
+                if cover.startswith("//"):
+                    cover = "https:" + cover
+                elif cover.startswith("/"):
                     cover = server + cover
                 break
         release_date = str(item.get("release_date") or "").strip()
@@ -2453,6 +2460,9 @@ def search_metatube(query: str, settings: dict, proxy: str = "") -> list[dict]:
                 "provider": str(item.get("provider") or "").strip(),
                 "genres": genres,
                 "adult_censored": adult_censored,
+                "actresses": performers,
+                "score": item.get("score") or 0,
+                "director": str(item.get("director") or "").strip(),
             }
         )
     return results

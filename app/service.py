@@ -6061,7 +6061,57 @@ class AppService:
         }
         for item in results:
             item["subscribed"] = str(item.get("code") or "").upper() in existing_codes
+            if item.get("poster_url") and not str(item["poster_url"]).startswith("data:"):
+                item["poster_proxy_url"] = (
+                    "/api/subscriptions/adult/image?url="
+                    + urllib.parse.quote(str(item["poster_url"]), safe="")
+                )
         return {"results": results, "query": query}
+
+    def fetch_adult_image(self, url: object) -> tuple[bytes, str]:
+        text = str(url or "").strip()
+        parsed = urllib.parse.urlsplit(text)
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+            raise ServiceError("图片地址格式有误", 400, "invalid_image_url")
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36",
+            "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+            "Referer": f"{parsed.scheme}://{parsed.netloc}/",
+        }
+        settings = self.get_settings()
+        metatube_server = urllib.parse.urlsplit(
+            str(settings.get("metatube_server") or "").strip()
+        )
+        metatube_token = str(settings.get("metatube_token") or "").strip()
+        if metatube_token and metatube_server.netloc and parsed.netloc == metatube_server.netloc:
+            headers["Authorization"] = f"Bearer {metatube_token}"
+        proxy = str(settings.get("project_proxy") or "").strip()
+        attempts = [None]
+        if proxy:
+            attempts.append(proxy)
+        last_error = ""
+        for proxy_value in attempts:
+            opener = None
+            if proxy_value:
+                normalized = proxy_value if "://" in proxy_value else "http://" + proxy_value
+                opener = urllib.request.build_opener(
+                    urllib.request.ProxyHandler({"http": normalized, "https": normalized})
+                )
+            try:
+                request = urllib.request.Request(text, headers=headers)
+                open_fn = opener.open if opener is not None else urllib.request.urlopen
+                with open_fn(request, timeout=15) as response:
+                    content_type = str(response.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+                    body = response.read(8 * 1024 * 1024 + 1)
+                if len(body) > 8 * 1024 * 1024:
+                    raise ServiceError("图片文件过大", 413, "image_too_large")
+                if not content_type.startswith("image/"):
+                    content_type = "image/jpeg"
+                return body, content_type
+            except Exception as exc:  # noqa: BLE001
+                last_error = str(exc)
+                continue
+        raise ServiceError(f"读取封面失败：{last_error or '网络请求失败'}", 502, "adult_image_failed")
 
     def add_subscription(self, payload: object) -> dict:
         if not isinstance(payload, dict):

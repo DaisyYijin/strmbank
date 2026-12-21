@@ -6855,3 +6855,11 @@ html[data-theme="dark"] .following-episode-chip.done { color: #86efac; }
 .adult-sources-form .field { margin-top: 2px; }
 .adult-source-settings[open] { padding-bottom: 12px; }
 @media (max-width: 540px) { .adult-search-form { flex-wrap: wrap; border-radius: 18px; } .adult-search-form input { min-width: 0; } .adult-search-form .btn { margin-left: auto; } }
+/* Adult result cards: equal-height layout with bottom-aligned subscribe actions */
+.adult-subscription-grid { align-items: stretch; }
+.adult-result-card { align-items: stretch; }
+.adult-result-card .subscription-card-main { display: flex; flex-direction: column; min-height: 150px; }
+.adult-result-card .subscription-card-actions { margin-top: auto; padding-top: 10px; justify-content: flex-start; align-items: center; }
+.adult-result-card .subscription-card-actions .btn { min-width: 92px; }
+.adult-result-card .subscription-poster { flex: 0 0 92px; width: 92px; height: 138px; object-fit: cover; background: var(--panel-3); }
+.adult-result-card .subscription-overview { -webkit-line-clamp: 2; }

@@ -685,6 +685,8 @@ class WebHandler(BaseHTTPRequestHandler):
             return allow({"POST": WebHandler._api_subscriptions_adult_add})
         if path == "/api/subscriptions/adult/search":
             return allow({"POST": WebHandler._api_subscriptions_adult_search})
+        if path == "/api/subscriptions/adult/image":
+            return allow({"GET": WebHandler._api_subscriptions_adult_image})
         if path == "/api/subscriptions/adult/sources":
             return allow(
                 {
@@ -1213,6 +1215,19 @@ class WebHandler(BaseHTTPRequestHandler):
         self, service, session, token, method, path, query
     ) -> None:
         self._send_json(200, service.search_adult_subscriptions(self._read_json()))
+
+    def _api_subscriptions_adult_image(
+        self, service, session, token, method, path, query
+    ) -> None:
+        params = urllib.parse.parse_qs(query)
+        url = (params.get("url") or [""])[0]
+        body, content_type = service.fetch_adult_image(url)
+        self._send_bytes(
+            200,
+            body,
+            content_type,
+            headers={"Cache-Control": "private, max-age=3600"},
+        )
 
     def _api_subscriptions_adult_sources_get(
         self, service, session, token, method, path, query

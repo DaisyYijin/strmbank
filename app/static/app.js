@@ -141,6 +141,9 @@
     adultFilterYear: "",
     adultFilterGenre: "",
     adultFilterStudio: "",
+    adultFilterActress: "",
+    adultFilterSeries: "",
+    adultFilterCensored: "",
     adultSort: "newest",
     subscriptionDiscoverRequestId: 0,
     subscriptionSort: "popularity",
@@ -1007,9 +1010,19 @@
 
   // ------------------------------------------------------------------ subscriptions
 
+  function subscriptionPosterSrc(item) {
+    if (item?.poster_proxy_url) return item.poster_proxy_url;
+    const raw = String(item?.poster_url || "").trim();
+    if (raw && item?.media_type === "adult" && !raw.startsWith("data:")) {
+      return `/api/subscriptions/adult/image?url=${encodeURIComponent(raw)}`;
+    }
+    return raw;
+  }
+
   function subscriptionPosterHtml(item, className = "subscription-poster") {
-    return item.poster_url
-      ? `<img class="${className}" src="${esc(item.poster_url)}" alt="${esc(item.title || "")}" loading="lazy">`
+    const posterSrc = subscriptionPosterSrc(item);
+    return posterSrc
+      ? `<img class="${className}" src="${esc(posterSrc)}" alt="${esc(item.title || "")}" loading="lazy" referrerpolicy="no-referrer">`
       : `<div class="${className} subscription-poster-empty">${icon("film", 26)}</div>`;
   }
 
@@ -1208,7 +1221,7 @@
       ${modalHeader("SUBSCRIPTION DETAIL", subscription.title || "订阅详情", modal.loadingSources ? "各来源正在后台查询，结果会逐个显示" : "选择资源来源，查看分类资源并转存到 115")}
       <div class="modal-body">
         <section class="subscription-detail-media">
-          ${subscription.poster_url ? `<img class="subscription-detail-poster" src="${esc(subscription.poster_url)}" alt="${esc(subscription.title || "")}">` : ""}
+  ${subscriptionPosterSrc(subscription) ? `<img class="subscription-detail-poster" src="${esc(subscriptionPosterSrc(subscription))}" alt="${esc(subscription.title || "")}" referrerpolicy="no-referrer">` : ""}
           <div class="subscription-detail-media-info">
             <div class="subscription-detail-media-meta">
           <span class="badge badge-accent">${subscription.media_type === "tv" ? "剧集" : subscription.media_type === "adult" ? "小姐姐" : "电影"}</span>
@@ -2009,25 +2022,43 @@
       .filter(Boolean)
       .slice(0, 18);
     const studioValues = Array.from(new Set(allResults.map((item) => item.studio || "").filter(Boolean))).slice(0, 12);
+    const actressValues = Array.from(new Set(allResults.flatMap((item) =>
+      Array.isArray(item.actresses) && item.actresses.length
+        ? item.actresses
+        : (item.actress ? [item.actress] : [])
+    ).filter(Boolean))).slice(0, 16);
+    const seriesValues = Array.from(new Set(allResults.map((item) => item.series || "").filter(Boolean))).slice(0, 12);
     const selectedYear = state.adultFilterYear || "";
     const selectedGenre = state.adultFilterGenre || "";
     const selectedStudio = state.adultFilterStudio || "";
+    const selectedActress = state.adultFilterActress || "";
+    const selectedSeries = state.adultFilterSeries || "";
+    const selectedCensored = state.adultFilterCensored || "";
     const results = allResults.filter((item) => {
       const year = yearValue(item);
       if (selectedYear === "recent" && !(Number(year) >= new Date().getFullYear() - 2)) return false;
       if (selectedYear && selectedYear !== "recent" && year !== selectedYear) return false;
       if (selectedGenre && !(Array.isArray(item.genres) && item.genres.includes(selectedGenre))) return false;
       if (selectedStudio && item.studio !== selectedStudio) return false;
+      if (selectedActress) {
+        const actresses = Array.isArray(item.actresses) && item.actresses.length
+          ? item.actresses
+          : String(item.actress || "").split(/\s+/).filter(Boolean);
+        if (!actresses.includes(selectedActress)) return false;
+      }
+      if (selectedSeries && item.series !== selectedSeries) return false;
+      if (selectedCensored && item.adult_censored !== selectedCensored) return false;
       return true;
     }).sort((left, right) => {
       if (state.adultSort === "title") return String(left.title || "").localeCompare(String(right.title || ""), "zh-CN");
+      if (state.adultSort === "score") return Number(right.score || 0) - Number(left.score || 0);
       return String(right.release_date || "").localeCompare(String(left.release_date || ""));
     });
     const adultSources = data.adult_sources || {};
     const resultCardHtml = (item) => {
       const code = item.code || "";
       const details = [item.actress, item.studio, item.release_date].filter(Boolean).join(" · ");
-      const cover = String(item.poster_url || "").trim();
+      const cover = subscriptionPosterSrc({ ...item, media_type: "adult" });
       return `<article class="subscription-card following-card adult-result-card">
         ${cover ? `<img class="subscription-poster" src="${esc(cover)}" alt="" referrerpolicy="no-referrer" loading="lazy">` : `<div class="subscription-poster subscription-poster-empty">${icon("film", 28)}</div>`}
         <div class="subscription-card-main">
@@ -2087,7 +2118,7 @@
         ${allResults.length ? `<div class="adult-filter-panel">
           <div class="adult-filter-head">
             <span>筛选结果</span>
-            <label class="subscription-sort-inline"><span>排序</span><select id="adult-sort"><option value="newest" ${state.adultSort === "newest" ? "selected" : ""}>最新发行</option><option value="title" ${state.adultSort === "title" ? "selected" : ""}>标题排序</option></select></label>
+            <label class="subscription-sort-inline"><span>排序</span><select id="adult-sort"><option value="newest" ${state.adultSort === "newest" ? "selected" : ""}>最新发行</option><option value="score" ${state.adultSort === "score" ? "selected" : ""}>评分优先</option><option value="title" ${state.adultSort === "title" ? "selected" : ""}>标题排序</option></select></label>
           </div>
           <div class="subscription-chip-row"><span class="subscription-chip-label">年代：</span><div class="subscription-chip-list">
             <button type="button" class="subscription-chip ${!selectedYear ? "active" : ""}" data-action="adult-filter" data-filter="year" data-value="">全部</button>
@@ -2102,6 +2133,17 @@
             <button type="button" class="subscription-chip ${!selectedStudio ? "active" : ""}" data-action="adult-filter" data-filter="studio" data-value="">全部</button>
             ${studioValues.map((value) => `<button type="button" class="subscription-chip ${selectedStudio === value ? "active" : ""}" data-action="adult-filter" data-filter="studio" data-value="${esc(value)}">${esc(value)}</button>`).join("")}
           </div></div>` : ""}
+          ${actressValues.length ? `<div class="subscription-chip-row"><span class="subscription-chip-label">女优：</span><div class="subscription-chip-list">
+            <button type="button" class="subscription-chip ${!selectedActress ? "active" : ""}" data-action="adult-filter" data-filter="actress" data-value="">全部</button>
+            ${actressValues.map((value) => `<button type="button" class="subscription-chip ${selectedActress === value ? "active" : ""}" data-action="adult-filter" data-filter="actress" data-value="${esc(value)}">${esc(value)}</button>`).join("")}
+          </div></div>` : ""}
+          ${seriesValues.length ? `<div class="subscription-chip-row"><span class="subscription-chip-label">系列：</span><div class="subscription-chip-list">
+            <button type="button" class="subscription-chip ${!selectedSeries ? "active" : ""}" data-action="adult-filter" data-filter="series" data-value="">全部</button>
+            ${seriesValues.map((value) => `<button type="button" class="subscription-chip ${selectedSeries === value ? "active" : ""}" data-action="adult-filter" data-filter="series" data-value="${esc(value)}">${esc(value)}</button>`).join("")}
+          </div></div>` : ""}
+          <div class="subscription-chip-row"><span class="subscription-chip-label">分类：</span><div class="subscription-chip-list">
+            ${[["", "全部"], ["有码", "有码"], ["无码", "无码"]].map(([value, label]) => `<button type="button" class="subscription-chip ${selectedCensored === value ? "active" : ""}" data-action="adult-filter" data-filter="censored" data-value="${value}">${label}</button>`).join("")}
+          </div></div>
         </div>` : ""}
         ${state.adultLoading
           ? `<div class="empty-state compact"><span class="spinner"></span><h3>正在搜索小姐姐影片…</h3></div>`
@@ -2153,6 +2195,9 @@
     state.adultFilterYear = "";
     state.adultFilterGenre = "";
     state.adultFilterStudio = "";
+    state.adultFilterActress = "";
+    state.adultFilterSeries = "";
+    state.adultFilterCensored = "";
     state.adultLoading = true;
     state.adultSearched = false;
     render();
@@ -2182,6 +2227,9 @@
     state.adultFilterYear = "";
     state.adultFilterGenre = "";
     state.adultFilterStudio = "";
+    state.adultFilterActress = "";
+    state.adultFilterSeries = "";
+    state.adultFilterCensored = "";
     render();
   }
 
@@ -8096,6 +8144,9 @@ KR 韩国/南朝鲜 · PT 葡萄牙 · MN 蒙古国/蒙古</code></pre></details
         if (key === "year") state.adultFilterYear = value;
         else if (key === "genre") state.adultFilterGenre = value;
         else if (key === "studio") state.adultFilterStudio = value;
+        else if (key === "actress") state.adultFilterActress = value;
+        else if (key === "series") state.adultFilterSeries = value;
+        else if (key === "censored") state.adultFilterCensored = value;
         render();
         break;
       }
@@ -8665,7 +8716,7 @@ KR 韩国/南朝鲜 · PT 葡萄牙 · MN 蒙古国/蒙古</code></pre></details
       return;
     }
     if (target instanceof HTMLSelectElement && target.id === "adult-sort") {
-      state.adultSort = target.value === "title" ? "title" : "newest";
+      state.adultSort = ["title", "score", "newest"].includes(target.value) ? target.value : "newest";
       render();
       return;
     }
