@@ -3361,31 +3361,6 @@ const yamlAnalysisTimers = {};
     applyCronExpression(value === 60 ? "0 * * * *" : `*/${value} * * * *`);
   }
 
-  function scraperItemHtml(item) {
-    const status = item.status || "";
-    const label =
-      status === "scraped"
-        ? "已刮削"
-        : status === "skipped"
-          ? "跳过"
-          : status === "failed"
-            ? "失败"
-            : status || "处理";
-    const type = item.media_type === "tv" ? "剧集" : item.media_type === "movie" ? "电影" : "";
-    const bits = [];
-    if (item.year) bits.push(item.year);
-    if (type) bits.push(type);
-    if (item.tmdb_id) bits.push(`TMDB ${item.tmdb_id}`);
-    if (item.message) bits.push(item.message);
-    return `<div class="mini-item">
-      <span class="mini-icon">${icon("film", 18)}</span>
-      <div class="mini-main">
-        <div class="mini-title"><strong>${esc(item.title || item.file || "刮削项目")}</strong><span class="badge badge-muted">${esc(label)}</span></div>
-        <div class="mini-sub">${bits.map(esc).join(" · ")}</div>
-      </div>
-    </div>`;
-  }
-
   function embyLibrariesHtml() {
     const data = state.embyLibraries;
     if (!data) return "";
@@ -3475,9 +3450,7 @@ const yamlAnalysisTimers = {};
     if (!data) return loadingPanelHtml("正在读取刮削状态…");
     const running = Boolean(data.running);
     const progress = data.progress || {};
-    const last = data.last_run || {};
     const options = data.options || {};
-    const items = Array.isArray(last.items) ? last.items.slice(-100).reverse() : [];
     const checked = (key, fallback) =>
       options[key] === undefined ? fallback : Boolean(options[key]);
     const disabled = running ? "disabled" : "";
@@ -3491,14 +3464,6 @@ const yamlAnalysisTimers = {};
             <div class="mini-item"><span class="mini-icon">${icon("check", 18)}</span><div class="mini-main"><div class="mini-title"><strong>处理结果</strong></div><div class="mini-sub">完成 ${esc(progress.scraped || 0)}，跳过 ${esc(progress.skipped || 0)}，失败 ${esc(progress.failed || 0)}</div></div></div>
             ${progress.current ? `<div class="mini-item"><span class="mini-icon">${icon("film", 18)}</span><div class="mini-main"><div class="mini-title"><strong>当前文件</strong></div><div class="mini-sub">${esc(progress.current)}</div></div></div>` : ""}
           </div>
-        </section>`
-      : "";
-    const lastHtml = last.finished_at
-      ? `<section class="panel settings-card settings-card-wide">
-          <div class="card-title-row">
-            <div class="card-title"><span class="card-title-icon">${icon("film", 19)}</span><div><h2>最近一次刮削结果</h2><p>${esc(last.media_dir || "")} · 完成 ${esc(last.scraped || 0)}，跳过 ${esc(last.skipped || 0)}，失败 ${esc(last.failed || 0)}</p></div></div>
-          </div>
-          <div class="mini-list">${items.length ? items.map(scraperItemHtml).join("") : `<p class="mini-sub">本次没有可显示的媒体项目。</p>`}</div>
         </section>`
       : "";
     const mediaDir = data.media_dir || data.default_dir || "/media/Sync";
@@ -3564,8 +3529,7 @@ const yamlAnalysisTimers = {};
           </div>
         </section>
       </div>
-      ${progressHtml}
-      ${lastHtml}`;
+      ${progressHtml}`;
     return `<div class="settings-page">${projectContent}</div>`;
   }
 
