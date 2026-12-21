@@ -4689,15 +4689,16 @@ const yamlAnalysisTimers = {};
       body = `<div class="rule-doc">
 <section><h3>基本写法</h3><ul>
 <li>顶层只支持 <code>movie</code>（电影）、<code>tv</code>（剧集）、<code>adult</code>（小姐姐）。下一层键名是二级分类名。</li>
-<li>分类路径可写 <code>/电影/动画电影</code>、<code>电影/动画电影</code> 或 <code>动画电影</code>，系统统一归一为 <code>电影/动画电影</code>。</li>
+<li>默认分类参考 MoviePilot：电影为「动画电影、华语电影、外语电影」；剧集为国漫、日番、纪录片、儿童、综艺、国产剧、欧美剧、日韩剧、未分类。</li>
+<li>分类路径可写 <code>/电影/动画电影</code>、<code>电影/动画电影</code> 或 <code>动画电影</code>，系统统一归一为 <code>电影/动画电影</code>；推荐直接写二级分类名。</li>
 <li><code>movie</code> 自动放到 <code>电影/分类名</code>，<code>tv</code> 自动放到 <code>电视剧/分类名</code>，<code>adult</code> 自动放到 <code>小姐姐/分类名</code>。</li>
 <li>同一媒体类型内从上到下匹配，命中第一条停止；无条件分类是兜底，放在该类型最后。</li>
 </ul><pre><code>movie:
-  /电影/动画电影:
+  动画电影:
     genre_ids: '16'
-  /电影/华语电影:
+  华语电影:
     original_language: 'zh,cn,bo,za'
-  /电影/外语电影:
+  外语电影:
 
 adult:
   /小姐姐/无码:

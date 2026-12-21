@@ -354,6 +354,24 @@ class OrganizerModuleTests(unittest.TestCase):
 
     def test_moviepilot_category_yaml(self) -> None:
         rules = organizer.parse_category_yaml(organizer.DEFAULT_CATEGORY_YAML)
+        self.assertEqual(
+            [rule["category"] for rule in rules if rule["media_type"] == "movie"],
+            ["电影/动画电影", "电影/华语电影", "电影/外语电影"],
+        )
+        self.assertEqual(
+            [rule["category"] for rule in rules if rule["media_type"] == "tv"],
+            [
+                "电视剧/国漫",
+                "电视剧/日番",
+                "电视剧/纪录片",
+                "电视剧/儿童",
+                "电视剧/综艺",
+                "电视剧/国产剧",
+                "电视剧/欧美剧",
+                "电视剧/日韩剧",
+                "电视剧/未分类",
+            ],
+        )
         prefixed_rules = organizer.parse_category_yaml(
             "movie:\n"
             "  /电影/动画电影:\n"
@@ -430,6 +448,21 @@ class OrganizerModuleTests(unittest.TestCase):
             ),
             "电影/其他",
         )
+
+    def test_legacy_default_category_yaml_migrates_to_moviepilot_defaults(self) -> None:
+        loaded = organizer.load_organizer_config(
+            {"category": {"yaml": organizer.LEGACY_DEFAULT_CATEGORY_YAML}}
+        )
+        rules = organizer.parse_category_yaml(loaded["category"]["yaml"])
+        self.assertEqual(
+            [rule["category"] for rule in rules if rule["media_type"] == "movie"],
+            ["电影/动画电影", "电影/华语电影", "电影/外语电影"],
+        )
+        custom = organizer.load_organizer_config(
+            {"category": {"yaml": "movie:\n  /电影/纪录片:\n    genre_ids: '99'\n"}}
+        )
+        custom_rules = organizer.parse_category_yaml(custom["category"]["yaml"])
+        self.assertIn("电影/纪录片", [rule["category"] for rule in custom_rules])
 
     def test_wash_yaml_strategies(self) -> None:
         yaml_text = """动画电影1080:

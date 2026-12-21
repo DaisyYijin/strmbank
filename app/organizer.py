@@ -49,11 +49,10 @@ adult:
 DEFAULT_CATEGORY_YAML = """# 二级分类默认规则：按媒体类型内从上到下匹配第一条
 # 同一分类多个条件需要同时满足；同一条件多个值用英文逗号分隔并命中任意一个；值前加 ! 表示排除
 # movie 自动放到 电影/分类名；tv 自动放到 电视剧/分类名；adult 自动放到 小姐姐/分类名
+# 默认分类结构参考 MoviePilot 二级分类策略
 movie:
   /电影/动画电影:
     genre_ids: '16'
-  /电影/纪录片:
-    genre_ids: '99'
   /电影/华语电影:
     original_language: 'zh,cn,bo,za'
   /电影/外语电影:
@@ -80,6 +79,12 @@ tv:
   /电视剧/未分类:
 
 """ + DEFAULT_ADULT_CATEGORY_YAML
+
+LEGACY_DEFAULT_CATEGORY_YAML = DEFAULT_CATEGORY_YAML.replace(
+    "  /电影/华语电影:\n",
+    "  /电影/纪录片:\n    genre_ids: '99'\n  /电影/华语电影:\n",
+    1,
+)
 
 DEFAULT_ADULT_WASH_YAML = """# 小姐姐方案：按番号识别同一部作品，再比较清晰度、片源、特效和体积
 小姐姐高清优先:
@@ -400,6 +405,11 @@ def load_organizer_config(raw: str | dict | None) -> dict:
         config["wash"]["yaml"] = _legacy_wash_to_yaml(raw_wash)
     category_yaml = str(config["category"].get("yaml") or "")
     if category_yaml.strip():
+        if (
+            _explicit_default_category_paths(category_yaml).strip()
+            == _explicit_default_category_paths(LEGACY_DEFAULT_CATEGORY_YAML).strip()
+        ):
+            category_yaml = DEFAULT_CATEGORY_YAML
         category_yaml = _migrate_legacy_adult_censored_rules(category_yaml)
         category_yaml = _explicit_default_category_paths(category_yaml)
         config["category"]["yaml"] = category_yaml
