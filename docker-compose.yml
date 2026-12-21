@@ -12,5 +12,5 @@ services:
     volumes:
       - ./config:/config
       - ./media:/media
-      - ./database:/data
+      - ./data:/data
       - ./logs:/logs
