@@ -4472,10 +4472,11 @@ const yamlAnalysisTimers = {};
     const kind = button.dataset.kind === "wash" ? "wash" : "category";
     const target = document.getElementById(`organizer-${kind}-yaml`);
     const defaults = state.organizer?.defaults || {};
-    if (!target) return;
-    target.value = kind === "wash" ? defaults.wash_yaml || "" : defaults.category_yaml || "";
-    target.focus();
-    target.dispatchEvent(new Event("input", { bubbles: true }));
+  if (!target) return;
+  target.value = kind === "wash" ? defaults.wash_yaml || "" : defaults.category_yaml || "";
+  target.focus();
+  target.dispatchEvent(new Event("input", { bubbles: true }));
+  showToast(kind === "wash" ? "已恢复默认洗版策略，请点击保存" : "已恢复默认二级分类，请点击保存", "success");
   }
 
   function yamlAnalysisHtml(result) {
@@ -4947,6 +4948,7 @@ adult:
             <span class="card-title-icon">${icon("film", 19)}</span>
             <div><h2>二级分类</h2><p>使用 MoviePilot 风格 YAML 配置电影、剧集和小姐姐的二级分类目录。</p></div>
           </div>
+          <button class="btn btn-secondary btn-sm" type="button" data-action="reset-organizer-yaml" data-kind="category">${icon("refresh", 14)}恢复默认</button>
           </div>
           <form id="organizer-category-form" class="form-stack" novalidate>
             <label for="organizer-category-yaml" class="yaml-main-label">二级分类规则（YAML）</label>
@@ -4960,7 +4962,6 @@ adult:
 
           <div class="form-error" id="organizer-category-error" role="alert" hidden></div>
           <div class="form-actions">
-            <button class="btn btn-secondary" type="button" data-action="reset-organizer-yaml" data-kind="category">恢复默认</button>
             <button class="btn btn-secondary" type="button" data-action="show-organizer-rules" data-rule="category">${icon("info", 16)}规则规范</button>
             <button class="btn btn-primary" type="submit">${icon("save", 16)}保存二级分类</button>
           </div>
