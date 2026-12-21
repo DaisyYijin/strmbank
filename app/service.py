@@ -7162,6 +7162,96 @@ class AppService:
             ),
         }
 
+    def _emby_media_connection(self) -> tuple[str, str]:
+        settings = self.get_settings()
+        return (
+            str(settings.get("emby_url") or "").strip(),
+            str(settings.get("emby_api_key") or "").strip(),
+        )
+
+    def get_emby_media_info(self) -> dict:
+        emby_url, api_key = self._emby_media_connection()
+        if not emby_url or not api_key:
+            return {
+                "configured": False,
+                "message": "请先在「核心设置 → Emby」填写服务器地址和 API Key",
+            }
+        try:
+            result = emby.inspect_media(emby_url, api_key)
+        except emby.EmbyError as exc:
+            raise ServiceError(str(exc), 502, "emby_media_info_failed") from exc
+        result["missing_items"] = list(result.get("missing_items") or [])[:20]
+        result["configured"] = True
+        return result
+
+    def complete_emby_media(self, payload: object) -> dict:
+        if not isinstance(payload, dict):
+            raise ServiceError("提交的数据格式有误", 400, "invalid_emby_action")
+        action = str(payload.get("action") or "fill_missing").strip().lower()
+        if action not in {"fill_missing", "refresh_libraries"}:
+            raise ServiceError("未知的 Emby 操作", 400, "invalid_emby_action")
+        emby_url, api_key = self._emby_media_connection()
+        if not emby_url or not api_key:
+            raise ServiceError(
+                "请先在「核心设置 → Emby」填写服务器地址和 API Key",
+                409,
+                "emby_not_configured",
+            )
+        try:
+            if action == "refresh_libraries":
+                emby.refresh_libraries(emby_url, api_key)
+                self.add_log("已通知 Emby 刷新全部媒体库", "info", "emby")
+                return {
+                    "ok": True,
+                    "action": action,
+                    "message": "已通知 Emby 刷新全部媒体库，扫描会在 Emby 后台进行",
+                }
+            overview = emby.inspect_media(emby_url, api_key)
+            missing_items = list(overview.get("missing_items") or [])
+            if not missing_items:
+                return {
+                    "ok": True,
+                    "action": action,
+                    "submitted": 0,
+                    "failed": 0,
+                    "remaining": 0,
+                    "message": "Emby 媒体信息已完整，无需补全",
+                }
+            batch = [item for item in missing_items if str(item.get("id") or "").strip()][:200]
+            submitted = 0
+            errors: list[str] = []
+            for item in batch:
+                try:
+                    emby.refresh_item_metadata(emby_url, api_key, str(item["id"]))
+                    submitted += 1
+                except emby.EmbyError as exc:
+                    errors.append(f"{item.get('name') or item.get('id')}: {exc}")
+            remaining = max(0, len(missing_items) - len(batch))
+            message = f"已提交 {submitted} 项到 Emby 后台补全"
+            if remaining:
+                message += f"，还有 {remaining} 项未处理，请稍后再次点击补全"
+            if errors:
+                message += f"，{len(errors)} 项提交失败"
+                self.add_log(
+                    f"Emby 媒体信息补全部分失败：提交 {submitted} 项，失败 {len(errors)} 项",
+                    "warning",
+                    "emby",
+                    "；".join(errors[:5]),
+                )
+            else:
+                self.add_log(f"Emby 媒体信息补全：已提交 {submitted} 项", "info", "emby")
+            return {
+                "ok": bool(submitted) or not errors,
+                "action": action,
+                "submitted": submitted,
+                "failed": len(errors),
+                "remaining": remaining,
+                "message": message,
+                "errors": errors[:5],
+            }
+        except emby.EmbyError as exc:
+            raise ServiceError(str(exc), 502, "emby_action_failed") from exc
+
     def generate_emby_libraries(self, payload: object) -> dict:
         if not isinstance(payload, dict):
             raise ServiceError("提交的数据格式有误")

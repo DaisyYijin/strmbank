@@ -288,6 +288,42 @@ class SettingsServiceTests(unittest.TestCase):
         with self.assertRaises(ServiceError):
             self.service.test_emby_connection({"emby_url": ""})
 
+    def test_emby_media_info_and_missing_completion(self) -> None:
+        self.service.update_settings(
+            {"emby_url": "http://emby.local:8096", "emby_api_key": "emby-key"}
+        )
+        overview = {
+            "server": {"name": "Home Emby", "version": "4.8.0"},
+            "counts": {"movies": 2, "series": 1, "episodes": 8},
+            "libraries": [],
+            "total_items": 2,
+            "scanned_items": 2,
+            "scan_limited": False,
+            "complete_items": 1,
+            "missing_total": 1,
+            "missing_items": [
+                {"id": "missing-1", "name": "缺信息剧集", "type": "Series", "missing": ["海报"]}
+            ],
+        }
+        with patch("app.service.emby.inspect_media", return_value=overview):
+            info = self.service.get_emby_media_info()
+        self.assertTrue(info["configured"])
+        self.assertEqual(info["missing_total"], 1)
+        with (
+            patch("app.service.emby.inspect_media", return_value=overview),
+            patch("app.service.emby.refresh_item_metadata", return_value={}) as refresh,
+        ):
+            result = self.service.complete_emby_media({"action": "fill_missing"})
+        self.assertEqual(result["submitted"], 1)
+        self.assertEqual(result["failed"], 0)
+        refresh.assert_called_once_with(
+            "http://emby.local:8096", "emby-key", "missing-1"
+        )
+        with patch("app.service.emby.refresh_libraries", return_value={}) as refresh_all:
+            libraries = self.service.complete_emby_media({"action": "refresh_libraries"})
+        self.assertTrue(libraries["ok"])
+        refresh_all.assert_called_once_with("http://emby.local:8096", "emby-key")
+
 
 if __name__ == "__main__":
     unittest.main()

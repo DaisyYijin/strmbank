@@ -619,6 +619,10 @@ class WebHandler(BaseHTTPRequestHandler):
             return allow({"GET": WebHandler._api_emby_libraries_get})
         if path == "/api/emby/libraries/generate":
             return allow({"POST": WebHandler._api_emby_libraries_generate})
+        if path == "/api/emby/media-info":
+            return allow({"GET": WebHandler._api_emby_media_info_get})
+        if path == "/api/emby/media-info/complete":
+            return allow({"POST": WebHandler._api_emby_media_info_complete})
         if path == "/api/organizer/ai/test":
             return allow({"POST": WebHandler._api_organizer_ai_test})
         if path == "/api/organizer/yaml/check":
@@ -909,6 +913,14 @@ class WebHandler(BaseHTTPRequestHandler):
 
     def _api_emby_libraries_generate(self, service, session, token, method, path, query) -> None:
         self._send_json(200, service.generate_emby_libraries(self._read_json()))
+
+    def _api_emby_media_info_get(self, service, session, token, method, path, query) -> None:
+        self._send_json(200, service.get_emby_media_info())
+
+    def _api_emby_media_info_complete(
+        self, service, session, token, method, path, query
+    ) -> None:
+        self._send_json(200, service.complete_emby_media(self._read_json()))
 
     def _api_browse_local(self, service, session, token, method, path, query) -> None:
         params = urllib.parse.parse_qs(query)

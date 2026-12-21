@@ -6705,3 +6705,30 @@ html[data-theme="dark"] .subscription-health-message { color: #fca5a5; }
 .rule-dictionary > summary:hover { background: var(--panel); }
 .rule-dictionary[open] > summary { border-bottom: 1px solid var(--line); }
 .rule-dictionary > pre { margin: 0; border: 0; border-radius: 0; background: transparent; }
+/* Emby media info and completion panel */
+.emby-media-panel { margin-top: 16px; }
+.emby-media-server { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 2px 0 11px; color: var(--muted); font-size: 11.5px; }
+.emby-media-status { display: inline-flex; align-items: center; gap: 5px; color: var(--accent-strong); }
+.emby-media-status .spinner { width: 12px; height: 12px; border-width: 2px; }
+.emby-media-stats { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; margin-bottom: 11px; }
+.emby-media-stat { display: flex; flex-direction: column; gap: 2px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); }
+.emby-media-stat strong { color: var(--text); font-size: 18px; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.emby-media-stat span { color: var(--muted); font-size: 10.5px; }
+.emby-media-subhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 0 7px; }
+.emby-media-subhead strong { color: var(--text); font-size: 12.5px; }
+.emby-media-subhead span { color: var(--muted); font-size: 11px; }
+.emby-media-missing { max-height: 260px; overflow-y: auto; padding-right: 3px; }
+.emby-media-missing .mini-title { flex-wrap: wrap; gap: 5px; }
+.emby-media-missing .mini-sub { overflow-wrap: anywhere; }
+.emby-missing-badge { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 6px; background: rgba(245, 158, 11, .14); color: #b45309; font-size: 10px; font-weight: 600; white-space: nowrap; }
+html[data-theme="dark"] .emby-missing-badge { color: #fcd34d; }
+.emby-media-complete { display: flex; align-items: center; gap: 6px; padding: 10px 11px; border: 1px solid rgba(34, 197, 94, .25); border-radius: 10px; background: rgba(34, 197, 94, .07); color: #15803d; font-size: 12px; }
+html[data-theme="dark"] .emby-media-complete { color: #86efac; }
+.emby-media-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.emby-media-actions .btn { min-width: 160px; justify-content: center; }
+.emby-media-panel .help { margin: 9px 0 0; }
+@media (max-width: 900px) { .emby-media-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 560px) {
+  .emby-media-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .emby-media-actions .btn { flex: 1 1 100%; }
+}

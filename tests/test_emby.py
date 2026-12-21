@@ -68,6 +68,66 @@ class EmbyLibraryTests(unittest.TestCase):
         self.assertEqual(options["PathInfos"][0]["Path"], str(root / "电影" / "新分类"))
         self.assertEqual(options["TypeOptions"][0]["MetadataFetchers"], ["TheMovieDb"])
 
+    def test_inspect_media_detects_missing_metadata_and_images(self) -> None:
+        calls = []
+
+        def fake_request(base, key, method, path, payload=None, **kwargs):
+            calls.append((method, path))
+            if path == "/System/Info":
+                return {"ServerName": "Home Emby", "Version": "4.8.0"}
+            if path == "/Items/Counts":
+                return {"MovieCount": 2, "SeriesCount": 1, "EpisodeCount": 8}
+            if path.startswith("/Items?"):
+                return {
+                    "TotalRecordCount": 2,
+                    "Items": [
+                        {
+                            "Id": "ok-1",
+                            "Name": "完整电影",
+                            "Type": "Movie",
+                            "Overview": "已有简介",
+                            "ProviderIds": {"Tmdb": "1"},
+                            "ImageTags": {"Primary": "poster"},
+                            "BackdropImageTags": ["backdrop"],
+                        },
+                        {
+                            "Id": "missing-1",
+                            "Name": "缺信息剧集",
+                            "Type": "Series",
+                            "Overview": "",
+                            "ProviderIds": {},
+                            "ProductionYear": 2025,
+                        },
+                    ],
+                }
+            return {}
+
+        with (
+            patch.object(emby, "request_json", side_effect=fake_request),
+            patch.object(emby, "list_virtual_folders", return_value=[{"Name": "电影"}]),
+        ):
+            result = emby.inspect_media("http://emby.local:8096", "key")
+        self.assertEqual(result["server"]["name"], "Home Emby")
+        self.assertEqual(result["counts"]["movies"], 2)
+        self.assertEqual(result["scanned_items"], 2)
+        self.assertEqual(result["complete_items"], 1)
+        self.assertEqual(result["missing_total"], 1)
+        self.assertEqual(result["missing_items"][0]["name"], "缺信息剧集")
+        self.assertEqual(
+            set(result["missing_items"][0]["missing"]),
+            {"简介", "外部编号", "海报", "背景图"},
+        )
+        self.assertTrue(any("IncludeItemTypes=Movie%2CSeries" in path for _, path in calls))
+
+    def test_refresh_item_metadata_keeps_existing_values(self) -> None:
+        with patch.object(emby, "request_json", return_value={}) as request:
+            emby.refresh_item_metadata("http://emby.local:8096", "key", "item/1")
+        path = request.call_args.args[3]
+        self.assertTrue(path.startswith("/Items/item%2F1/Refresh?"))
+        self.assertIn("ReplaceAllMetadata=false", path)
+        self.assertIn("ReplaceAllImages=false", path)
+        self.assertIn("MetadataRefreshMode=FullRefresh", path)
+
 
 if __name__ == "__main__":
     unittest.main()

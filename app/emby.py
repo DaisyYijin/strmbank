@@ -101,6 +101,134 @@ def refresh_libraries(base_url: str, api_key: str) -> dict:
     return result if isinstance(result, dict) else {}
 
 
+def _missing_media_fields(item: dict) -> list[str]:
+    missing: list[str] = []
+    if not str(item.get("Overview") or "").strip():
+        missing.append("简介")
+    provider_ids = item.get("ProviderIds") or {}
+    providers = {
+        str(key).lower()
+        for key, value in (provider_ids.items() if isinstance(provider_ids, dict) else [])
+        if str(value or "").strip()
+    }
+    if not providers.intersection({"tmdb", "imdb", "tvdb"}):
+        missing.append("外部编号")
+    image_tags = item.get("ImageTags") or {}
+    if not (
+        (isinstance(image_tags, dict) and image_tags.get("Primary"))
+        or item.get("PrimaryImageTag")
+    ):
+        missing.append("海报")
+    if not (item.get("BackdropImageTags") or item.get("ParentBackdropImageTags")):
+        missing.append("背景图")
+    return missing
+
+
+def inspect_media(
+    base_url: str,
+    api_key: str,
+    *,
+    max_items: int = 3000,
+) -> dict:
+    """Read Emby server counts and detect movies/series with missing metadata."""
+    system = request_json(base_url, api_key, "GET", "/System/Info")
+    counts = request_json(base_url, api_key, "GET", "/Items/Counts")
+    system = system if isinstance(system, dict) else {}
+    counts = counts if isinstance(counts, dict) else {}
+    libraries = list_virtual_folders(base_url, api_key)
+    items: list[dict] = []
+    total_items = 0
+    start = 0
+    page_size = 200
+    while len(items) < max_items:
+        query = urllib.parse.urlencode(
+            {
+                "Recursive": "true",
+                "IncludeItemTypes": "Movie,Series",
+                "Fields": "Path,ProviderIds,Overview,ImageTags,BackdropImageTags,ProductionYear",
+                "SortBy": "SortName",
+                "SortOrder": "Ascending",
+                "StartIndex": start,
+                "Limit": page_size,
+            }
+        )
+        data = request_json(base_url, api_key, "GET", f"/Items?{query}")
+        if not isinstance(data, dict):
+            break
+        try:
+            total_items = int(data.get("TotalRecordCount") or total_items or 0)
+        except (TypeError, ValueError):
+            total_items = len(items)
+        rows = data.get("Items") or []
+        if not isinstance(rows, list) or not rows:
+            break
+        items.extend(row for row in rows if isinstance(row, dict))
+        start += len(rows)
+        if len(rows) < page_size or (total_items and start >= total_items):
+            break
+    missing_items: list[dict] = []
+    complete_items = 0
+    for item in items:
+        missing = _missing_media_fields(item)
+        if not missing:
+            complete_items += 1
+            continue
+        missing_items.append(
+            {
+                "id": str(item.get("Id") or item.get("id") or ""),
+                "name": str(item.get("Name") or item.get("name") or ""),
+                "type": str(item.get("Type") or item.get("type") or ""),
+                "year": item.get("ProductionYear") or item.get("Year") or "",
+                "path": str(item.get("Path") or ""),
+                "missing": missing,
+            }
+        )
+    return {
+        "server": {
+            "name": str(system.get("ServerName") or system.get("Name") or ""),
+            "version": str(system.get("Version") or ""),
+        },
+        "counts": {
+            "movies": int(counts.get("MovieCount") or 0),
+            "series": int(counts.get("SeriesCount") or 0),
+            "episodes": int(counts.get("EpisodeCount") or 0),
+        },
+        "libraries": [
+            {
+                "name": str(item.get("Name") or item.get("name") or ""),
+                "collection_type": str(
+                    item.get("CollectionType") or item.get("collectionType") or ""
+                ),
+            }
+            for item in libraries
+        ],
+        "total_items": total_items or len(items),
+        "scanned_items": len(items),
+        "scan_limited": bool(total_items > len(items)),
+        "complete_items": complete_items,
+        "missing_total": len(missing_items),
+        "missing_items": missing_items,
+    }
+
+
+def refresh_item_metadata(base_url: str, api_key: str, item_id: str) -> dict:
+    """Ask Emby to fill missing metadata/images while keeping existing values."""
+    query = urllib.parse.urlencode(
+        {
+            "Recursive": "true",
+            "MetadataRefreshMode": "FullRefresh",
+            "ImageRefreshMode": "FullRefresh",
+            "ReplaceAllMetadata": "false",
+            "ReplaceAllImages": "false",
+        }
+    )
+    identifier = urllib.parse.quote(str(item_id or "").strip(), safe="")
+    result = request_json(
+        base_url, api_key, "POST", f"/Items/{identifier}/Refresh?{query}", None
+    )
+    return result if isinstance(result, dict) else {}
+
+
 def category_libraries(media_root: Path, category_yaml: str) -> list[dict]:
     try:
         rules = organizer.parse_category_yaml(category_yaml)

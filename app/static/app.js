@@ -99,6 +99,8 @@
     scraper: null,
     scraperTimer: null,
     scraperTab: "project",
+    embyMedia: null,
+    embyMediaLoading: false,
     embyLibraries: null,
     logs: null,
     logFilters: { level: "", source: "", query: "" },
@@ -3530,7 +3532,7 @@ const yamlAnalysisTimers = {};
         </section>
       </div>
       ${progressHtml}`;
-    return `<div class="settings-page">${projectContent}</div>`;
+    return `<div class="settings-page">${projectContent}${embyMediaPanelHtml()}</div>`;
   }
 
   function watchScraper() {
@@ -3620,6 +3622,110 @@ const yamlAnalysisTimers = {};
       if (error.status !== 401) showToast(error.message, "error");
       if (button && document.body.contains(button)) setButtonBusy(button, false);
     }
+  }
+
+  async function loadEmbyMediaInfo(showFeedback = false) {
+    if (state.embyMediaLoading) return;
+    state.embyMediaLoading = true;
+    try {
+      const data = await api("/api/emby/media-info", { timeoutMs: 90000 });
+      state.embyMedia = data;
+      if (showFeedback) {
+        showToast(
+          data.configured === false ? "尚未配置 Emby 连接" : `Emby 检测完成：${data.missing_total || 0} 项信息缺失`,
+          data.configured === false ? "warning" : "success"
+        );
+      }
+    } catch (error) {
+      if (error.status === 401) return;
+      state.embyMedia = { configured: true, error: error.message || "读取 Emby 媒体信息失败" };
+      if (showFeedback) showToast(error.message || "读取 Emby 媒体信息失败", "error");
+    } finally {
+      state.embyMediaLoading = false;
+      if (state.view === "scraper") render();
+    }
+  }
+
+  async function completeEmbyMedia(button, action) {
+    if (!action) return;
+    if (button) setButtonBusy(button, true, action === "fill_missing" ? "提交补全中…" : "刷新中…");
+    try {
+      const data = await api("/api/emby/media-info/complete", {
+        method: "POST",
+        body: { action },
+        timeoutMs: 180000,
+      });
+      showToast(data.message || "Emby 操作已提交", data.ok ? "success" : "warning");
+      if (button && document.body.contains(button)) setButtonBusy(button, false);
+      if (state.view === "scraper") {
+        window.setTimeout(() => loadEmbyMediaInfo(false), action === "fill_missing" ? 2500 : 1500);
+      }
+    } catch (error) {
+      if (error.status !== 401) showToast(error.message || "Emby 操作失败", "error");
+      if (button && document.body.contains(button)) setButtonBusy(button, false);
+    }
+  }
+
+  function embyMediaPanelHtml() {
+    const media = state.embyMedia;
+    const loading = state.embyMediaLoading;
+    const header = `<div class="card-title-row">
+      <div class="card-title"><span class="card-title-icon">${icon("server", 19)}</span><div><h2>Emby 媒体信息与补全</h2><p>${loading ? "正在读取 Emby 媒体库信息…" : "查看 Emby 媒体统计和信息完整度，补全缺失的元数据与图片"}</p></div></div>
+      ${media && media.configured !== false && !media.error ? `<button class="btn btn-secondary btn-sm" type="button" data-action="emby-media-reload" ${loading ? "disabled" : ""}>${loading ? '<span class="spinner"></span>检测中…' : `${icon("refresh", 14)}重新检测`}</button>` : ""}
+    </div>`;
+    if (!media) {
+      return `<section class="panel settings-card settings-card-wide emby-media-panel">${header}<div class="loading-panel compact"><span class="spinner"></span><p>正在读取 Emby 媒体信息…</p></div></section>`;
+    }
+    if (media.configured === false) {
+      return `<section class="panel settings-card settings-card-wide emby-media-panel">${header}<div class="inline-note">${icon("info", 15)}<span>${esc(media.message || "尚未配置 Emby，请先填写服务器地址和 API Key。")} <a href="#/settings">前往核心设置 → Emby</a></span></div></section>`;
+    }
+    if (media.error) {
+      return `<section class="panel settings-card settings-card-wide emby-media-panel">${header}<div class="form-error">${esc(media.error)}</div><div class="form-actions"><button class="btn btn-secondary" type="button" data-action="emby-media-reload">${icon("refresh", 14)}重试检测</button></div></section>`;
+    }
+    const counts = media.counts || {};
+    const server = media.server || {};
+    const libraries = Array.isArray(media.libraries) ? media.libraries : [];
+    const missingItems = Array.isArray(media.missing_items) ? media.missing_items : [];
+    const missingTotal = Number(media.missing_total) || 0;
+    const stats = [
+      ["电影", counts.movies || 0],
+      ["剧集", counts.series || 0],
+      ["单集", counts.episodes || 0],
+      ["已检测项目", Number(media.scanned_items) || 0],
+      ["信息完整", Number(media.complete_items) || 0],
+      ["信息缺失", missingTotal],
+    ];
+    const statsHtml = stats.map(([label, value]) => `<div class="emby-media-stat"><strong>${esc(value)}</strong><span>${esc(label)}</span></div>`).join("");
+    const missingHtml = missingItems.length
+      ? missingItems.map((item) => {
+          const typeLabel = item.type === "Series" ? "剧集" : "电影";
+          const badges = (Array.isArray(item.missing) ? item.missing : []).map((label) => `<span class="emby-missing-badge">${esc(label)}</span>`).join("");
+          return `<div class="mini-item">
+            <span class="mini-icon">${icon("film", 18)}</span>
+            <div class="mini-main">
+              <div class="mini-title"><strong>${esc(item.name || "未命名项目")}</strong>${badges}</div>
+              <div class="mini-sub">${esc(typeLabel)}${item.year ? ` · ${esc(item.year)}` : ""}${item.path ? ` · ${esc(item.path)}` : ""}</div>
+            </div>
+          </div>`;
+        }).join("")
+      : `<div class="emby-media-complete">${icon("check", 16)}<span>Emby 中已检测到的影视元数据与图片完整。</span></div>`;
+    const limitedNote = media.scan_limited
+      ? `<div class="inline-note">${icon("info", 15)}<span>Emby 共 ${esc(media.total_items || 0)} 个项目，本次检测了 ${esc(media.scanned_items || 0)} 个；补全时会继续检测和处理。</span></div>`
+      : "";
+    const serverLine = [server.name, server.version ? `版本 ${server.version}` : ""].filter(Boolean).join(" · ");
+    return `<section class="panel settings-card settings-card-wide emby-media-panel">
+      ${header}
+      <div class="emby-media-server">${serverLine ? `<span>${esc(serverLine)}</span>` : ""}<span>${libraries.length} 个媒体库</span>${loading ? `<span class="emby-media-status"><span class="spinner"></span>检测中…</span>` : ""}</div>
+      <div class="emby-media-stats">${statsHtml}</div>
+      ${limitedNote}
+      <div class="emby-media-subhead"><strong>信息缺失项目</strong><span>${missingTotal ? `共 ${missingTotal} 项${missingItems.length < missingTotal ? `，显示前 ${missingItems.length} 项` : ""}` : "无"}</span></div>
+      <div class="mini-list emby-media-missing">${missingHtml}</div>
+      <div class="emby-media-actions">
+        <button class="btn btn-primary" type="button" data-action="emby-media-complete" ${missingTotal && !loading ? "" : "disabled"}>${icon("sparkles", 16)}补全缺失信息${missingTotal ? `（${missingTotal}）` : ""}</button>
+        <button class="btn btn-secondary" type="button" data-action="emby-media-refresh" ${loading ? "disabled" : ""}>${icon("refresh", 16)}刷新 Emby 媒体库</button>
+      </div>
+      <p class="help">补全只刷新缺失的元数据和图片，保留 Emby 中已有的信息与图片；批量补全会在后台执行，可能需要稍后重新检测。</p>
+    </section>`;
   }
 
   function syncViewHtml() {
@@ -6225,6 +6331,8 @@ KR 韩国/南朝鲜 · PT 葡萄牙 · MN 蒙古国/蒙古</code></pre></details
       ]);
       state.scraper = data;
       state.embyLibraries = embyData;
+      state.embyMedia = null;
+      window.setTimeout(() => loadEmbyMediaInfo(false), 0);
       if (data.running) watchScraper();
     } else if (view === "logs") {
       const data = await api("/api/logs?limit=300");
@@ -7683,6 +7791,15 @@ KR 韩国/南朝鲜 · PT 葡萄牙 · MN 蒙古国/蒙古</code></pre></details
         break;
       case "generate-emby-libraries":
         await generateEmbyLibraries(actionEl);
+        break;
+      case "emby-media-reload":
+        await loadEmbyMediaInfo(true);
+        break;
+      case "emby-media-refresh":
+        await completeEmbyMedia(actionEl, "refresh_libraries");
+        break;
+      case "emby-media-complete":
+        await completeEmbyMedia(actionEl, "fill_missing");
         break;
       case "switch-scraper-tab":
         state.scraperTab = actionEl.dataset.tab === "emby" ? "emby" : "project";
