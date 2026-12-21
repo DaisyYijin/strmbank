@@ -233,20 +233,19 @@
 
   function readProviderFormCache() {
     try {
-      const raw = window.localStorage.getItem(PROVIDER_FORM_CACHE_KEY);
-      const parsed = raw ? JSON.parse(raw) : {};
-      return parsed && typeof parsed === "object" ? parsed : {};
+      // Older versions cached provider form values (including credentials)
+      // in localStorage. Remove that data so a fresh server cannot be
+      // repopulated from a previous deployment in the same browser.
+      window.localStorage.removeItem(PROVIDER_FORM_CACHE_KEY);
     } catch (error) {
-      return {};
+      /* local storage may be unavailable */
     }
+    return {};
   }
 
-  function rememberProviderFields(name, fields) {
-    if (!name || !fields) return;
+  function rememberProviderFields() {
     try {
-      const cache = readProviderFormCache();
-      cache[name] = { ...(cache[name] || {}), ...fields };
-      window.localStorage.setItem(PROVIDER_FORM_CACHE_KEY, JSON.stringify(cache));
+      window.localStorage.removeItem(PROVIDER_FORM_CACHE_KEY);
     } catch (error) {
       /* local storage may be unavailable */
     }
@@ -1553,7 +1552,7 @@
               </div>`;
             }
             const isSecret = Boolean(field.secret);
-            const value = isSecret ? remembered : (String(field.value ?? "") || remembered);
+            const value = isSecret ? "" : (String(field.value ?? "") || remembered);
             const placeholder = isSecret && field.saved && !value ? "已保存，留空保持不变" : field.placeholder || "";
             const type = ["url", "password", "text", "email"].includes(field.type) ? field.type : "text";
             return `<div class="field">
