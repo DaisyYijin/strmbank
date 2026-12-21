@@ -4611,18 +4611,31 @@ const yamlAnalysisTimers = {};
     let body = "";
     if (rule === "rename") {
       title = "重命名规则说明";
-      subtitle = "变量、可选块、格式化函数与示例";
+      subtitle = "模板作用、变量、语法与默认命名";
       body = `<div class="rule-doc">
-        <section><h3>变量写法</h3><p>在模板中输入 <code>{变量名}</code>，整理时会替换成识别结果。季号和集号可以写成 <code>{season:02d}</code>、<code>{episode:02d}</code> 保留两位数字。</p><p>「插入变量」菜单以中文名称显示用途，点击中文名称会插入等价的模板变量；电影和剧集共用一套变量，小姐姐使用独立的一套番号、女优和片商变量。点击菜单外的空白处会关闭菜单；输入框支持 Ctrl+Z 撤销，Ctrl+Y 或 Ctrl+Shift+Z 重做。</p>
-        <h3>电影变量</h3><div class="rule-token-table">${ORGANIZER_MOVIE_RENAME_TOKENS.map(([token, label, example]) => `<div><code>${esc(token)}</code><span>${esc(label)}</span><em>${esc(example)}</em></div>`).join("")}</div>
-        <h3>剧集变量</h3><div class="rule-token-table">${ORGANIZER_TV_RENAME_TOKENS.map(([token, label, example]) => `<div><code>${esc(token)}</code><span>${esc(label)}</span><em>${esc(example)}</em></div>`).join("")}</div>
-        <h3>小姐姐专用变量</h3><div class="rule-token-table">${ORGANIZER_ADULT_RENAME_TOKENS.map(([token, label, example]) => `<div><code>${esc(token)}</code><span>${esc(label)}</span><em>${esc(example)}</em></div>`).join("")}</div></section>
-        <section><h3>可选块与字面花括号</h3><ul><li><code>&lt;...&gt;</code> 是可选块：块内变量全部有值时保留，任一变量缺失时整块省略。</li><li>例如 <code>{title} ({year})&lt; [[tmdbid={tmdb_id}]]&gt;</code>：变量都有值时输出 <code>钢铁侠 (2008) [tmdbid=1726]</code>；年份或 TMDB ID 缺失时只保留可用部分。</li><li><code>[[</code> 和 <code>]]</code> 用于在最终名称中保留字面花括号，必须包在可选块里使用也可以直接书写。</li></ul></section>
-        <section><h3>函数写法</h3><p>函数可以直接接在变量后面，也可以连续使用多个函数，例如 <code>{title.lower().replace(' ', '.')}</code>。</p>
-        <ul><li><code>.upper()</code>：转成大写。</li><li><code>.lower()</code>：转成小写。</li><li><code>.replace('旧', '新')</code>：替换字符，例如把空格换成点。</li></ul></section>
-        <section><h3>电影与剧集方案</h3><ul><li>电影、剧集和小姐姐分别有文件夹规则与文件规则；文件扩展名由 <code>{ext}</code> 输出。</li><li>默认文件夹：<code>{first_letter}-{title}-{year}-(tmdb = {tmdb_id})</code>；电影和剧集都使用首字母、片名、年份和 TMDB 编号。</li><li>默认文件：标题、年份、清晰度、帧率、版本、来源、片源、特效、视频编码、音频编码和制作组之间使用点号分隔，制作组前使用连字符；剧集在年份后使用 <code>{season_episode}</code>，例如 <code>S01E01</code>。</li><li>示例：<code>钢铁侠.2008.2160p.60FPS.IMAX.TnT.BluRay.DV HDR.H265.TrueHD.7.1-TnT.mkv</code>。</li><li>电影、剧集和小姐姐使用三套独立的插入变量菜单；模板会自动清理缺失变量留下的空括号和多余分隔符。</li></ul></section>
-        <section><h3>小姐姐方案</h3><p>正常影视用 TMDB 识别最合适；小姐姐内容使用文件名里的番号识别最稳定，不需要 TMDB 或 AI。支持 <code>SSIS-123</code>、<code>IPX-456</code>、<code>FC2-PPV-1234567</code>、<code>300MIUM-123</code> 等格式；番号统一大写并去掉尾号前导零，用作同一部作品的比较和洗版依据。</p><pre><code>文件夹：{code}
-文件：  {code}&lt;.{title}&gt;&lt;.{resource_type}&gt;&lt;.{resource_pix}&gt;&lt;.{video_encode}&gt;{ext}</code></pre><p>示例：<code>SSIS-123.三上悠亚.作品名.1080p.WEB-DL.x264.mkv</code> 会识别出番号 <code>SSIS-123</code>、标题文字「三上悠亚 作品名」和清晰度、片源信息；默认整理为 <code>SSIS-123/SSIS-123.三上悠亚 作品名.WEB-DL.1080p.x264.mkv</code>。标题缺失时可选块自动省略，只保留番号。</p><p>文件名广告多或命名混乱时，可在「设置 → MetaTube」页填写自建 MetaTube Server 的服务地址和 Token 并启用：会用识别出的番号查询 MetaTube 搜索与详情接口，用返回结果补全标题、女优、片商、发行日期和标签；接口失败或没有匹配时自动退回文件名方案。</p></section>
+        <section><h3>一、模板作用范围</h3><ul>
+          <li>电影、剧集和小姐姐分别有「文件夹命名规则」和「文件命名规则」共六项设置。</li>
+          <li>文件夹模板可以使用 <code>/</code> 创建子目录，例如 <code>{title}/Season {season:02d}</code>。</li>
+          <li>文件模板只填写文件名；建议在末尾写 <code>{ext}</code>。即使没有写扩展名，系统也会自动补上原视频扩展名。</li>
+          <li>模板按识别到的影视信息生成新名称。缺失的变量写为空，空的可选块会自动省略。</li>
+        </ul></section>
+        <section><h3>二、变量与书写语法</h3><ul>
+          <li>基本变量写成 <code>{变量名}</code>，例如 <code>{title}</code>。花括号内的空格不影响解析，<code>{ title }</code> 与 <code>{title}</code> 等价。</li>
+          <li>两位数字格式：<code>{season:02d}</code> 输出 <code>01</code>，<code>{episode:02d}</code> 输出 <code>01</code>。</li>
+          <li>支持直接接函数：<code>.upper()</code> 转大写、<code>.lower()</code> 转小写、<code>.replace('旧', '新')</code> 替换字符，可连续使用，例如 <code>{title.lower().replace(' ', '.')}</code>。</li>
+          <li><code>&lt;...&gt;</code> 是可选块：块内所有变量都有值时保留；任一变量为空时整块省略。例如 <code>{title}&lt;.{year}&gt;</code>，年份存在时输出 <code>钢铁侠.2008</code>，年份为空时输出 <code>钢铁侠</code>。</li>
+          <li><code>[[...]]</code> 用于保留最终文件名中的字面花括号；普通变量占位符不要用它包裹。</li>
+          <li>每个输入框的变量菜单只显示适合该类型的变量；点击变量会插入到光标位置，已存在的变量会标记为「已添加」。</li>
+        </ul></section>
+        <section><h3>三、电影变量</h3><p>电影文件只应使用电影变量；不要添加季号、集号。</p><div class="rule-token-table">${ORGANIZER_MOVIE_RENAME_TOKENS.map(([token, label, example]) => `<div><code>${esc(token)}</code><span>${esc(label)}</span><em>${esc(example)}</em></div>`).join("")}</div></section>
+        <section><h3>四、剧集变量</h3><p>剧集在电影通用变量之外，还支持季号、集号和季集编号。</p><div class="rule-token-table">${ORGANIZER_TV_RENAME_TOKENS.map(([token, label, example]) => `<div><code>${esc(token)}</code><span>${esc(label)}</span><em>${esc(example)}</em></div>`).join("")}</div></section>
+        <section><h3>五、小姐姐专用变量</h3><p>小姐姐使用番号和 MetaTube 信息，不查询 TMDB；变量菜单与电影、剧集完全独立。</p><div class="rule-token-table">${ORGANIZER_ADULT_RENAME_TOKENS.map(([token, label, example]) => `<div><code>${esc(token)}</code><span>${esc(label)}</span><em>${esc(example)}</em></div>`).join("")}</div></section>
+        <section><h3>六、默认重命名规则</h3><p><b>电影与剧集文件夹：</b></p><pre><code>{first_letter}-{title}-{year}-(tmdb = {tmdb_id})</code></pre><p>示例：<code>G-钢铁侠-2008-(tmdb = 1726)</code>。片段之间用连字符，不添加额外空格；年份或 TMDB 缺失时会自动清理空段。</p>
+          <p><b>电影文件：</b></p><pre><code>{title}&lt;.{year}&gt;.{resource_pix}&lt;.{fps}&gt;&lt;.{resource_version}&gt;&lt;.{resource_source}&gt;&lt;.{resource_type}&gt;&lt;.{resource_effect.replace('.', ' ')}&gt;&lt;.{video_encode}&gt;&lt;.{audio_encode}&gt;&lt;-{resource_team}&gt;{ext}</code></pre><p>示例：<code>钢铁侠.2008.2160p.60FPS.IMAX.TnT.BluRay.DV HDR.H265.TrueHD.7.1-TnT.mkv</code>。</p>
+          <p><b>剧集文件：</b></p><pre><code>{title}&lt;.{year}&gt;.{season_episode}&lt;.{resource_pix}&gt;&lt;.{fps}&gt;&lt;.{resource_version}&gt;&lt;.{resource_source}&gt;&lt;.{resource_type}&gt;&lt;.{resource_effect.replace('.', ' ')}&gt;&lt;.{video_encode}&gt;&lt;.{audio_encode}&gt;&lt;-{resource_team}&gt;{ext}</code></pre><p>示例：<code>长安的荔枝.2025.S01E02.2160p.60FPS.IMAX.TnT.WEB-DL.DV HDR.H265.TrueHD.7.1-TnT.mkv</code>。</p>
+          <ul><li>文件各技术片段用点号分隔；只有制作组前使用连字符，例如 <code>-TnT</code>。</li><li>剧集用 <code>{season_episode}</code> 表示第几集，例如 <code>S01E02</code>，不再额外输出「第几集」文字。</li><li>可选标签缺失时自动省略，不会留下多余的点号或空格；<code>DV HDR</code> 这类画面特效本身的空格会保留。</li></ul></section>
+        <section><h3>七、小姐姐命名方案</h3><p>小姐姐内容不查询 TMDB，先按番号识别，例如 <code>SSIS-123</code>、<code>IPX-456</code>、<code>FC2-PPV-1234567</code>。番号统一大写并去掉数字前导零，作为判重和洗版依据。启用 MetaTube 后可用女优、片商、标题、标签等信息补全名称。</p><p><b>默认文件夹：</b><code>{code}</code></p><p><b>默认文件：</b></p><pre><code>{code}&lt;.{title}&gt;&lt;.{resource_type}&gt;&lt;.{resource_pix}&gt;&lt;.{video_encode}&gt;{ext}</code></pre><p>示例：<code>SSIS-123/SSIS-123.三上悠亚 作品名.WEB-DL.1080p.x264.mkv</code>。标题为空时可选块自动省略；文件夹和文件规则均可在本页自定义。</p></section>
+        <section><h3>八、恢复默认与保存</h3><ul><li>每项规则旁都有「恢复默认」，点击后会把输入框替换为当前版本的内置规则，并立即刷新示例。</li><li>恢复默认不会自动写入配置，需要点击页面底部「保存重命名规则」后才生效。</li><li>之前版本的内置默认规则会在读取配置时自动迁移；自定义模板不会被覆盖。</li><li>修改只影响之后整理的文件，不会批量重命名已经入库的文件。</li></ul></section>
       </div>`;
     } else if (rule === "wash") {
       title = "洗版策略 YAML 说明";
@@ -4707,70 +4720,96 @@ const yamlAnalysisTimers = {};
 <p>这些字段只有当 MetaTube 返回对应数据时才有值；未返回时该条件不会命中。没有 MetaTube 数据时，可继续使用原来的清晰度、片源、编码、体积等字段。</p></section></div>`;
     } else {
       title = "二级分类 YAML 说明";
-      subtitle = "MoviePilot 风格分类规则";
+      subtitle = "MoviePilot 风格分类规则、字段与示例";
       body = `<div class="rule-doc">
-<section><h3>基本写法</h3><ul>
-<li>顶层只支持 <code>movie</code>（电影）、<code>tv</code>（剧集）、<code>adult</code>（小姐姐）。下一层键名是二级分类名。</li>
-<li>默认分类参考 MoviePilot：电影为「动画电影、华语电影、外语电影」；剧集为国漫、日番、纪录片、儿童、综艺、国产剧、欧美剧、日韩剧、未分类。</li>
-<li>分类路径可写 <code>/电影/动画电影</code>、<code>电影/动画电影</code> 或 <code>动画电影</code>，系统统一归一为 <code>电影/动画电影</code>；推荐直接写二级分类名。</li>
-<li><code>movie</code> 自动放到 <code>电影/分类名</code>，<code>tv</code> 自动放到 <code>电视剧/分类名</code>，<code>adult</code> 自动放到 <code>小姐姐/分类名</code>。</li>
-<li>同一媒体类型内从上到下匹配，命中第一条停止；无条件分类是兜底，放在该类型最后。</li>
-</ul><pre><code>movie:
+        <section><h3>一、分类结构与目录</h3><ul>
+          <li>顶层只允许 <code>movie</code>（电影）、<code>tv</code>（剧集）、<code>adult</code>（小姐姐）三种媒体类型；下一层键名就是二级分类名，也会成为目录名。</li>
+          <li><code>movie</code> 分类自动放入 <code>电影/分类名</code>，<code>tv</code> 分类自动放入 <code>电视剧/分类名</code>，<code>adult</code> 分类自动放入 <code>小姐姐/分类名</code>。</li>
+          <li>键名可以直接写二级分类名（推荐），例如 <code>动画电影</code>；也可以写 <code>/电影/动画电影</code> 或 <code>电影/动画电影</code>，系统会统一归一为 <code>电影/动画电影</code>。</li>
+          <li>分类按 YAML 中从上到下的顺序匹配，命中第一条后停止。没有任何条件的分类作为兜底，必须放在该媒体类型的最后。</li>
+        </ul></section>
+        <section><h3>二、MoviePilot 默认分类</h3><p><b>电影：</b>动画电影 → 华语电影 → 外语电影。</p><p><b>剧集：</b>国漫 → 日番 → 纪录片 → 儿童 → 综艺 → 国产剧 → 欧美剧 → 日韩剧 → 未分类。</p><pre><code>movie:
   动画电影:
     genre_ids: '16'
   华语电影:
     original_language: 'zh,cn,bo,za'
   外语电影:
 
-adult:
-  /小姐姐/无码:
-    adult_censored: '无码'
-  /小姐姐/日本有码:
-    adult_censored: '有码'
-  /小姐姐/其他小姐姐:</code></pre></section>
-<section><h3>条件字段字典</h3><div class="rule-token-table">
-<div><code>genre_ids</code><span>TMDB 类型数字 ID；正常影视</span><em>16,18,28,35,99,878</em></div>
-<div><code>original_language</code><span>原始语言代码；别名 lang、language</span><em>zh,en,ja,ko</em></div>
-<div><code>origin_country</code><span>出品国家/地区代码；别名 country、countries</span><em>CN,HK,TW,US,JP,KR</em></div>
-<div><code>production_countries</code><span>制作国家/地区代码</span><em>CN,US,JP</em></div>
-<div><code>release_year</code><span>发行年份；别名 year；支持范围</span><em>2026,2020-2024,!1992</em></div>
-<div><code>genres</code><span>中文类型名称；别名 genre；逗号 OR、! 排除</span><em>动画,科幻,!恐怖</em></div>
-<div><code>code_prefix</code><span>小姐姐番号前缀；别名 code</span><em>FC2,IDPC,SSIS</em></div>
-<div><code>title_keywords</code><span>小姐姐标题/文件名关键词；别名 keywords；包含匹配</span><em>无码,中文字幕,女优名</em></div>
-<div><code>adult_censored</code><span>MetaTube 有码/无码结果；别名 censored、meta_class</span><em>有码,无码</em></div>
-<div><code>actress</code><span>MetaTube 女优；别名 actors、performer、performers</span><em>三上悠亚,河北彩花</em></div>
-<div><code>studio</code><span>MetaTube 片商/厂牌；别名 maker、label；按包含匹配</span><em>S1 NO.1 STYLE,MOODYZ</em></div>
-<div><code>series</code><span>MetaTube 系列名称；按包含匹配</span><em>某系列</em></div>
-<div><code>tags</code><span>MetaTube 标签；别名 tag、meta_tags；集合匹配</span><em>中文字幕,剧情</em></div>
-<div><code>meta_provider</code><span>MetaTube 来源；别名 provider</span><em>javbus,javdb</em></div>
-<div><code>meta_id</code><span>MetaTube 作品 ID</span><em>movie-1</em></div>
-</div></section>
-<section><h3>匹配语法</h3><ul>
-<li>同一分类多个字段是 AND，全部满足才命中。</li>
-<li>同一字段多个值用英文逗号分隔，是 OR；值前加 <code>!</code> 表示排除。</li>
-<li>年份支持单年、范围和排除，例如 <code>2020-2024,2026,!2022</code>。</li>
-<li>未知字段、错误字段名、错误年份和非法 genre_id 会被规则体检提示。</li>
-</ul></section>
-<section><h3>小姐姐与 MetaTube</h3><ul>
-<li>小姐姐不查询 TMDB；先提取番号，再由 MetaTube 确认和补全元数据。</li>
-<li><code>adult_censored</code> 由 MetaTube 的标题、系列、片商和标签生成：出现「无码」「無碼」「uncensored」「无修正」时为「无码」，否则为「有码」。</li>
-<li>默认顺序：<code>FC2</code> → <code>无码</code> → <code>日本有码</code> → <code>其他小姐姐</code>。不需要维护大量有码前缀白名单。</li>
-<li>细分分类可使用 <code>actress</code>、<code>studio</code>、<code>series</code>、<code>tags</code>、<code>meta_provider</code> 等字段；具体分类写在有码/无码和兜底之前。</li>
-</ul><pre><code>adult:
-  /小姐姐/三上悠亚:
+tv:
+  国漫:
+    genre_ids: '16'
+    origin_country: 'CN,TW,HK'
+  日番:
+    genre_ids: '16'
+    origin_country: 'JP'
+  纪录片:
+    genre_ids: '99'
+  儿童:
+    genre_ids: '10762'
+  综艺:
+    genre_ids: '10764,10767'
+  国产剧:
+    origin_country: 'CN,TW,HK'
+  欧美剧:
+    origin_country: 'US,FR,GB,DE,ES,IT,NL,PT,RU,UK'
+  日韩剧:
+    origin_country: 'JP,KP,KR,TH,IN,SG'
+  未分类:</code></pre></section>
+        <section><h3>三、条件书写与匹配规则</h3><ul>
+          <li>同一个分类下写多个字段时是 AND，必须全部满足。</li>
+          <li>同一个字段用英文逗号分隔多个值时是 OR，命中任意一个即可，例如 <code>genre_ids: '16,99'</code>。</li>
+          <li>值前加 <code>!</code> 表示排除，例如 <code>original_language: '!zh,en'</code> 表示不能是中文或英语。</li>
+          <li>年份支持单年、范围和排除，例如 <code>release_year: '2020-2024,2026,!2022'</code>。</li>
+          <li>分类没有条件时写冒号后留空，例如 <code>外语电影:</code>，它会接收前面所有规则都没有命中的电影。</li>
+          <li>YAML 使用两个空格缩进；冒号后必须有空格，字符串中的逗号使用英文逗号。</li>
+        </ul></section>
+        <section><h3>四、影视分类字段</h3><div class="rule-token-table">
+          <div><code>genre_ids</code><span>TMDB 类型数字 ID；数组或逗号分隔</span><em>16,99,18,878</em></div>
+          <div><code>original_language</code><span>原始语言代码；别名 lang、language</span><em>zh,en,ja,ko</em></div>
+          <div><code>origin_country</code><span>出品国家或地区代码；别名 country、countries</span><em>CN,HK,TW,US,JP,KR</em></div>
+          <div><code>production_countries</code><span>制作国家或地区代码；与 origin_country 一起参与匹配</span><em>CN,US,JP</em></div>
+          <div><code>release_year</code><span>发行年份；别名 year；支持范围和 ! 排除</span><em>2026,2020-2024,!2022</em></div>
+          <div><code>genres</code><span>中文类型名称；别名 genre；逗号 OR、! 排除</span><em>动画,科幻,!恐怖</em></div>
+        </div></section>
+        <section><h3>五、小姐姐分类字段</h3><div class="rule-token-table">
+          <div><code>code_prefix</code><span>番号前缀；别名 code；按包含匹配</span><em>FC2,IDPC,SSIS</em></div>
+          <div><code>title_keywords</code><span>标题、原文件名中的关键词；别名 keywords</span><em>无码,中文字幕,女优名</em></div>
+          <div><code>adult_censored</code><span>MetaTube 有码/无码结果；别名 censored、meta_class</span><em>有码,无码</em></div>
+          <div><code>actress</code><span>MetaTube 女优；别名 actors、performer、performers</span><em>三上悠亚,河北彩花</em></div>
+          <div><code>studio</code><span>MetaTube 片商或厂牌；别名 maker、label</span><em>S1 NO.1 STYLE,MOODYZ</em></div>
+          <div><code>series</code><span>MetaTube 系列名称；包含匹配</span><em>某系列</em></div>
+          <div><code>tags</code><span>MetaTube 类型或标签；别名 tag、meta_tags</span><em>中文字幕,剧情</em></div>
+          <div><code>meta_provider</code><span>MetaTube 数据来源；别名 provider</span><em>javbus,javdb</em></div>
+          <div><code>meta_id</code><span>MetaTube 作品 ID</span><em>movie-1</em></div>
+        </div></section>
+        <section><h3>六、小姐姐与 MetaTube</h3><ul>
+          <li>小姐姐内容不查询 TMDB；先按文件名识别番号，不以片名作为判重依据。</li>
+          <li>启用 MetaTube 后，会用番号补全标题、女优、片商、系列、发行日期和标签，再参与分类。</li>
+          <li><code>adult_censored</code> 从 MetaTube 的标题、系列、片商和标签判断：包含「无码」「無碼」「uncensored」「无修正」时为无码，否则为有码。</li>
+          <li>默认小姐姐分类顺序为：<code>FC2</code> → <code>无码</code> → <code>日本有码</code> → <code>其他小姐姐</code>。</li>
+          <li>细分分类可以按 <code>actress</code>、<code>studio</code>、<code>series</code>、<code>tags</code> 等字段写在有码/无码分类之前。</li>
+        </ul><pre><code>adult:
+  三上悠亚:
     actress: '三上悠亚'
-  /小姐姐/S1:
+  S1:
     studio: 'S1 NO.1 STYLE'
-  /小姐姐/中文字幕:
+  中文字幕:
     tags: '中文字幕'
-  /小姐姐/无码:
+  无码:
     adult_censored: '无码'
-  /小姐姐/日本有码:
+  日本有码:
     adult_censored: '有码'
-  /小姐姐/其他小姐姐:</code></pre></section>
-<section><h3>常用 TMDB 类型 ID</h3><p><code>12</code> 冒险、<code>14</code> 奇幻、<code>16</code> 动画、<code>18</code> 剧情、<code>27</code> 恐怖、<code>28</code> 动作、<code>35</code> 喜剧、<code>36</code> 历史、<code>37</code> 西部、<code>53</code> 惊悚、<code>80</code> 犯罪、<code>99</code> 纪录片、<code>878</code> 科幻、<code>9648</code> 悬疑、<code>10749</code> 爱情、<code>10751</code> 家庭、<code>10752</code> 战争、<code>10759</code> 动作冒险、<code>10762</code> 儿童、<code>10763</code> 新闻、<code>10764</code> 综艺、<code>10765</code> 科幻奇幻、<code>10766</code> 肥皂剧、<code>10767</code> 脱口秀、<code>10768</code> 战争与政治、<code>10770</code> 电视电影。</p></section>
-<section><h3>常用语言与国家代码</h3><p><b>语言：</b><code>zh</code> 中文、<code>cn</code> 粤语、<code>bo</code> 藏语、<code>za</code> 壮语、<code>en</code> 英语、<code>ja</code> 日语、<code>ko</code> 韩语、<code>fr</code> 法语、<code>de</code> 德语、<code>es</code> 西班牙语、<code>it</code> 意大利语、<code>pt</code> 葡萄牙语、<code>ru</code> 俄语。</p><p><b>国家/地区：</b><code>CN</code> 中国大陆、<code>HK</code> 中国香港、<code>TW</code> 中国台湾、<code>US</code> 美国、<code>GB</code>/<code>UK</code> 英国、<code>JP</code> 日本、<code>KR</code> 韩国、<code>FR</code> 法国、<code>DE</code> 德国、<code>IN</code> 印度、<code>TH</code> 泰国、<code>AU</code> 澳大利亚、<code>CA</code> 加拿大。</p></section>
-</div>`;
+  其他小姐姐:</code></pre><p>MetaTube 未返回对应字段时，该条件不会命中，会继续向后匹配。</p></section>
+        <section><h3>七、常用类型 ID</h3><p><code>12</code> 冒险、<code>14</code> 奇幻、<code>16</code> 动画、<code>18</code> 剧情、<code>27</code> 恐怖、<code>28</code> 动作、<code>35</code> 喜剧、<code>36</code> 历史、<code>37</code> 西部、<code>53</code> 惊悚、<code>80</code> 犯罪、<code>99</code> 纪录片、<code>878</code> 科幻、<code>9648</code> 悬疑、<code>10402</code> 音乐、<code>10749</code> 爱情、<code>10751</code> 家庭、<code>10752</code> 战争、<code>10759</code> 动作冒险、<code>10762</code> 儿童、<code>10764</code> 综艺、<code>10765</code> 科幻奇幻、<code>10767</code> 脱口秀、<code>10768</code> 战争与政治、<code>10770</code> 电视电影。</p></section>
+        <section><h3>八、常用语言与国家代码</h3><p><b>语言：</b><code>zh</code> 中文、<code>en</code> 英语、<code>ja</code> 日语、<code>ko</code> 韩语、<code>fr</code> 法语、<code>de</code> 德语、<code>es</code> 西班牙语、<code>it</code> 意大利语、<code>pt</code> 葡萄牙语、<code>ru</code> 俄语、<code>hi</code> 印地语、<code>th</code> 泰语。</p><p><b>国家或地区：</b><code>CN</code> 中国大陆、<code>HK</code> 中国香港、<code>TW</code> 中国台湾、<code>US</code> 美国、<code>GB</code>/<code>UK</code> 英国、<code>JP</code> 日本、<code>KR</code> 韩国、<code>KP</code> 朝鲜、<code>TH</code> 泰国、<code>IN</code> 印度、<code>SG</code> 新加坡、<code>FR</code> 法国、<code>DE</code> 德国、<code>IT</code> 意大利、<code>ES</code> 西班牙、<code>RU</code> 俄罗斯、<code>AU</code> 澳大利亚、<code>CA</code> 加拿大。</p></section>
+        <section><h3>九、检查、恢复默认与保存</h3><ul>
+          <li>编辑时会自动检查 YAML 格式、未知字段、非法类型 ID、错误年份和空条件，并在右侧列出问题。</li>
+          <li>未知字段不会生效；格式错误或非法值需要修正后才能保存。</li>
+          <li>点击标题右侧「恢复默认」会填入当前 MoviePilot 风格默认分类；需要点击「保存二级分类」后生效。</li>
+          <li>旧版内置默认分类会自动迁移；自定义分类不会修改。</li>
+          <li>已有文件不会自动移动，新整理的文件按新的分类规则放入对应目录。</li>
+        </ul></section>
+      </div>`;
     }
     return `<div class="modal modal-lg rules-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
       ${modalHeader("ORGANIZER RULES", title, subtitle)}
