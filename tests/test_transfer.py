@@ -991,6 +991,63 @@ class TransferServiceTests(unittest.TestCase):
         self.assertEqual([source["name"] for source in detail["sources"]], ["盘搜"])
         self.assertEqual(detail["total"], 1)
 
+    def test_tv_subscription_following_progress_groups_green_episodes(self) -> None:
+        self.service.add_subscription(
+            {"tmdb_id": "203367", "media_type": "tv", "title": "长安的荔枝"}
+        )
+        self.service.update_subscription_automation_settings({"check": {"enabled": True}})
+        self.service._save_subscription_state(
+            "tv-203367",
+            {
+                "last_check_at": "2026-12-21T08:00:00+00:00",
+                "last_result": "ok",
+                "last_message": "找到 3 条资源",
+                "seen_episodes": ["S01E01", "S01E02", "S02E01"],
+            },
+        )
+        item = next(
+            row
+            for row in self.service.get_subscriptions()["items"]
+            if row["id"] == "tv-203367"
+        )
+        progress = item["progress"]
+        self.assertEqual(progress["status"], "tracking")
+        self.assertEqual(progress["status_label"], "追更中")
+        self.assertEqual(progress["episode_count"], 3)
+        self.assertEqual(progress["latest"], "S02E01")
+        self.assertEqual(
+            [(season["season"], [ep["label"] for ep in season["episodes"]]) for season in progress["seasons"]],
+            [
+                (1, ["S01E01", "S01E02"]),
+                (2, ["S02E01"]),
+            ],
+        )
+        self.assertEqual(
+            self.service._extract_tv_episode_markers("测试剧 S01E01-E03 第2季第5集 全4集"),
+            ["S01E01", "S01E02", "S01E03", "S02E01", "S02E02", "S02E03", "S02E04", "S02E05"],
+        )
+
+    def test_manual_subscription_check_updates_following_progress(self) -> None:
+        self.service.add_subscription(
+            {"tmdb_id": "203367", "media_type": "tv", "title": "长安的荔枝"}
+        )
+        state = {
+            "last_check_at": "2026-12-21T09:00:00+00:00",
+            "last_result": "ok",
+            "last_message": "找到 1 条资源",
+            "seen_episodes": ["S01E01", "S01E02"],
+        }
+        with patch.object(
+            self.service, "_check_subscription_once", return_value=(state, 1)
+        ) as check:
+            result = self.service.check_subscription_now({"id": "tv-203367"})
+        check.assert_called_once()
+        self.assertTrue(result["ok"])
+        item = next(
+            row for row in result["subscriptions"]["items"] if row["id"] == "tv-203367"
+        )
+        self.assertEqual(item["progress"]["episodes"], ["S01E01", "S01E02"])
+
     def test_guanying_captcha_flow(self) -> None:
         self.service.update_subscription_settings(
             {

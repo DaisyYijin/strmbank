@@ -204,7 +204,7 @@
     state.organizerTab = typeof prefs.organizerTab === "string" ? prefs.organizerTab || "directories" : "directories";
     state.accountTab = prefs.accountTab === "aliyun" ? "aliyun" : "p115";
     const subscriptionTabPref = prefs.subscriptionTab === "settings" ? "sources" : prefs.subscriptionTab;
-    state.subscriptionTab = ["subscriptions", "automation", "sources"].includes(subscriptionTabPref)
+    state.subscriptionTab = ["subscriptions", "following", "automation", "sources"].includes(subscriptionTabPref)
       ? subscriptionTabPref
       : "subscriptions";
     state.subscriptionSourceKey = typeof prefs.subscriptionSourceKey === "string" ? prefs.subscriptionSourceKey : "";
@@ -1738,35 +1738,6 @@
         </div>
         ${resultsHtml}
       </section>
-      <section class="panel settings-card settings-card-wide subscription-list-panel">
-        <div class="card-title-row">
-          <div class="card-title">
-            <span class="card-title-icon">${icon("film", 19)}</span>
-            <div><h2>我的订阅</h2><p>共 ${items.length} 部影视</p></div>
-          </div>
-        </div>
-        ${items.length
-          ? `<div class="subscription-grid">${items
-              .map(
-                (item) => `<article class="subscription-card subscription-card-subscribed">
-                  ${subscriptionPosterHtml(item)}
-                  <div class="subscription-card-main">
-                    <span class="eyebrow">${item.media_type === "tv" ? "剧集" : "电影"}${item.year ? ` · ${esc(item.year)}` : ""}</span>
-                    <h3>${esc(item.title || "")}</h3>
-                    ${item.original_title && item.original_title !== item.title ? `<p class="subscription-original">${esc(item.original_title)}</p>` : ""}
-                    <p class="subscription-overview">${esc(item.overview || "TMDB 暂无简介")}</p>
-                    ${item.last_check_at ? `<p class="subscription-check-state">上次检查 ${esc(formatDateTime(item.last_check_at, true))}${item.last_check_message ? ` · ${esc(item.last_check_message)}` : ""}</p>` : ""}
-                    <div class="subscription-card-actions">
-                      <span class="badge badge-muted">TMDB ${esc(item.tmdb_id)}</span>
-                      <button class="btn btn-secondary btn-sm" type="button" data-action="view-subscription-detail" ${subscriptionDetailAttrs(item, item.id)}>${icon("search", 14)}查看详情</button>
-                      <button class="btn btn-ghost btn-danger-ghost btn-sm" type="button" data-action="remove-subscription" data-id="${esc(item.id)}">${icon("trash", 14)}取消订阅</button>
-                    </div>
-                  </div>
-                </article>`
-              )
-              .join("")}</div>`
-          : `<div class="empty-state compact"><span class="empty-icon">${icon("film", 22)}</span><h3>还没有订阅任何影视</h3><p>在上方搜索或筛选 TMDB，找到想看的电影或剧集后点击「订阅」。</p></div>`}
-      </section>
     </div>`;
   }
 
@@ -2004,14 +1975,111 @@
     }
   }
 
+  function subscriptionFollowingViewHtml(data) {
+    const items = Array.isArray(data.items) ? data.items : [];
+    const tvItems = items.filter((item) => item.media_type === "tv");
+    const tracking = items.filter((item) => item.progress?.status === "tracking").length;
+    const errors = items.filter((item) => item.progress?.status === "error").length;
+    const summary = [
+      ["我的订阅", items.length, "film"],
+      ["追更 / 监控中", tracking, "bell"],
+      ["剧集订阅", tvItems.length, "play"],
+      ["检查异常", errors, "alert"],
+    ];
+    const cardHtml = (item) => {
+      const progress = item.progress || {};
+      const isTv = item.media_type === "tv";
+      const seasons = Array.isArray(progress.seasons) ? progress.seasons : [];
+      const seasonHtml = seasons.map((season) => `<div class="following-season">
+        <div class="following-season-head"><strong>第 ${esc(season.season)} 季</strong><span>已订阅 ${(season.episodes || []).length} 集</span></div>
+        <div class="following-episode-grid">${(season.episodes || []).map((episode) => `<span class="following-episode-chip done" title="已订阅">${esc(episode.label)}</span>`).join("")}</div>
+      </div>`).join("");
+      const progressHtml = isTv
+        ? `<div class="following-progress">
+            <div class="following-progress-head"><span>追更进度</span><strong>${progress.latest ? esc(progress.latest) : "等待识别集数"}</strong><small>${progress.episode_count ? `共 ${esc(progress.episode_count)} 集` : "暂无已识别集数"}</small></div>
+            ${seasonHtml || `<p class="following-progress-empty">检查到资源后会按季显示已订阅的集数，已订阅的集数会用绿色标记。</p>`}
+          </div>`
+        : `<div class="following-movie-note">${icon("film", 14)}<span>电影订阅 · ${esc(progress.status_label || "等待检查")}</span></div>`;
+      return `<article class="subscription-card following-card ${isTv ? "following-card-tv" : "following-card-movie"}">
+        ${subscriptionPosterHtml(item)}
+        <div class="subscription-card-main">
+          <div class="following-card-top">
+            <span class="eyebrow">${isTv ? "剧集" : "电影"}${item.year ? ` · ${esc(item.year)}` : ""}</span>
+            <span class="following-status-pill tone-${esc(progress.tone || "muted")}">${esc(progress.status_label || "等待检查")}</span>
+          </div>
+          <h3>${esc(item.title || "")}</h3>
+          ${item.original_title && item.original_title !== item.title ? `<p class="subscription-original">${esc(item.original_title)}</p>` : ""}
+          <div class="following-meta">
+            <span class="following-subscribed-badge">${icon("check", 12)}已订阅</span>
+            <span>${item.last_check_at ? `上次检查 ${esc(formatDateTime(item.last_check_at, true))}` : "尚未检查过"}</span>
+          </div>
+          ${item.last_check_message ? `<p class="following-message">${esc(item.last_check_message)}</p>` : ""}
+          ${progressHtml}
+          <div class="subscription-card-actions">
+            <span class="badge badge-muted">TMDB ${esc(item.tmdb_id)}</span>
+            <button class="btn btn-primary btn-sm" type="button" data-action="check-subscription-now" data-id="${esc(item.id)}">${icon("refresh", 14)}检查更新</button>
+            <button class="btn btn-secondary btn-sm" type="button" data-action="view-subscription-detail" ${subscriptionDetailAttrs(item, item.id)}>${icon("search", 14)}查看详情</button>
+            <button class="btn btn-ghost btn-danger-ghost btn-sm" type="button" data-action="remove-subscription" data-id="${esc(item.id)}">${icon("trash", 14)}取消订阅</button>
+          </div>
+        </div>
+      </article>`;
+    };
+    return `<div class="cinema-subscriptions subscription-following-page">
+      <section class="panel settings-card settings-card-wide subscription-following-panel">
+        <div class="card-title-row">
+          <div class="card-title">
+            <span class="card-title-icon">${icon("film", 19)}</span>
+            <div><h2>我的订阅</h2><p>查看已订阅影视、订阅状态与追更进度；剧集按季显示已订阅集数。</p></div>
+          </div>
+          <div class="form-actions"><button class="btn btn-secondary btn-sm" type="button" data-action="refresh-following">${icon("refresh", 14)}刷新</button></div>
+        </div>
+        <div class="following-summary-grid">${summary.map(([label, value, iconName]) => `<div class="following-summary-item"><span>${icon(iconName, 16)}</span><div><strong>${esc(value)}</strong><small>${esc(label)}</small></div></div>`).join("")}</div>
+        ${items.length
+          ? `<div class="subscription-grid following-grid">${items.map(cardHtml).join("")}</div>`
+          : `<div class="empty-state compact"><span class="empty-icon">${icon("film", 22)}</span><h3>还没有订阅任何影视</h3><p>在「影视订阅」中搜索或筛选 TMDB，找到想看的电影或剧集后点击「订阅」。</p></div>`}
+      </section>
+    </div>`;
+  }
+
+  async function refreshFollowingSubscriptions(button = null) {
+    if (button) setButtonBusy(button, true, "刷新中…");
+    try {
+      state.subscriptions = await api("/api/subscriptions");
+      if (state.view === "subscriptions" && state.subscriptionTab === "following") render();
+      if (button) showToast("订阅列表已刷新", "success");
+    } catch (error) {
+      if (error.status !== 401) showToast(error.message || "刷新订阅列表失败", "error");
+      if (button && document.body.contains(button)) setButtonBusy(button, false);
+    }
+  }
+
+  async function checkSubscriptionNow(button, id) {
+    if (!id) return;
+    if (button) setButtonBusy(button, true, "检查中…");
+    try {
+      const data = await api("/api/subscriptions/check-now", {
+        method: "POST",
+        body: { id },
+        timeoutMs: 180000,
+      });
+      if (data.subscriptions) state.subscriptions = data.subscriptions;
+      showToast(data.message || "订阅检查完成", "success");
+      render();
+    } catch (error) {
+      if (error.status !== 401) showToast(error.message || "订阅检查失败", "error");
+      if (button && document.body.contains(button)) setButtonBusy(button, false);
+    }
+  }
+
   function subscriptionsViewHtml() {
     const data = state.subscriptions;
     if (!data) return loadingPanelHtml("正在读取影视订阅…");
-    const tab = ["subscriptions", "automation", "sources"].includes(state.subscriptionTab)
+    const tab = ["subscriptions", "following", "automation", "sources"].includes(state.subscriptionTab)
       ? state.subscriptionTab
       : "subscriptions";
     const tabs = [
       ["subscriptions", "sparkles", "影视订阅"],
+      ["following", "film", "我的订阅"],
       ["automation", "sliders", "订阅设置"],
       ["sources", "server", "订阅源"],
     ];
@@ -2026,7 +2094,9 @@
         ? subscriptionSettingsViewHtml()
         : tab === "automation"
           ? subscriptionAutomationViewHtml(data)
-          : subscriptionDiscoverViewHtml(data);
+          : tab === "following"
+            ? subscriptionFollowingViewHtml(data)
+            : subscriptionDiscoverViewHtml(data);
     return `<div class="subscription-page">${tabsHtml}${content}</div>`;
   }
 
@@ -7630,13 +7700,19 @@ KR 韩国/南朝鲜 · PT 葡萄牙 · MN 蒙古国/蒙古</code></pre></details
         break;
       }
       case "switch-subscription-tab": {
-        const nextTab = ["subscriptions", "automation", "sources"].includes(actionEl.dataset.tab)
+        const nextTab = ["subscriptions", "following", "automation", "sources"].includes(actionEl.dataset.tab)
           ? actionEl.dataset.tab
           : "subscriptions";
         state.subscriptionTab = nextTab;
         render();
         break;
       }
+      case "refresh-following":
+        await refreshFollowingSubscriptions(actionEl);
+        break;
+      case "check-subscription-now":
+        await checkSubscriptionNow(actionEl, actionEl.dataset.id || "");
+        break;
       case "select-subscription-automation": {
         const nextSection = ["check", "filters", "notify", "transfer", "limits"].includes(
           actionEl.dataset.section

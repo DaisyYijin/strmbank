@@ -6741,3 +6741,50 @@ html[data-theme="dark"] .emby-media-complete { color: #86efac; }
 .scraper-upload-target-row input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(255, 122, 69, .08); }
 .scraper-upload-target-row small { color: var(--muted); font-size: 11px; line-height: 1.55; }
 .scraper-upload-target-row small code { color: var(--text-soft); }
+/* My subscriptions / follow-up progress tab */
+.subscription-following-panel { padding-bottom: 16px; }
+.following-summary-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px; margin: 4px 0 14px; }
+.following-summary-item { display: flex; align-items: center; gap: 9px; padding: 10px 11px; border: 1px solid var(--line); border-radius: 11px; background: var(--panel-2); }
+.following-summary-item > span { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 9px; background: var(--accent-soft); color: var(--accent-strong); flex: 0 0 auto; }
+.following-summary-item div { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.following-summary-item strong { color: var(--text); font-size: 17px; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.following-summary-item small { color: var(--muted); font-size: 10.5px; white-space: nowrap; }
+.following-grid { grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); }
+.following-card { align-items: flex-start; }
+.following-card .subscription-poster { flex: 0 0 88px; width: 88px; height: 132px; }
+.following-card .subscription-card-main { min-width: 0; }
+.following-card-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 5px 8px; }
+.following-status-pill { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 999px; font-size: 10.5px; font-weight: 700; white-space: nowrap; }
+.following-status-pill.tone-green { color: #15803d; background: rgba(34, 197, 94, .14); }
+.following-status-pill.tone-amber { color: #b45309; background: rgba(245, 158, 11, .15); }
+.following-status-pill.tone-red { color: #b91c1c; background: rgba(239, 68, 68, .13); }
+.following-status-pill.tone-muted { color: var(--muted); background: var(--panel-3); }
+html[data-theme="dark"] .following-status-pill.tone-green { color: #86efac; }
+html[data-theme="dark"] .following-status-pill.tone-amber { color: #fcd34d; }
+html[data-theme="dark"] .following-status-pill.tone-red { color: #fca5a5; }
+.following-card h3 { margin-top: 5px; }
+.following-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 10px; margin-top: 7px; color: var(--muted); font-size: 11px; }
+.following-subscribed-badge { display: inline-flex; align-items: center; gap: 3px; color: #15803d; font-weight: 650; }
+html[data-theme="dark"] .following-subscribed-badge { color: #86efac; }
+.following-message { margin: 5px 0 0; color: var(--text-soft); font-size: 11.5px; line-height: 1.5; }
+.following-progress { margin-top: 9px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); }
+.following-progress-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 8px; margin-bottom: 7px; }
+.following-progress-head span { color: var(--muted); font-size: 11px; }
+.following-progress-head strong { color: var(--text); font-size: 12.5px; }
+.following-progress-head small { margin-left: auto; color: var(--muted); font-size: 10.5px; }
+.following-progress-empty { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.55; }
+.following-season + .following-season { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); }
+.following-season-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 5px; }
+.following-season-head strong { color: var(--text-soft); font-size: 11.5px; }
+.following-season-head span { color: var(--muted); font-size: 10.5px; }
+.following-episode-grid { display: flex; flex-wrap: wrap; gap: 4px; }
+.following-episode-chip { display: inline-flex; align-items: center; justify-content: center; min-width: 58px; height: 23px; padding: 0 6px; border-radius: 6px; font-family: var(--mono); font-size: 10px; font-weight: 650; }
+.following-episode-chip.done { color: #15803d; background: rgba(34, 197, 94, .14); border: 1px solid rgba(34, 197, 94, .28); }
+html[data-theme="dark"] .following-episode-chip.done { color: #86efac; }
+.following-movie-note { display: flex; align-items: center; gap: 5px; margin-top: 8px; padding: 8px 9px; border-radius: 9px; background: var(--panel-2); color: var(--muted); font-size: 11px; }
+.following-card .subscription-card-actions { margin-top: 9px; }
+@media (max-width: 900px) { .following-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) {
+  .following-grid { grid-template-columns: 1fr; }
+  .following-card .subscription-poster { flex-basis: 70px; width: 70px; height: 105px; }
+}

@@ -3397,6 +3397,18 @@ class AppService:
             wash_strategy=wash_strategy,
             subscription=subscription,
         )
+        if str(subscription.get("media_type") or "").lower() == "tv":
+            episode_markers = {
+                str(value) for value in state.get("seen_episodes") or [] if str(value)
+            }
+            for item in filtered:
+                if isinstance(item, dict):
+                    episode_markers.update(
+                        self._extract_tv_episode_markers(
+                            f"{item.get('title') or ''} {item.get('name') or ''}"
+                        )
+                    )
+            state["seen_episodes"] = sorted(episode_markers)
         limit = int(limit_resources or 0)
         seen = [url for url in state.get("seen_urls") or [] if isinstance(url, str)]
         new_items: list[dict] = []
@@ -5560,6 +5572,105 @@ class AppService:
             },
         }
 
+    @staticmethod
+    def _extract_tv_episode_markers(text: object) -> list[str]:
+        source = str(text or "")
+        if not source:
+            return []
+        markers: set[str] = set()
+        for match in re.finditer(
+            r"(?i)(?<![a-z0-9])s(\d{1,2})[ ._-]?e(\d{1,3})(?:\s*(?:-|~|—|–|至)\s*e?(\d{1,3}))?",
+            source,
+        ):
+            season = int(match.group(1))
+            start = int(match.group(2))
+            end = int(match.group(3) or start)
+            if season < 0 or season > 50 or start < 1 or end < start or end > 500:
+                continue
+            for episode in range(start, end + 1):
+                markers.add(f"S{season:02d}E{episode:02d}")
+        seasons = [int(value) for value in re.findall(r"第\s*(\d{1,2})\s*季", source)]
+        season_numbers = seasons or [1]
+        episodes = [int(value) for value in re.findall(r"第\s*(\d{1,4})\s*集", source)]
+        full_counts = [int(value) for value in re.findall(r"(?:全|共)\s*(\d{1,4})\s*集", source)]
+        full_counts.extend(int(value) for value in re.findall(r"(\d{1,4})\s*集全", source))
+        for season in season_numbers:
+            if season < 0 or season > 50:
+                continue
+            for episode in episodes:
+                if 1 <= episode <= 500:
+                    markers.add(f"S{season:02d}E{episode:02d}")
+            for count in full_counts:
+                for episode in range(1, min(count, 500) + 1):
+                    markers.add(f"S{season:02d}E{episode:02d}")
+        return sorted(markers)
+
+    @staticmethod
+    def _subscription_progress(
+        media_type: str, state: dict, check_enabled: bool
+    ) -> dict:
+        last_check_at = str(state.get("last_check_at") or "")
+        last_result = str(state.get("last_result") or "")
+        if last_check_at and last_result == "error":
+            status, label, tone = "error", "检查异常", "red"
+        elif last_check_at and last_result == "empty":
+            status, label, tone = "empty", "暂未找到资源", "amber"
+        elif last_check_at and last_result == "ok":
+            status = "tracking"
+            if check_enabled:
+                label = "追更中" if media_type == "tv" else "资源监控中"
+            else:
+                label = "已有资源"
+            tone = "green"
+        elif not check_enabled:
+            status, label, tone = "paused", "自动检查未启用", "muted"
+        elif not last_check_at:
+            status, label, tone = "waiting", "等待首次检查", "amber"
+        else:
+            status, label, tone = "idle", "等待检查", "muted"
+        seen_episodes = sorted(
+            {str(value) for value in state.get("seen_episodes") or [] if str(value)}
+        )
+        seasons: dict[int, list[int]] = {}
+        for marker in seen_episodes:
+            match = re.fullmatch(r"S(\d{1,2})E(\d{1,3})", marker)
+            if not match:
+                continue
+            seasons.setdefault(int(match.group(1)), []).append(int(match.group(2)))
+        season_rows = [
+            {
+                "season": season,
+                "episodes": [
+                    {"episode": episode, "label": f"S{season:02d}E{episode:02d}"}
+                    for episode in sorted(set(values))
+                ],
+            }
+            for season, values in sorted(seasons.items())
+        ]
+        latest = ""
+        if seen_episodes:
+            latest = max(
+                (
+                    (int(match.group(1)), int(match.group(2)), value)
+                    for value in seen_episodes
+                    if (match := re.fullmatch(r"S(\d{1,2})E(\d{1,3})", value))
+                ),
+                default=(0, 0, ""),
+            )[2]
+        return {
+            "status": status,
+            "status_label": label,
+            "tone": tone,
+            "check_enabled": check_enabled,
+            "episode_count": len(seen_episodes),
+            "episodes": seen_episodes,
+            "latest": latest,
+            "seasons": season_rows,
+            "last_check_at": last_check_at,
+            "last_check_result": last_result,
+            "last_check_message": str(state.get("last_message") or ""),
+        }
+
     def get_subscriptions(self) -> dict:
         with self.db() as conn:
             raw = _meta(conn).get("media_subscriptions", "[]")
@@ -5568,6 +5679,8 @@ class AppService:
         except (TypeError, json.JSONDecodeError):
             stored = []
         states = self._load_subscription_states()
+        automation = self.get_subscription_automation_settings()
+        check_enabled = bool((automation.get("check") or {}).get("enabled"))
         items: list[dict] = []
         if isinstance(stored, list):
             for item in stored:
@@ -5578,9 +5691,11 @@ class AppService:
                 title = str(item.get("title") or "").strip()
                 if not tmdb_id or media_type not in {"movie", "tv"} or not title:
                     continue
+                subscription_id = f"{media_type}-{tmdb_id}"
+                state = states.get(subscription_id) or {}
                 items.append(
                     {
-                        "id": f"{media_type}-{tmdb_id}",
+                        "id": subscription_id,
                         "tmdb_id": tmdb_id,
                         "media_type": media_type,
                         "title": title,
@@ -5589,17 +5704,11 @@ class AppService:
                         "overview": str(item.get("overview") or "").strip(),
                         "poster_url": str(item.get("poster_url") or "").strip(),
                         "subscribed_at": str(item.get("subscribed_at") or "").strip(),
-                        "last_check_at": str(
-                            (states.get(f"{media_type}-{tmdb_id}") or {}).get("last_check_at")
-                            or ""
-                        ),
-                        "last_check_result": str(
-                            (states.get(f"{media_type}-{tmdb_id}") or {}).get("last_result")
-                            or ""
-                        ),
-                        "last_check_message": str(
-                            (states.get(f"{media_type}-{tmdb_id}") or {}).get("last_message")
-                            or ""
+                        "last_check_at": str(state.get("last_check_at") or ""),
+                        "last_check_result": str(state.get("last_result") or ""),
+                        "last_check_message": str(state.get("last_message") or ""),
+                        "progress": self._subscription_progress(
+                            media_type, state, check_enabled
                         ),
                     }
                 )
@@ -5608,7 +5717,53 @@ class AppService:
             "items": items,
             "total": len(items),
             "tmdb_configured": bool(str(settings.get("tmdb_api_key") or "").strip()),
-            "automation": self.get_subscription_automation_settings(),
+            "automation": automation,
+        }
+
+    def check_subscription_now(self, payload: object) -> dict:
+        if not isinstance(payload, dict):
+            raise ServiceError("订阅检查参数格式有误", 400, "invalid_subscription_check")
+        subscription_id = str(payload.get("id") or "").strip()
+        if not subscription_id:
+            raise ServiceError("缺少订阅编号", 400, "invalid_subscription_id")
+        item = next(
+            (
+                row
+                for row in self.get_subscriptions().get("items") or []
+                if str(row.get("id") or "") == subscription_id
+            ),
+            None,
+        )
+        if not item:
+            raise ServiceError("订阅不存在或已经取消", 404, "subscription_not_found")
+        if not self._subscription_check_lock.acquire(blocking=False):
+            raise ServiceError("已有订阅检查正在运行，请稍后再试", 409, "subscription_check_busy")
+        try:
+            automation = self.get_subscription_automation_settings()
+            state = dict(self._load_subscription_states().get(subscription_id) or {})
+            budget = max(1, int((automation.get("limits") or {}).get("max_resources") or 50))
+            try:
+                state, _ = self._check_subscription_once(
+                    item, state, automation, datetime.now(timezone.utc), budget
+                )
+            except Exception as exc:  # noqa: BLE001
+                state.update(
+                    {
+                        "last_check_at": datetime.now(timezone.utc).isoformat(),
+                        "last_result": "error",
+                        "last_message": str(exc)[:200],
+                    }
+                )
+                self._save_subscription_state(subscription_id, state)
+                raise ServiceError(f"订阅检查失败：{str(exc)[:200]}", 502, "subscription_check_failed") from exc
+            self._save_subscription_state(subscription_id, state)
+        finally:
+            if self._subscription_check_lock.locked():
+                self._subscription_check_lock.release()
+        return {
+            "ok": True,
+            "message": f"{item.get('title') or '订阅'} 检查完成",
+            "subscriptions": self.get_subscriptions(),
         }
 
     def add_subscription(self, payload: object) -> dict:
