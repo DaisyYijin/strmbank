@@ -5879,7 +5879,8 @@ html[data-theme="light"] .tag-chip {
 .cinema-search-icon { display: inline-flex; flex: 0 0 auto; color: rgba(255, 255, 255, .72); }
 .cinema-search-form input { flex: 1; min-width: 0; height: 100%; padding: 0 12px; border: 0; outline: 0; background: transparent; color: #fff; font-size: 14px; }
 .cinema-search-form input::placeholder { color: rgba(255, 255, 255, .68); }
-.cinema-search-button { flex: 0 0 auto; height: 38px; padding: 0 24px; border: 0; border-radius: 999px; background: linear-gradient(135deg, #ff9b3d, #f2751c); color: #1b0d04; font-weight: 800; cursor: pointer; }
+.cinema-search-button { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 38px; padding: 0 24px; border: 0; border-radius: 999px; background: linear-gradient(135deg, #ff9b3d, #f2751c); color: #1b0d04; font-weight: 800; line-height: 1; white-space: nowrap; cursor: pointer; }
+.cinema-search-button .spinner { flex: 0 0 auto; width: 15px; height: 15px; margin: 0; vertical-align: middle; }
 .cinema-filter-row { display: flex; gap: 6px; }
 .cinema-filter { padding: 7px 12px; border: 1px solid rgba(255, 255, 255, .2); border-radius: 999px; background: rgba(255, 255, 255, .07); color: rgba(255, 255, 255, .8); font-size: 12px; cursor: pointer; }
 .cinema-filter.active { border-color: rgba(255, 155, 61, .8); color: #ffb168; background: rgba(255, 130, 40, .16); }
