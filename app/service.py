@@ -276,6 +276,7 @@ class AppService:
             directory.mkdir(parents=True, exist_ok=True)
         self._migrate_legacy_database()
         init_db(config.db_path)
+        self._migrate_legacy_logo()
         self._migrate_legacy_p115_account()
         self._migrate_legacy_media_paths()
         self._migrate_default_sync_output()
@@ -344,6 +345,29 @@ class AppService:
             if source.exists() and not destination.exists():
                 shutil.move(str(source), str(destination))
         logger.info("已将旧数据库从 %s 迁移到 %s", legacy, target)
+
+    def _migrate_legacy_logo(self) -> None:
+        legacy_dir = (self.config.config_dir / "logo").resolve()
+        target_dir = self.config.logo_dir.resolve()
+        if legacy_dir == target_dir:
+            return
+        try:
+            with self.db() as conn:
+                filename = str(_meta(conn).get("logo_file") or "").strip()
+            if not re.fullmatch(
+                r"[A-Za-z0-9][A-Za-z0-9._-]{0,90}\.(?:png|jpg|jpeg|webp|gif)",
+                filename,
+            ):
+                return
+            source = legacy_dir / filename
+            target = target_dir / filename
+            if source.is_file() and not target.exists():
+                target_dir.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(source), str(target))
+            if legacy_dir.is_dir() and not any(legacy_dir.iterdir()):
+                legacy_dir.rmdir()
+        except OSError:
+            logger.warning("迁移旧 Logo 文件失败", exc_info=True)
 
     @contextmanager
     def db(self):
