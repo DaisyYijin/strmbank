@@ -506,12 +506,21 @@ def _p115_dirs_from_entries(entries: object, base_path: str) -> list[dict]:
             continue
         is_dir = attr.get("is_dir")
         if is_dir is None:
-            if "fc" in attr:
+            if "n" in attr:
+                is_dir = "fid" not in attr
+            elif "fn" in attr:
                 is_dir = str(attr.get("fc")) == "0"
-            elif "sha" in attr:
-                is_dir = not attr.get("sha")
-            elif "sha1" in attr:
-                is_dir = not attr.get("sha1")
+            elif "file_name" in attr or "category_name" in attr:
+                if "file_category" in attr:
+                    is_dir = str(attr.get("file_category")) == "0"
+                elif "sha1" in attr:
+                    is_dir = not attr.get("sha1")
+                elif "file_sha1" in attr:
+                    is_dir = not attr.get("file_sha1")
+                elif "category_id" in attr:
+                    is_dir = "file_id" not in attr
+                else:
+                    is_dir = not ("file_size" in attr or "size" in attr)
             elif "cid" in attr:
                 is_dir = "fid" not in attr
             elif "f" in attr:
@@ -520,7 +529,14 @@ def _p115_dirs_from_entries(entries: object, base_path: str) -> list[dict]:
                 is_dir = not ("s" in attr or "fs" in attr)
         if not is_dir:
             continue
-        name = str(attr.get("n") or attr.get("name") or attr.get("file_name") or "").strip()
+        name = str(
+            attr.get("n")
+            or attr.get("name")
+            or attr.get("file_name")
+            or attr.get("category_name")
+            or attr.get("fn")
+            or ""
+        ).strip()
         if not name:
             continue
         child = posixpath.join(base_path, name)
@@ -532,6 +548,8 @@ def _p115_dirs_from_entries(entries: object, base_path: str) -> list[dict]:
             raw_id = attr.get("id")
         if raw_id in (None, ""):
             raw_id = attr.get("file_id")
+        if raw_id in (None, ""):
+            raw_id = attr.get("category_id")
         try:
             child_cid = str(int(raw_id)) if raw_id not in (None, "") else None
         except (TypeError, ValueError):
