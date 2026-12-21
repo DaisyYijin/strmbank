@@ -2560,7 +2560,7 @@ class AppService:
                 "description": "观影站内账号登录；站点更换域名后更新站点地址并重新登录。",
                 "browser_mode": True,
                 "fields": [
-            {"key": "base_url", "label": "站点地址", "type": "url", "default": "https://教父.com", "placeholder": "https://教父.com", "help": "观影经常更换域名，搜索失败时到站点首页查看最新地址。"},
+            {"key": "base_url", "label": "站点地址", "type": "url", "default": "https://www.xn--wcv59z.com", "placeholder": "https://www.xn--wcv59z.com", "help": "观影经常更换域名，搜索失败时到站点首页查看最新地址。"},
                     {"key": "username", "label": "账号 / 邮箱", "type": "text", "default": "", "placeholder": "用户名 / 邮箱", "help": "观影站内账号，搜索和详情需要登录态。"},
                     {"key": "password", "label": "密码", "type": "password", "secret": True, "default": "", "placeholder": "密码", "help": "观影站内账号密码。"},
                 ],

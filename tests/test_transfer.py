@@ -455,6 +455,10 @@ class TransferServiceTests(unittest.TestCase):
             ["base_url", "username", "password"],
         )
         self.assertEqual(
+            fields_by_name["观影"]["base_url"]["value"],
+            "https://www.xn--wcv59z.com",
+        )
+        self.assertEqual(
             list(fields_by_name["不太灵影视"]),
             ["base_url", "username", "password"],
         )
