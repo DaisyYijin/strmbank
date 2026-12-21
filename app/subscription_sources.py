@@ -112,6 +112,12 @@ def _normalize_base(value: str, default: str = "") -> str:
         hostname = (parsed.hostname or "").encode("idna").decode("ascii")
         if not hostname:
             return ""
+        # The Guanying site redirects the apex domain to www. A POST to the
+        # apex host would be converted to GET while following the redirect,
+        # dropping the captcha/POW form body. Normalize to the canonical host
+        # before any request is sent.
+        if hostname == "xn--wcv59z.com":
+            hostname = "www.xn--wcv59z.com"
         netloc = hostname + (f":{parsed.port}" if parsed.port else "")
         path = urllib.parse.quote(parsed.path or "/", safe="/%:@")
         return urllib.parse.urlunsplit((parsed.scheme.lower(), netloc, path, "", "")).rstrip("/")
@@ -578,7 +584,10 @@ def _guanying_captcha_response_ok(payload: object, body: str = "") -> bool:
                     return True
                 if value is False or str(value).strip().lower() in {"0", "false", "fail", "error"}:
                     return False
-        if str(payload.get("code")) in {"0", "1", "200"}:
+        # The site's captcha JS treats only code 200 as success. In
+        # particular, a wrong click returns {"code":0}, which must not be
+        # mistaken for success (login uses 0/200 differently).
+        if str(payload.get("code")) in {"1", "200"}:
             return True
         nested = payload.get("data")
         if isinstance(nested, dict):

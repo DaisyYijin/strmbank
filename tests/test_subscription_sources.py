@@ -173,7 +173,8 @@ class SubscriptionSourceTests(unittest.TestCase):
         ):
             result = subscription_sources._guanying_search("https://教父.com", "user", "pass", "测试")
         self.assertEqual(result["status"], "empty")
-        self.assertTrue(seen[0].startswith("https://xn--"))
+        self.assertEqual(subscription_sources._normalize_base("https://教父.com"), "https://www.xn--wcv59z.com")
+        self.assertTrue(seen[0].startswith("https://www.xn--"))
 
     def test_guanying_login_solves_pow_and_retries(self) -> None:
         responses = [
@@ -227,7 +228,6 @@ class SubscriptionSourceTests(unittest.TestCase):
     def test_guanying_captcha_check_accepts_success_formats(self) -> None:
         for body in (
             b'{"code":1}',
-            b'{"code":0,"msg":"ok"}',
             b'{"code":"200","msg":"success"}',
             b'{"success":true}',
             b"1",

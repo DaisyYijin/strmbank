@@ -4880,8 +4880,6 @@ class AppService:
                 session["password"],
                 points,
                 browser_config,
-                session.get("image_width") or 350,
-                session.get("image_height") or 200,
             )
             if result.get("ok"):
                 with self._subscription_captcha_lock:
@@ -4899,11 +4897,9 @@ class AppService:
                     },
                 )
             return result
-        info = _guanying_captcha_info(
-            points,
-            int(session.get("image_width") or 350),
-            int(session.get("image_height") or 200),
-        )
+        # The site draws the image into a 350x200 canvas and validates the
+        # click coordinates in that canvas coordinate space.
+        info = _guanying_captcha_info(points)
         ok, message = _guanying_captcha_check(session["opener"], session["base"], info)
         if not ok:
             return {"ok": False, "need_captcha": True, "message": message}

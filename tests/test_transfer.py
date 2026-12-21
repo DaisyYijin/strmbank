@@ -1083,7 +1083,7 @@ class TransferServiceTests(unittest.TestCase):
         self.assertTrue(verified["ok"])
         self.assertEqual(verified["message"], "观影账号登录通过")
         passed_info = check.call_args.args[2]
-        self.assertEqual(passed_info, "24,36-48,60-72,84;420;240")
+        self.assertEqual(passed_info, "20,30-40,50-60,70;350;200")
 
     def test_discover_subscriptions_builds_tmdb_filters(self) -> None:
         class FakeSettings(dict):
