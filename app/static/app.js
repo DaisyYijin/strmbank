@@ -4602,86 +4602,85 @@ const yamlAnalysisTimers = {};
         <section><h3>八、恢复默认与保存</h3><ul><li>每项规则旁都有「恢复默认」，点击后会把输入框替换为当前版本的内置规则，并立即刷新示例。</li><li>恢复默认不会自动写入配置，需要点击页面底部「保存重命名规则」后才生效。</li><li>之前版本的内置默认规则会在读取配置时自动迁移；自定义模板不会被覆盖。</li><li>修改只影响之后整理的文件，不会批量重命名已经入库的文件。</li></ul></section>
       </div>`;
     } else if (rule === "wash") {
-      title = "洗版策略 YAML 说明";
-      subtitle = "策略匹配、优先级规则与示例";
+      title = "洗版策略说明";
+      subtitle = "策略选择、洗版模式、优先级与落选规则";
       body = `<div class="rule-doc">
-<section><h3>一、YAML 结构与选择顺序</h3><ul>
-<li>顶层可以写多个命名策略的映射，也可以写策略列表（列表项可带 <code>name</code>）。</li>
-<li>每条策略先按 <code>media_type</code> 和 <code>category</code> 过滤，只有适配当前影视的策略才参与匹配。</li>
-<li>优先选择 <code>priority_level</code> 能匹配当前视频的策略；其次选择没有 <code>priority_level</code> 的兜底策略；都没有时按策略顺序回退。</li>
-<li>策略从前到后排列；建议最后保留一条不限定 <code>media_type</code> 和 <code>category</code> 的兜底策略。</li>
-<li><code>mode</code> 未填写时默认为 <code>replace</code>；<code>replace</code> 有 <code>priority_level</code> 时按优先级，没有时使用内置画质评分。</li>
-</ul><pre><code>电影洗版:
-  mode: replace
+        <section><h3>一、洗版的作用与匹配对象</h3><ul>
+          <li>整理时，如果目标媒体库中已经存在同一部电影、同一集剧集或同一番号的小姐姐，就会按洗版策略决定：保留新版替换旧版、保留旧版跳过新版，或让两个版本共存。</li>
+          <li>电影按「片名 + 年份」判断同一作品；剧集按「片名 + 季号 + 集号」判断同一集；小姐姐按规范化后的番号判断同一作品。</li>
+          <li>新版和旧版文件的名称、清晰度、片源、画面特效和体积会参与比较。旧版被替换、新版被跳过或被挡下时，落选文件会进入 <code>old_version_target</code> 指定的目录。</li>
+        </ul></section>
+        <section><h3>二、YAML 结构与策略选择顺序</h3><ul>
+          <li>顶层可以写多个命名策略的映射（键名就是策略名），也可以写策略列表；列表项需要 <code>name</code> 字段。</li>
+          <li>每条策略可以先用 <code>media_type</code> 和 <code>category</code> 过滤适用范围，只有适配当前影视的策略才参与选择。</li>
+          <li><code>media_type</code> 支持 <code>movie</code>、<code>tv</code>、<code>adult</code>；省略或 <code>all</code> 表示全部。</li>
+          <li><code>category</code> 可写二级分类完整路径或任意一级目录名，例如 <code>华语电影</code>、<code>电影/华语电影</code>；也可用列表或逗号分隔多个分类。</li>
+          <li>选择顺序：优先选择 <code>priority_level</code> 能匹配当前文件的适用策略；其次选择没有 <code>priority_level</code> 的适用策略；如果都没有，则使用第一条适用策略，再回退到没有限定媒体类型和分类的策略。</li>
+          <li>建议最后保留一条不限定 <code>media_type</code> 和 <code>category</code> 的兜底策略，避免新分类没有规则可用。</li>
+        </ul></section>
+        <section><h3>三、mode 洗版模式</h3><div class="rule-token-table">
+          <div><code>replace</code><span>默认模式。有优先级时按优先级；没有优先级时按内置画质评分；再相同则按 <code>prefer.size</code></span><em>replace 或省略 mode</em></div>
+          <div><code>better</code><span>旧版兼容写法，按内置画质评分洗版；等价于没有优先级的 replace</span><em>better</em></div>
+          <div><code>always</code><span>不考虑画质，新版总是替换旧版</span><em>always</em></div>
+          <div><code>coexist</code><span>保留多个版本，自动处理重名并共存入库</span><em>coexist</em></div>
+          <div><code>skip</code><span>只要已有同一作品或同一集，新版直接跳过并进入落选目录</span><em>skip</em></div>
+          <div><code>max_size</code><span>先比较优先级；优先级相同时保留体积更大的版本</span><em>max_size</em></div>
+          <div><code>min_size</code><span>先比较优先级；优先级相同时保留体积更小的版本</span><em>min_size</em></div>
+        </div></section>
+        <section><h3>四、priority_level 优先级</h3><ul>
+          <li><code>priority_level</code> 是从上到下的列表，越靠前优先级越高；第一条命中的条件决定优先级，命中越靠前越优先，未命中任何条件的优先级为 0。</li>
+          <li>同一行写多个字段时是 AND，必须全部满足；同一字段多个值用英文逗号分隔，是 OR；值前加 <code>!</code> 表示排除。</li>
+          <li>每个优先级必须是非空映射，字段名必须是受支持的重命名变量或 MetaTube 字段，条件不能为空。</li>
+          <li>条件按包含匹配处理，并兼容常见别名：<code>4k</code> / <code>2160</code> → <code>2160p</code>、<code>1080</code> → <code>1080p</code>、<code>blu-ray</code> → <code>bluray</code>、<code>webdl</code> → <code>web-dl</code>。</li>
+          <li>常用字段：<code>resource_team</code> 制作组、<code>resource_source</code> 来源/发布组、<code>resource_pix</code> 分辨率、<code>resource_type</code> 片源类型、<code>resource_effect</code> 画面特效、<code>resource_version</code> 版本、<code>video_encode</code> 视频编码、<code>audio_encode</code> 音频编码、<code>fps</code> 帧率、<code>title</code> 片名、<code>year</code> 年份、<code>season</code> 季号、<code>episode</code> 集号、<code>season_episode</code> 季集。</li>
+          <li>小姐姐还可使用 <code>adult_censored</code>、<code>actress</code>、<code>performers</code>、<code>studio</code>、<code>series</code>、<code>genres</code>、<code>tags</code>、<code>meta_provider</code>、<code>meta_id</code> 等 MetaTube 字段；未返回的字段不会命中。</li>
+        </ul><pre><code>电影优先:
   media_type: movie
-  scope: all
+  mode: replace
   priority_level:
     - resource_team: "WiKi"
       resource_effect: "!DV"
     - resource_pix: "2160p,4k"
       resource_type: "BluRay"
-  old_version_target: existing
-默认洗版:
-  mode: max_size</code></pre></section>
-<section><h3>二、策略字段字典</h3><div class="rule-token-table">
-<div><code>name</code><span>策略名称；仅列表写法需要；映射写法直接使用键名</span><em>电影洗版</em></div>
-<div><code>mode</code><span>洗版方式；省略默认 replace</span><em>replace / max_size / min_size / coexist / skip / better / always</em></div>
-<div><code>media_type</code><span>限定媒体类型；省略或 all 表示全部</span><em>movie / tv / adult / all</em></div>
-<div><code>category</code><span>限定二级分类；可用逗号或列表；匹配完整分类名或任意一级分类片段</span><em>华语电影,动画电影</em></div>
-<div><code>scope</code><span>同片比较范围；默认 all</span><em>all / group</em></div>
-<div><code>priority_level</code><span>优先级列表；从上到下匹配；必须是至少一条非空映射</span><em>resource_pix / resource_team</em></div>
-<div><code>prefer</code><span>偏好设置映射</span><em>max_pix / dv / size</em></div>
-<div><code>old_version_target</code><span>落选版本去向；默认 existing</span><em>existing / redundant</em></div>
-</div><p>未识别的顶层策略字段或 <code>prefer</code> 字段不会生效，规则体检会给出警告；非法 mode、scope、prefer 值会直接标错。</p></section>
-<section><h3>三、mode 模式字典</h3><ul>
-<li><code>replace</code>：有 <code>priority_level</code> 时按优先级替换；没有优先级时使用内置画质评分，是默认模式。</li>
-<li><code>better</code>：旧版兼容，使用内置画质评分；等价于无优先级的 replace。</li>
-<li><code>max_size</code>：先比较优先级；优先级相同保留体积更大的版本。</li>
-<li><code>min_size</code>：先比较优先级；优先级相同保留体积更小的版本。</li>
-<li><code>coexist</code>：多版本共存，新旧版本都保留在媒体库。</li>
-<li><code>skip</code>：只要已有同片/同集，新版直接进入落选目录，不参与替换。</li>
-<li><code>always</code>：旧版兼容，新版总是替换旧版。</li>
-</ul></section>
-<section><h3>四、priority_level 优先级字典</h3><ul>
-<li>优先级列表从上到下，越靠前越高；找到第一条命中的优先级。</li>
-<li>同一行多个字段是 AND；同一字段多个值是 OR；值前 <code>!</code> 表示排除。</li>
-<li>字段名必须是下方 28 个重命名变量之一；条件不能为空，列表不能为空。</li>
-<li>可用变量：<code>title</code> 片名、<code>first_letter</code> 首字母、<code>year</code> 年份、<code>season</code> 季号、<code>season_num</code> 两位季号、<code>episode</code> 集号、<code>season_episode</code> 季集、<code>tmdb_id</code> TMDB 编号、<code>en_title</code> 原始标题、<code>original_name</code> 原始文件名、<code>resolution</code> 分辨率、<code>source</code> 片源、<code>codec</code> 编码、<code>group</code> 发布组、<code>resource_pix</code> 分辨率变量、<code>resource_type</code> 片源类型、<code>resource_effect</code> 画质效果、<code>resource_source</code> 片源、<code>resource_version</code> 版本、<code>resource_team</code> 制作组、<code>video_encode</code> 视频编码、<code>audio_encode</code> 音频编码、<code>fps</code> 帧率、<code>ext</code> 扩展名、<code>code</code> 番号、<code>studio</code> 番号前缀、<code>number</code> 番号数字、<code>actress</code> 女优。</li>
-</ul><p>常用示例：<code>resource_pix: '2160p,4k'</code> 表示 2160p 或 4k；<code>resource_effect: '!DV'</code> 排除杜比视界；<code>resource_team: 'WiKi,CHD'</code> 任一制作组；<code>audio_encode: 'TrueHD,Atmos,DTS-HD'</code> 优先高端音频。</p></section>
-<section><h3>五、prefer 偏好与 value 字典</h3><div class="rule-token-table">
-<div><code>prefer.max_pix</code><span>分辨率偏好；默认 max</span><em>max / 2160p / 4k / 1080p / 1080</em></div>
-<div><code>prefer.dv</code><span>杜比视界偏好；默认 prefer</span><em>prefer / any / avoid</em></div>
-<div><code>prefer.size</code><span>同分或同优先级时的体积偏好；默认 any</span><em>small / large / any</em></div>
-<div><code>old_version_target</code><span>被替换、被挡下或跳过的新版去向；默认 existing</span><em>existing：存在目录 / redundant：冗余目录</em></div>
-</div></section>
-<section><h3>六、scope、比较与落选规则</h3><ul>
-<li><code>scope: all</code>：同片/同集的所有版本一起比较，默认值。</li>
-<li><code>scope: group</code>：按分辨率档位分组比较，2160p、1080p 等各保留一个最优版本。</li>
-<li>同片识别：电影按片名 + 年份，剧集按片名 + 季集，小姐姐按番号。</li>
-<li>旧版兼容字段 <code>prefer_resolution</code>、<code>prefer_dv</code>、<code>tie_size</code> 来自历史配置，新配置推荐使用 <code>prefer</code> 映射。</li>
-<li>小姐姐策略默认按番号判重，并可使用 MetaTube 返回的 <code>actress</code>、<code>studio</code>、<code>number</code>、<code>adult_censored</code> 等信息设置优先级。</li>
-</ul></section>
-<section><h3>七、MetaTube 字段字典（小姐姐洗版）</h3>
-<p>小姐姐启用 MetaTube 后，<code>priority_level</code> 除可使用重命名变量外，还可以使用以下 MetaTube 字段。条件写法同样是逗号 OR、<code>!</code> 排除；同一优先级多个字段为 AND。</p>
-<div class="rule-token-table">
-<div><code>actress</code><span>女优姓名，按包含匹配</span><em>三上悠亚,河北彩花</em></div>
-<div><code>studio</code><span>片商或厂牌，取 MetaTube maker / label</span><em>S1 NO.1 STYLE,MOODYZ</em></div>
-<div><code>series</code><span>系列名称</span><em>某系列</em></div>
-<div><code>genres</code><span>MetaTube 类型 / 标签列表，逗号 OR、! 排除</span><em>剧情,!无码</em></div>
-<div><code>tags</code><span>MetaTube 类型 / 标签列表</span><em>中文字幕,巨乳</em></div>
-<div><code>meta_provider</code><span>MetaTube 数据来源</span><em>javbus,javdb</em></div>
-<div><code>adult_censored</code><span>MetaTube 识别的有码 / 无码结果</span><em>有码,无码</em></div>
-<div><code>meta_id</code><span>MetaTube 作品 ID</span><em>movie-1</em></div>
-</div>
-<p>示例：优先保留三上悠亚且没有「无码」标签的版本：</p><pre><code>小姐姐优先:
+    - resource_pix: "2160p,1080p"</code></pre></section>
+        <section><h3>五、prefer 画质与体积偏好</h3><div class="rule-token-table">
+          <div><code>prefer.max_pix</code><span>分辨率偏好；默认 max。设为 1080p 时最高按 1080p 评分，2160p 反而降到最低档</span><em>max / 1080p / 1080 / 4k / 2160 / 2160p</em></div>
+          <div><code>prefer.dv</code><span>杜比视界偏好；默认 prefer 加分，any 不加不减，avoid 出现 DV 时减分</span><em>prefer / any / avoid</em></div>
+          <div><code>prefer.size</code><span>同分、同优先级时的体积偏好；默认 any，此时同分保留旧版</span><em>small / large / any</em></div>
+          <div><code>old_version_target</code><span>落选版本去向；默认 existing</span><em>existing：存在目录 / redundant：冗余目录</em></div>
+        </div><p>内置画质评分只看分辨率、片源和是否杜比视界：分辨率权重高于片源，片源高于 DV 加减分。编码、音频和帧率不会被内置评分直接加权，如需严格比较请写进 <code>priority_level</code>。</p></section>
+        <section><h3>六、scope 比较范围</h3><ul>
+          <li><code>scope: all</code>：同一作品或同一集的所有版本放在一起比较，是默认值。</li>
+          <li><code>scope: group</code>：按分辨率分档比较，例如 2160p、1080p 各自保留一个最优版本。</li>
+          <li><code>coexist</code> 会直接保留新旧版本，不再比较画质和体积。</li>
+          <li><code>skip</code> 会直接保留旧版，不因新版分数更高而替换。</li>
+          <li><code>always</code> 会直接让新版替换旧版，不再比较优先级和大小。</li>
+        </ul></section>
+        <section><h3>七、小姐姐与 MetaTube 洗版</h3><ul>
+          <li>小姐姐默认按规范化番号识别，同一番号才参与洗版比较，不以标题相近作为判重依据。</li>
+          <li>没有 MetaTube 数据时仍可比较清晰度、片源、分辨率、体积和制作组。</li>
+          <li>启用 MetaTube 后，可以在 <code>priority_level</code> 中使用女优、片商、系列、有码/无码和标签等字段。例如：</li>
+        </ul><pre><code>小姐姐优先:
   media_type: adult
   mode: replace
   priority_level:
     - actress: "三上悠亚"
       tags: "!无码,!無碼,!uncensored"
     - adult_censored: "有码"
-    - resource_pix: "2160p,1080p"</code></pre>
-<p>这些字段只有当 MetaTube 返回对应数据时才有值；未返回时该条件不会命中。没有 MetaTube 数据时，可继续使用原来的清晰度、片源、编码、体积等字段。</p></section></div>`;
+    - resource_pix: "2160p,1080p"</code></pre></section>
+        <section><h3>八、默认配置、兼容与保存</h3><ul>
+          <li>默认规则使用 <code>replace</code>、最高分辨率优先、优先杜比视界、同分优先更小体积，落选版本进入存在目录。</li>
+          <li>旧版兼容字段 <code>prefer_resolution</code>、<code>prefer_dv</code>、<code>tie_size</code> 来自历史配置，新配置推荐统一使用 <code>prefer</code> 映射。</li>
+          <li>非法 mode、scope、media_type、prefer 值或空优先级条件会阻止保存；未知字段会在规则检查中提示。</li>
+          <li>点击「恢复默认」只会把编辑器恢复为内置洗版 YAML，仍需点击「保存洗版策略」后才生效。之前的自定义策略在恢复默认时会被替换，请先备份需要保留的规则。</li>
+        </ul><pre><code>默认洗版:
+  mode: replace
+  prefer:
+    max_pix: max
+    dv: prefer
+    size: small
+  old_version_target: existing</code></pre></section>
+      </div>`;
     } else {
       title = "二级分类 YAML 说明";
       subtitle = "MoviePilot 二级分类配置说明、匹配规则与完整字典";
