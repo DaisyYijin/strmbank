@@ -6872,3 +6872,18 @@ html[data-theme="dark"] .following-episode-chip.done { color: #86efac; }
 .adult-source-site-row .subscription-provider-check { flex: 1 1 240px; }
 .adult-source-site-row input { flex: 1 1 260px; height: 36px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); color: var(--text); font-size: 12px; }
 .adult-sources-form > .help { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; line-height: 1.5; }
+/* Polished adult subscription source settings */
+.adult-source-settings-card { margin-top: 18px; padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel-2); }
+.adult-source-settings-card .card-title { margin-bottom: 12px; }
+.adult-source-settings-card .card-title p { color: var(--muted); }
+.adult-sources-form { gap: 10px; }
+.adult-sources-form > .subscription-provider-check { display: flex; align-items: center; gap: 9px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--text-soft); }
+.adult-sources-form .subscription-provider-check input[type="checkbox"] { flex: 0 0 17px; width: 17px; height: 17px; min-width: 17px; padding: 0; accent-color: var(--accent); }
+.adult-source-site-row { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(280px, 1.35fr); align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.adult-source-site-row .subscription-provider-check { display: flex; align-items: center; flex-wrap: nowrap; gap: 9px; min-width: 0; color: var(--text-soft); font-size: 13px; }
+.adult-source-site-row .subscription-provider-check > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.adult-source-site-row input[type="checkbox"] { flex: 0 0 17px; width: 17px; height: 17px; min-width: 17px; padding: 0; margin: 0; accent-color: var(--accent); }
+.adult-source-site-row input[type="url"] { flex: none; width: 100%; min-width: 0; height: 36px; padding: 0 11px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel-2); color: var(--text); font-size: 12.5px; }
+.adult-source-site-row input[type="url"]:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.adult-sources-form > .help { margin-top: 2px; padding: 0 2px; color: var(--muted); font-size: 11px; line-height: 1.55; }
+@media (max-width: 680px) { .adult-source-site-row { grid-template-columns: 1fr; gap: 8px; } .adult-source-site-row .subscription-provider-check > span { white-space: normal; } }
