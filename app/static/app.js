@@ -3827,7 +3827,7 @@ const yamlAnalysisTimers = {};
     const p115Ready = Boolean(data.p115_logged_in);
     const intro = incremental
       ? "填写 Cron 表达式后，调度器会按计划自动执行增量同步，从上次成功同步的位置继续读取 115 生活日志。"
-      : "直接读取 115 网盘的生活操作日志，按设置的来源路径生成 STRM 与媒体文件；不需要选择媒体库，也不依赖 WebDAV 或 OpenList。";
+      : "直接读取 115 网盘的生活操作日志，按设置的来源路径生成 STRM 与媒体文件；媒体同步统一通过 115 网盘完成。";
     const content = incremental
       ? `<section class="panel sync-config-panel sync-single-panel">
           <div class="sync-panel-heading">

@@ -6187,69 +6187,6 @@ class AppService:
             )
         return self.get_aliyun_config()
 
-    def _aliyun_refresh_via_oplist(
-        self, refresh_token: str
-    ) -> tuple[str, str]:
-        query = urllib.parse.urlencode(
-            {
-                "refresh_ui": refresh_token,
-                "server_use": "true",
-                "driver_txt": "alicloud_qr",
-            }
-        )
-        headers = {
-            "Accept": "application/json",
-            "User-Agent": "Mozilla/5.0 Strmbank",
-            "Cookie": "driver_txt=alicloud_qr; server_use=true",
-        }
-        last_error = ""
-        for base in ("https://api.oplist.org", "https://api.oplist.org.cn"):
-            try:
-                request = urllib.request.Request(
-                    f"{base}/alicloud/renewapi?{query}",
-                    headers=headers,
-                    method="GET",
-                )
-                with urllib.request.urlopen(request, timeout=20) as response:
-                    payload = json.loads(
-                        response.read().decode("utf-8", errors="replace")
-                    )
-            except urllib.error.HTTPError as exc:
-                detail = ""
-                try:
-                    error_payload = json.loads(
-                        exc.read().decode("utf-8", errors="replace")
-                    )
-                    detail = str(
-                        error_payload.get("text")
-                        or error_payload.get("message")
-                        or error_payload.get("error")
-                        or ""
-                    ).strip()
-                except Exception:  # noqa: BLE001
-                    detail = ""
-                last_error = f"HTTP {exc.code}" + (f"：{detail}" if detail else "")
-                continue
-            except Exception as exc:  # noqa: BLE001
-                last_error = str(exc)
-                continue
-            access_token = str(payload.get("access_token") or "").strip()
-            new_refresh = str(
-                payload.get("refresh_token") or refresh_token
-            ).strip()
-            if access_token:
-                return access_token, new_refresh
-            last_error = str(
-                payload.get("text")
-                or payload.get("message")
-                or "OpenList 响应缺少 access_token"
-            )
-        raise ServiceError(
-            f"通过 OpenList 刷新阿里云盘令牌失败：{last_error or '网络请求失败'}",
-            502,
-            "aliyun_token_failed",
-        )
-
     def _aliyun_access_context(self) -> tuple[str, str]:
         with self._aliyun_token_lock:
             return self._aliyun_access_context_locked()
@@ -6332,49 +6269,11 @@ class AppService:
             if new_refresh and new_refresh != refresh_token:
                 self.update_aliyun_config({"refresh_token": new_refresh})
             return access_token, drive_id
-        try:
-            access_token, new_refresh = self._aliyun_refresh_via_oplist(
-                refresh_token
-            )
-        except ServiceError as exc:
-            detail = str(exc.message or exc)
-            combined = f"{last_error}；{detail}" if last_error else detail
-            raise ServiceError(
-                f"读取阿里云盘登录状态失败：{combined or '网络请求失败'}",
-                502,
-                "aliyun_token_failed",
-            ) from exc
-        if new_refresh and new_refresh != refresh_token:
-            self.update_aliyun_config({"refresh_token": new_refresh})
-        drive_id = ""
-        try:
-            drive_payload = self._aliyun_api_json(
-                access_token,
-                "/adrive/v1.0/user/getDriveInfo",
-            )
-            drive_id = str(
-                drive_payload.get("default_drive_id")
-                or drive_payload.get("resource_drive_id")
-                or ""
-            ).strip()
-        except ServiceError:
-            drive_id = ""
-        if not drive_id:
-            try:
-                profile = self._aliyun_api_json(
-                    access_token,
-                    "/v2/user/get",
-                    required=("user_id", "nick_name", "user_name"),
-                )
-                drive_id = str(
-                    profile.get("default_drive_id")
-                    or profile.get("drive_id")
-                    or ""
-                ).strip()
-            except ServiceError:
-                drive_id = ""
-        self.add_log("阿里云盘登录令牌已通过 OpenList 刷新", "info", "aliyun")
-        return access_token, drive_id
+        raise ServiceError(
+            f"刷新阿里云盘登录凭据失败：{last_error or '网络请求失败'}",
+            502,
+            "aliyun_token_failed",
+        )
 
     @staticmethod
     def _aliyun_folder_items(access_token: str, drive_id: str, parent_id: str) -> list[dict]:
@@ -7584,8 +7483,12 @@ class AppService:
             media_root = candidate.resolve()
         except OSError as exc:
             raise ServiceError(f"媒体根目录不可用：{exc}") from exc
-        if not media_root.is_dir():
-            raise ServiceError(f"媒体根目录不存在：{media_root}", 400, "emby_media_root_missing")
+        if media_root.exists() and not media_root.is_dir():
+            raise ServiceError(f"媒体根目录不是文件夹：{media_root}", 400, "emby_media_root_missing")
+        try:
+            media_root.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise ServiceError(f"媒体根目录创建失败：{exc}", 400, "emby_media_root_missing") from exc
         with self.db() as conn:
             organizer_config = self._load_organizer_config_files(
                 _meta(conn).get("organizer_config", "")
@@ -7599,6 +7502,16 @@ class AppService:
             raise ServiceError(str(exc), 400, "emby_category_failed") from exc
         if not categories:
             raise ServiceError("二级分类策略中没有可用分类", 400, "emby_categories_empty")
+        for item in categories:
+            try:
+                Path(str(item.get("path") or "")).mkdir(parents=True, exist_ok=True)
+                item["exists"] = True
+            except OSError as exc:
+                self.add_log(
+                    f"创建媒体分类目录失败：{item.get('path') or ''}：{exc}",
+                    "warning",
+                    "emby",
+                )
         self.add_log(
             f"开始生成 Emby 媒体库：媒体根目录 {media_root}，分类 {len(categories)} 个",
             "info",
