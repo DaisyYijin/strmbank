@@ -1889,6 +1889,41 @@ class OrganizerServiceTests(unittest.TestCase):
         removed = self.service.remove_subscription({"id": "movie-1713529"})
         self.assertEqual(removed["total"], 0)
 
+    def test_adult_subscription_adds_metadata_and_deduplicates(self) -> None:
+        with patch.object(
+            organizer,
+            "_metatube_lookup",
+            return_value={
+                "title": "测试小姐姐标题",
+                "year": 2025,
+                "release_date": "2025-01-02",
+                "actress": "测试女优",
+                "studio": "测试片商",
+                "series": "测试系列",
+                "genres": ["剧情"],
+                "poster_url": "https://image.example/cover.jpg",
+            },
+        ) as lookup:
+            added = self.service.add_adult_subscription({"code": "ssis-123"})
+        self.assertEqual(added["total"], 1)
+        self.assertFalse(added["already_subscribed"])
+        self.assertTrue(added["metadata_found"])
+        item = added["items"][0]
+        self.assertEqual(item["id"], "adult-ssis-123")
+        self.assertEqual(item["media_type"], "adult")
+        self.assertEqual(item["code"], "SSIS-123")
+        self.assertEqual(item["title"], "SSIS-123")
+        self.assertEqual(item["original_title"], "测试小姐姐标题")
+        self.assertEqual(item["actress"], "测试女优")
+        self.assertEqual(item["studio"], "测试片商")
+        self.assertEqual(item["poster_url"], "https://image.example/cover.jpg")
+        self.assertEqual(lookup.call_args.args[0]["code"], "SSIS-123")
+        again = self.service.add_adult_subscription({"code": "SSIS 123"})
+        self.assertTrue(again["already_subscribed"])
+        self.assertEqual(again["total"], 1)
+        with self.assertRaises(ServiceError):
+            self.service.add_adult_subscription({"code": "???"})
+
     def test_subscription_detail_queries_enabled_sources(self) -> None:
         self.service.add_subscription(
             {

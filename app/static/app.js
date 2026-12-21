@@ -204,7 +204,7 @@
     state.organizerTab = typeof prefs.organizerTab === "string" ? prefs.organizerTab || "directories" : "directories";
     state.accountTab = prefs.accountTab === "aliyun" ? "aliyun" : "p115";
     const subscriptionTabPref = prefs.subscriptionTab === "settings" ? "sources" : prefs.subscriptionTab;
-    state.subscriptionTab = ["subscriptions", "following", "automation", "sources"].includes(subscriptionTabPref)
+    state.subscriptionTab = ["subscriptions", "adult", "following", "automation", "sources"].includes(subscriptionTabPref)
       ? subscriptionTabPref
       : "subscriptions";
     state.subscriptionSourceKey = typeof prefs.subscriptionSourceKey === "string" ? prefs.subscriptionSourceKey : "";
@@ -1198,7 +1198,7 @@
           ${subscription.poster_url ? `<img class="subscription-detail-poster" src="${esc(subscription.poster_url)}" alt="${esc(subscription.title || "")}">` : ""}
           <div class="subscription-detail-media-info">
             <div class="subscription-detail-media-meta">
-              <span class="badge badge-accent">${subscription.media_type === "tv" ? "剧集" : "电影"}</span>
+          <span class="badge badge-accent">${subscription.media_type === "tv" ? "剧集" : subscription.media_type === "adult" ? "小姐姐" : "电影"}</span>
               ${subscription.year ? `<span>年份：${esc(subscription.year)}</span>` : ""}
               ${subscription.tmdb_id ? `<span>TMDB：${esc(subscription.tmdb_id)}</span>` : ""}
             </div>
@@ -1989,6 +1989,110 @@
     }
   }
 
+  function subscriptionAdultViewHtml(data) {
+    const items = (Array.isArray(data.items) ? data.items : []).filter(
+      (item) => item.media_type === "adult"
+    );
+    const cardHtml = (item) => {
+      const progress = item.progress || {};
+      const code = item.code || item.title || "";
+      const displayTitle = item.original_title || code;
+      const details = [item.actress, item.studio, item.release_date].filter(Boolean).join(" · ");
+      return `<article class="subscription-card following-card ${item.completed ? "following-card-completed" : ""}">
+        ${subscriptionPosterHtml(item)}
+        <div class="subscription-card-main">
+          <div class="following-card-top">
+            <span class="eyebrow">小姐姐 · ${esc(code)}</span>
+            <span class="following-status-pill tone-${item.completed ? "green" : esc(progress.tone || "muted")}">${item.completed ? "已完成" : "订阅中"}</span>
+          </div>
+          <h3>${esc(displayTitle)}</h3>
+          ${details ? `<p class="subscription-original">${esc(details)}</p>` : ""}
+          ${item.overview && item.overview !== displayTitle ? `<p class="subscription-overview">${esc(item.overview)}</p>` : ""}
+          <div class="following-meta">
+            <span class="following-subscribed-badge">${icon("check", 12)}番号订阅</span>
+            <span>${item.last_check_at ? `上次检查 ${esc(formatDateTime(item.last_check_at, true))}` : "尚未检查过"}</span>
+            <button class="btn btn-ghost btn-sm following-complete-toggle" type="button" data-action="toggle-subscription-complete" data-id="${esc(item.id)}" data-completed="${item.completed ? "false" : "true"}">${item.completed ? "恢复订阅中" : "标记已完成"}</button>
+          </div>
+          ${item.last_check_message ? `<p class="following-message">${esc(item.last_check_message)}</p>` : ""}
+          <div class="subscription-card-actions">
+            <span class="badge badge-muted">番号 ${esc(code)}</span>
+            ${item.completed ? "" : `<button class="btn btn-primary btn-sm" type="button" data-action="check-subscription-now" data-id="${esc(item.id)}">${icon("refresh", 14)}检查更新</button>`}
+            <button class="btn btn-secondary btn-sm" type="button" data-action="view-subscription-detail" ${subscriptionDetailAttrs(item, item.id)}>${icon("search", 14)}查看详情</button>
+            <button class="btn btn-ghost btn-danger-ghost btn-sm" type="button" data-action="remove-subscription" data-id="${esc(item.id)}">${icon("trash", 14)}取消订阅</button>
+          </div>
+        </div>
+      </article>`;
+    };
+    return `<div class="cinema-subscriptions subscription-adult-page">
+      <section class="panel settings-card settings-card-wide subscription-adult-panel">
+        <div class="card-title-row">
+          <div class="card-title">
+            <span class="card-title-icon">${icon("film", 19)}</span>
+            <div><h2>小姐姐订阅</h2><p>输入番号订阅；MetaTube 自动补全标题、女优、片商和封面，资源检查复用已启用的订阅源。</p></div>
+          </div>
+        </div>
+        <form id="adult-subscription-form" class="subscription-adult-form" novalidate>
+          <div class="field">
+            <label for="adult-subscription-code">影片番号</label>
+            <input id="adult-subscription-code" name="code" type="text" placeholder="SSIS-123 或 FC2-PPV-1234567" autocomplete="off" spellcheck="false">
+            <span class="help">支持普通番号和 FC2 番号。订阅后可在「我的订阅」查看进度，或在这里检查更新、查看资源和转存。</span>
+          </div>
+          <button class="btn btn-primary" type="submit">${icon("plus", 16)}添加订阅</button>
+        </form>
+        <div class="form-error" id="adult-subscription-error" role="alert" hidden></div>
+        ${items.length
+          ? `<div class="subscription-grid following-grid adult-subscription-grid">${items.map(cardHtml).join("")}</div>`
+          : `<div class="empty-state compact"><span class="empty-icon">${icon("film", 22)}</span><h3>还没有小姐姐订阅</h3><p>输入一个番号，例如 SSIS-123，系统会通过 MetaTube 补全信息并开始查找资源。</p></div>`}
+      </section>
+    </div>`;
+  }
+
+  async function addAdultSubscription(form) {
+    const input = form.querySelector("#adult-subscription-code");
+    const code = String(input?.value || "").trim();
+    const errorEl = document.getElementById("adult-subscription-error");
+    if (errorEl) {
+      errorEl.textContent = "";
+      errorEl.hidden = true;
+    }
+    if (!code) {
+      if (errorEl) {
+        errorEl.textContent = "请输入影片番号";
+        errorEl.hidden = false;
+      }
+      return;
+    }
+    const button = form.querySelector('button[type="submit"]');
+    if (button) setButtonBusy(button, true, "添加中…");
+    try {
+      const data = await api("/api/subscriptions/adult/add", {
+        method: "POST",
+        body: { code },
+        timeoutMs: 45000,
+      });
+      state.subscriptions = data;
+      showToast(
+        data.already_subscribed
+          ? "这个番号已经在订阅列表中"
+          : data.metadata_found
+            ? "小姐姐订阅已添加，MetaTube 信息已补全"
+            : "小姐姐订阅已添加，MetaTube 暂未找到元数据",
+        data.already_subscribed ? "warning" : "success"
+      );
+      render();
+    } catch (error) {
+      if (error.status === 401) return;
+      const message = error.message || "添加小姐姐订阅失败";
+      if (errorEl) {
+        errorEl.textContent = message;
+        errorEl.hidden = false;
+      } else {
+        showToast(message, "error");
+      }
+      if (button && document.body.contains(button)) setButtonBusy(button, false);
+    }
+  }
+
   function subscriptionFollowingViewHtml(data) {
     const items = Array.isArray(data.items) ? data.items : [];
     const activeItems = items.filter((item) => !item.completed);
@@ -1996,8 +2100,10 @@
     const summary = [
       ["订阅中 · 剧集", activeItems.filter((item) => item.media_type === "tv").length, "play"],
       ["订阅中 · 电影", activeItems.filter((item) => item.media_type === "movie").length, "film"],
+      ["订阅中 · 小姐姐", activeItems.filter((item) => item.media_type === "adult").length, "sparkles"],
       ["已完成 · 剧集", completedItems.filter((item) => item.media_type === "tv").length, "check"],
       ["已完成 · 电影", completedItems.filter((item) => item.media_type === "movie").length, "check"],
+      ["已完成 · 小姐姐", completedItems.filter((item) => item.media_type === "adult").length, "check"],
     ];
     const cardHtml = (item) => {
       const progress = item.progress || {};
@@ -2030,7 +2136,7 @@
           ${item.last_check_message ? `<p class="following-message">${esc(item.last_check_message)}</p>` : ""}
           ${progressHtml}
           <div class="subscription-card-actions">
-            <span class="badge badge-muted">TMDB ${esc(item.tmdb_id)}</span>
+            <span class="badge badge-muted">${item.media_type === "adult" ? `番号 ${esc(item.code || item.title || "")}` : `TMDB ${esc(item.tmdb_id)}`}</span>
             ${item.completed ? "" : `<button class="btn btn-primary btn-sm" type="button" data-action="check-subscription-now" data-id="${esc(item.id)}">${icon("refresh", 14)}检查更新</button>`}
             <button class="btn btn-secondary btn-sm" type="button" data-action="view-subscription-detail" ${subscriptionDetailAttrs(item, item.id)}>${icon("search", 14)}查看详情</button>
             <button class="btn btn-ghost btn-danger-ghost btn-sm" type="button" data-action="remove-subscription" data-id="${esc(item.id)}">${icon("trash", 14)}取消订阅</button>
@@ -2105,11 +2211,12 @@
   function subscriptionsViewHtml() {
     const data = state.subscriptions;
     if (!data) return loadingPanelHtml("正在读取影视订阅…");
-    const tab = ["subscriptions", "following", "automation", "sources"].includes(state.subscriptionTab)
+    const tab = ["subscriptions", "adult", "following", "automation", "sources"].includes(state.subscriptionTab)
       ? state.subscriptionTab
       : "subscriptions";
     const tabs = [
       ["subscriptions", "sparkles", "影视订阅"],
+      ["adult", "film", "小姐姐订阅"],
       ["following", "film", "我的订阅"],
       ["automation", "sliders", "订阅设置"],
       ["sources", "server", "订阅源"],
@@ -2127,6 +2234,8 @@
           ? subscriptionAutomationViewHtml(data)
           : tab === "following"
             ? subscriptionFollowingViewHtml(data)
+            : tab === "adult"
+              ? subscriptionAdultViewHtml(data)
             : subscriptionDiscoverViewHtml(data);
     return `<div class="subscription-page">${tabsHtml}${content}</div>`;
   }
@@ -7734,7 +7843,7 @@ KR 韩国/南朝鲜 · PT 葡萄牙 · MN 蒙古国/蒙古</code></pre></details
         break;
       }
       case "switch-subscription-tab": {
-        const nextTab = ["subscriptions", "following", "automation", "sources"].includes(actionEl.dataset.tab)
+        const nextTab = ["subscriptions", "adult", "following", "automation", "sources"].includes(actionEl.dataset.tab)
           ? actionEl.dataset.tab
           : "subscriptions";
         state.subscriptionTab = nextTab;
@@ -8183,6 +8292,8 @@ KR 韩国/南朝鲜 · PT 葡萄牙 · MN 蒙古国/蒙古</code></pre></details
       await applySubscriptionFilters(form);
     else if (form.id === "subscription-settings-form")
       await saveSubscriptionSettings(form);
+    else if (form.id === "adult-subscription-form")
+      await addAdultSubscription(form);
     else if (form.id === "aliyun-config-form")
       await saveAliyunConfig(form);
     else if (form.id === "p115-checkin-form")

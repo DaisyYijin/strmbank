@@ -2331,6 +2331,11 @@ def _metatube_lookup(metadata: dict, settings: dict, proxy: str) -> dict:
         )
         else "有码"
     )
+    for cover_key in ("cover_url", "poster_url", "cover", "thumb", "image"):
+        cover_value = detail.get(cover_key) or chosen.get(cover_key)
+        if isinstance(cover_value, str) and cover_value.strip():
+            result["poster_url"] = cover_value.strip()
+            break
     if provider:
         result["meta_provider"] = provider
     if movie_id:

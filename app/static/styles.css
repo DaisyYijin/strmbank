@@ -6806,3 +6806,11 @@ html[data-theme="dark"] .following-episode-chip.done { color: #86efac; }
 .subscription-card-actions .btn .icon { width: 14px; height: 14px; flex: 0 0 auto; }
 /* Completed-state toggle inside following cards */
 .following-complete-toggle { height: 26px; min-height: 26px; padding: 0 8px; font-size: 11px; border-radius: 7px; }
+/* Adult subscription page */
+.following-summary-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.subscription-adult-form { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; margin-bottom: 14px; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel-2); }
+.subscription-adult-form .field { flex: 1 1 320px; min-width: 0; }
+.subscription-adult-form .btn { height: 40px; }
+.adult-subscription-grid { margin-top: 12px; }
+.following-card-completed { opacity: .82; }
+@media (max-width: 720px) { .following-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

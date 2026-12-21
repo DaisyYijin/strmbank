@@ -5210,6 +5210,7 @@ class AppService:
         query = str(subscription.get("title") or "").strip()
         original_title = str(subscription.get("original_title") or "").strip()
         media_type = str(subscription.get("media_type") or "").strip().lower()
+        lookup_media_type = "movie" if media_type == "adult" else media_type
         tmdb_id = str(subscription.get("tmdb_id") or "").strip()
         year = str(subscription.get("year") or "").strip()
         definitions = self._subscription_provider_definitions()
@@ -5237,12 +5238,12 @@ class AppService:
             if name == "观影":
                 with self._source_operation_locks["观影"]:
                     result = self._guanying_provider_search(
-                        provider, query, original_title=original_title, media_type=media_type, tmdb_id=tmdb_id, year=year
+                        provider, query, original_title=original_title, media_type=lookup_media_type, tmdb_id=tmdb_id, year=year
                     )
             elif name == "不太灵影视":
                 with self._source_operation_locks["不太灵影视"]:
                     result = self._mukaku_provider_search(
-                        provider, query, original_title=original_title, media_type=media_type, tmdb_id=tmdb_id, year=year
+                        provider, query, original_title=original_title, media_type=lookup_media_type, tmdb_id=tmdb_id, year=year
                     )
             elif name in {"RE0", "颠影"}:
                 browser_config = self._guanying_browser_config()
@@ -5255,7 +5256,7 @@ class AppService:
                             base,
                             str(provider.get("username") or ""),
                             str(provider.get("password") or ""),
-                            media_type,
+                            lookup_media_type,
                             tmdb_id,
                             browser_config,
                             self._load_named_browser_session("re0_browser_session", base),
@@ -5276,7 +5277,7 @@ class AppService:
                         operation = dian_browser_operation(
                             str(provider.get("email") or provider.get("username") or ""),
                             str(provider.get("password") or ""),
-                            media_type,
+                            lookup_media_type,
                             tmdb_id,
                             browser_config,
                             self._load_named_browser_session("dian_browser_session", dian_base),
@@ -5750,9 +5751,18 @@ class AppService:
                 tmdb_id = str(item.get("tmdb_id") or "").strip()
                 media_type = str(item.get("media_type") or "movie").strip().lower()
                 title = str(item.get("title") or "").strip()
-                if not tmdb_id or media_type not in {"movie", "tv"} or not title:
+                adult_code = str(item.get("code") or tmdb_id or "").strip()
+                if media_type == "adult":
+                    if not adult_code or not title:
+                        continue
+                elif not tmdb_id or media_type not in {"movie", "tv"} or not title:
                     continue
-                subscription_id = f"{media_type}-{tmdb_id}"
+                adult_id = "adult-" + re.sub(
+                    r"[^a-z0-9]+", "-", adult_code.lower()
+                ).strip("-")
+                subscription_id = str(item.get("id") or "").strip() or (
+                    adult_id if media_type == "adult" else f"{media_type}-{tmdb_id}"
+                )
                 state = states.get(subscription_id) or {}
                 items.append(
                     {
@@ -5767,6 +5777,18 @@ class AppService:
                         "subscribed_at": str(item.get("subscribed_at") or "").strip(),
                         "completed": bool(item.get("completed")),
                         "completed_at": str(item.get("completed_at") or "").strip(),
+                        "code": adult_code if media_type == "adult" else "",
+                        "actress": str(item.get("actress") or "").strip(),
+                        "studio": str(item.get("studio") or "").strip(),
+                        "release_date": str(item.get("release_date") or "").strip(),
+                        "series": str(item.get("series") or "").strip(),
+                        "genres": [
+                            str(value)
+                            for value in (item.get("genres") or [])
+                            if str(value).strip()
+                        ]
+                        if isinstance(item.get("genres"), list)
+                        else [],
                         "last_check_at": str(state.get("last_check_at") or ""),
                         "last_check_result": str(state.get("last_result") or ""),
                         "last_check_message": str(state.get("last_message") or ""),
@@ -5828,6 +5850,87 @@ class AppService:
             "message": f"{item.get('title') or '订阅'} 检查完成",
             "subscriptions": self.get_subscriptions(),
         }
+
+    def add_adult_subscription(self, payload: object) -> dict:
+        if not isinstance(payload, dict):
+            raise ServiceError("订阅参数格式有误", 400, "invalid_subscription")
+        raw_code = str(payload.get("code") or "").strip()
+        code = organizer._normalize_adult_code(raw_code)
+        if not code or len(code) > 64 or not re.fullmatch(r"[A-Z0-9]+(?:-[A-Z0-9]+)*", code):
+            raise ServiceError(
+                "请输入正确的番号，例如 SSIS-123 或 FC2-PPV-1234567",
+                400,
+                "invalid_adult_code",
+            )
+        subscription_id = "adult-" + code.lower()
+        settings = self.get_settings()
+        try:
+            metadata = organizer._metatube_lookup(
+                {"code": code},
+                settings,
+                str(settings.get("project_proxy") or ""),
+            )
+        except Exception:  # noqa: BLE001 - subscription can still be saved by code
+            metadata = {}
+        title = str(metadata.get("title") or code).strip()
+        metadata_found = bool(metadata)
+        with self.db() as conn:
+            meta = _meta(conn)
+            try:
+                existing = json.loads(meta.get("media_subscriptions", "[]"))
+            except (TypeError, json.JSONDecodeError):
+                existing = []
+            items = existing if isinstance(existing, list) else []
+            already = any(
+                isinstance(item, dict)
+                and str(item.get("media_type") or "") == "adult"
+                and (
+                    str(item.get("id") or "") == subscription_id
+                    or str(item.get("code") or "").upper() == code
+                )
+                for item in items
+            )
+            if not already:
+                items.append(
+                    {
+                        "id": subscription_id,
+                        "tmdb_id": code,
+                        "media_type": "adult",
+                        "code": code,
+                        "title": code,
+                        "original_title": title,
+                        "year": str(metadata.get("year") or ""),
+                        "release_date": str(metadata.get("release_date") or ""),
+                        "overview": " · ".join(
+                            value
+                            for value in (
+                                str(metadata.get("actress") or "").strip(),
+                                str(metadata.get("studio") or "").strip(),
+                                str(metadata.get("series") or "").strip(),
+                            )
+                            if value
+                        ),
+                        "poster_url": str(
+                            metadata.get("poster_url")
+                            or metadata.get("cover_url")
+                            or ""
+                        ).strip(),
+                        "actress": str(metadata.get("actress") or "").strip(),
+                        "studio": str(metadata.get("studio") or "").strip(),
+                        "series": str(metadata.get("series") or "").strip(),
+                        "genres": list(metadata.get("genres") or []),
+                        "subscribed_at": datetime.now(timezone.utc).isoformat(),
+                    }
+                )
+                _set_meta(
+                    conn,
+                    "media_subscriptions",
+                    json.dumps(items, ensure_ascii=False),
+                )
+        result = self.get_subscriptions()
+        result["already_subscribed"] = already
+        result["metadata_found"] = metadata_found
+        return result
 
     def add_subscription(self, payload: object) -> dict:
         if not isinstance(payload, dict):
