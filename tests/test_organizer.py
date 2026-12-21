@@ -1747,6 +1747,10 @@ class OrganizerServiceTests(unittest.TestCase):
         test.assert_called_once_with(
             "http://metatube.local:8080", "token-1", ""
         )
+        saved = self.service.get_settings()
+        self.assertTrue(saved["metatube_enabled"])
+        self.assertEqual(saved["metatube_server"], "http://metatube.local:8080")
+        self.assertEqual(saved["metatube_token"], "token-1")
 
     def test_update_organizer_and_dry_run(self) -> None:
         source = Path(self._tmp.name) / "source"

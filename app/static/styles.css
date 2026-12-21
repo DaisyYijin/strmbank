@@ -6798,3 +6798,9 @@ html[data-theme="dark"] .following-episode-chip.done { color: #86efac; }
 .subscription-source-sidebar .subscription-browser-actions { display: grid; grid-template-columns: 1fr; gap: 7px; }
 .subscription-source-sidebar .subscription-browser-actions .btn { width: 100%; justify-content: center; }
 .subscription-source-sidebar .subscription-browser-status { font-size: 11px; line-height: 1.5; }
+
+/* Unify subscription result action sizing */
+.subscription-card-actions .badge,
+.subscription-card-actions .btn { height: 34px; min-height: 34px; padding: 0 11px; display: inline-flex; align-items: center; justify-content: center; border-radius: 10px; font-size: 12px; line-height: 1; gap: 6px; }
+.subscription-card-actions .badge { white-space: nowrap; }
+.subscription-card-actions .btn .icon { width: 14px; height: 14px; flex: 0 0 auto; }

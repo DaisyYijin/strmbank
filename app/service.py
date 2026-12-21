@@ -1336,7 +1336,9 @@ class AppService:
                 provided("metatube_token", "")
             )
             if metatube_enabled and not metatube_server:
-                raise ServiceError("启用 MetaTube 后请填写服务地址")
+                if "metatube_enabled" in payload:
+                    raise ServiceError("启用 MetaTube 后请填写服务地址")
+                metatube_enabled = False
             project_proxy = self._clean_project_proxy(
                 provided("project_proxy", "")
             )
@@ -1394,6 +1396,11 @@ class AppService:
             )
         except organizer.OrganizerError as exc:
             raise ServiceError(str(exc), 502, "metatube_test_failed") from exc
+        if isinstance(result, dict) and result.get("ok", True):
+            with self.db() as conn:
+                _set_meta(conn, "metatube_server", server)
+                _set_meta(conn, "metatube_token", token)
+                _set_meta(conn, "metatube_enabled", "true")
         self.add_log("MetaTube 连接测试成功", "success", "settings")
         return result
 

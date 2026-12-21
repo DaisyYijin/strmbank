@@ -4151,15 +4151,7 @@ const yamlAnalysisTimers = {};
             <div><h2>MetaTube 设置</h2><p>连接自建的 MetaTube Server，为小姐姐内容补全番号、标题、女优、片商、发行日期和题材。</p></div>
           </div>
         </div>
-        <div class="inline-note">${icon("info", 15)}<span>MetaTube 是一个开源元数据刮削服务，通过多个数据源按番号查询影片，支持演员、片商、系列、题材、发行日期、评分、封面与背景图等信息。请自行部署 <strong>metatube-server</strong>，再在这里填写服务地址和 Token；没有 Token 的本地服务可以留空。</span></div>
         <form id="metatube-form" class="form-stack" novalidate>
-          <div class="toggle-group">
-            <label class="toggle-row">
-              <span class="toggle-copy"><strong>启用 MetaTube 元数据</strong><small>开启后，整理小姐姐文件时先用文件名提取番号，再由 MetaTube 搜索和详情接口确认并补全信息；MetaTube 未匹配时移入冗余目录，不再直接当作电影整理。普通电影和剧集仍由 TMDB 识别。</small></span>
-              <input id="metatube-enabled" name="metatube_enabled" type="checkbox" ${settings.metatube_enabled ? "checked" : ""}>
-              <span class="switch" aria-hidden="true"></span>
-            </label>
-          </div>
           <div class="form-grid two">
             <div class="field">
               <label for="metatube-server">MetaTube 服务地址</label>
@@ -4178,7 +4170,6 @@ const yamlAnalysisTimers = {};
           <div class="form-error" id="metatube-form-error" role="alert" hidden></div>
           <div class="form-actions">
             <button class="btn btn-secondary" type="button" data-action="test-metatube">${icon("pulse", 16)}测试连接</button>
-            <button class="btn btn-primary" type="submit">${icon("save", 16)}保存 MetaTube 设置</button>
           </div>
         </form>
       </section>`;
@@ -6788,7 +6779,7 @@ KR 韩国/南朝鲜 · PT 葡萄牙 · MN 蒙古国/蒙古</code></pre></details
   async function submitMetatube(form) {
     await saveSettingsSection(
       form,
-      ["metatube_enabled", "metatube_server", "metatube_token"],
+      ["metatube_server", "metatube_token"],
       "metatube-form-error",
       "MetaTube 设置已保存"
     );
@@ -6809,7 +6800,10 @@ KR 韩国/南朝鲜 · PT 葡萄牙 · MN 蒙古国/蒙古</code></pre></details
         method: "POST",
         body: { metatube_server, metatube_token },
       });
+      const saved = await api("/api/settings");
+      setSettings(saved.settings);
       showToast(result.message || "MetaTube 连接成功", "success");
+      render();
     } catch (error) {
       if (error.status !== 401) showToast(error.message, "error");
     } finally {

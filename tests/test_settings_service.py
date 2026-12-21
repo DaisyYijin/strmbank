@@ -134,6 +134,11 @@ class SettingsServiceTests(unittest.TestCase):
         self.assertTrue(saved["metatube_enabled"])
         self.assertEqual(saved["metatube_server"], "http://metatube.local:8080")
         self.assertEqual(saved["metatube_token"], "meta-token")
+        disabled_without_server = self.service.update_settings({"metatube_server": ""})
+        self.assertFalse(disabled_without_server["metatube_enabled"])
+        self.service.update_settings(
+            {"metatube_enabled": "true", "metatube_server": "http://metatube.local:8080"}
+        )
         with self.assertRaises(ServiceError):
             self.service.update_settings({"metatube_server": "not-a-url"})
         with self.assertRaises(ServiceError):
