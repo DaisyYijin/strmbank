@@ -3914,7 +3914,7 @@ const yamlAnalysisTimers = {};
         <span class="help">这是 Emby 服务器中看到的路径。例如 Emby 容器内映射为 <code>/media</code>，则保持默认；如路径不同，请填写 Emby 实际可见的媒体根目录。</span>
       </div>
       <div class="form-actions">
-        <button class="btn btn-primary" type="button" data-action="generate-emby-libraries" ${data.configured ? "" : "disabled"}>${icon("server", 16)}生成 Emby 媒体库</button>
+        <button class="btn btn-primary" type="button" data-action="generate-emby-libraries" ${data.configured ? "" : "disabled"}>${icon("server", 16)}一键生成 Emby 媒体库</button>
       </div>
       <p class="help">${esc(lastSummary)}</p>
       <div class="mini-list">${rows || `<p class="help">当前二级分类 YAML 中没有分类。</p>`}</div>
@@ -4039,7 +4039,7 @@ const yamlAnalysisTimers = {};
         </section>
       </div>
       ${progressHtml}`;
-    return `<div class="settings-page">${projectContent}${embyMediaPanelHtml()}</div>`;
+    return `<div class="settings-page">${projectContent}${embyMediaPanelHtml()}${embyLibrariesHtml()}</div>`;
   }
 
   function watchScraper() {
